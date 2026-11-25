@@ -595,3 +595,12 @@ source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
 source "drivers/misc/issei/Kconfig"
 endmenu
+
+config SIMTRAY_STATUS
+	tristate "Xiaomi SIM tray status"
+	default n
+	help
+	  Say 'y' here to support SIM tray GPIO detection
+
+source "drivers/misc/mediatek/Kconfig"
+source "drivers/misc/hwid/Kconfig"

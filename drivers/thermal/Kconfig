@@ -531,3 +531,34 @@ config LOONGSON2_THERMAL
 	  temperature threshold, the interrupt will occur.
 
 endif
+
+if THERMAL
+
+config MI_THERMAL_INTERFACE
+	tristate "xiaomi thermal control interface"
+	depends on THERMAL
+	default n
+	help
+	  This is xiaomi thermal control interface
+
+config MI_THERMAL_MULTI_CHARGE
+	bool "xiaomi thermal multi charge"
+	depends on MI_THERMAL_INTERFACE
+	default n
+	help
+	  This is xiaomi thermal multi charge
+
+config MI_THERMAL_ATC_ENABLE
+	bool "xiaomi thermal atc enable"
+	depends on MI_THERMAL_INTERFACE
+	default n
+	help
+	  This is xiaomi thermal atc enable
+
+config MI_THERMAL_TZMODE
+	tristate "enable game mode for beanpod tee"
+	help
+	  Enable game mode in kernel when the device uses beanpod tee
+	  instead of mitee.
+
+endif

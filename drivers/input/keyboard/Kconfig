@@ -769,3 +769,16 @@ config KEYBOARD_CYPRESS_SF
 	  module will be called cypress-sf.
 
 endif
+
+if INPUT_KEYBOARD
+
+config KEYBOARD_MTK_KPD
+	tristate "MediaTek Keypad Support"
+	depends on OF && HAVE_CLK
+	help
+	  Say Y here if you want to use the keypad on MediaTek SoCs.
+	  If unsure, say N.
+	  To compile this driver as a module, choose M here: the
+	  module will be called mtk-kpd.
+
+endif

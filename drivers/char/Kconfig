@@ -372,3 +372,10 @@ config ADI
 	  driver include crash and makedumpfile.
 
 endmenu
+
+source "drivers/char/rpmb/Kconfig"
+config XLOGCHAR
+	tristate "xlogchar driver"
+	default m
+	help
+	  Implements a high performance log driver

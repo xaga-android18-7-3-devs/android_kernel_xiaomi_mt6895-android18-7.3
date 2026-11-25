@@ -5,6 +5,8 @@
 # Similarly, buddy must come first since it is used by other drivers.
 obj-$(CONFIG_GPU_BUDDY)	+= buddy.o
 obj-y			+= host1x/ drm/ vga/ tests/
+obj-$(CONFIG_TEGRA_HOST1X)	+= host1x/
+obj-y			+= drm/ vga/ mediatek/
 obj-$(CONFIG_IMX_IPUV3_CORE)	+= ipu-v3/
 obj-$(CONFIG_TRACE_GPU_MEM)		+= trace/
 
@@ -17,7 +19,7 @@ obj-$(CONFIG_NOVA_CORE) += nova-core.o
 nova-core-y := nova-core/nova_core.o nova-core/nova_core_exports.o
 
 obj-$(CONFIG_DRM_NOVA) += nova-drm.o
-nova-drm-y := drm/nova/nova.o
+# XAGA-STALE nova-drm-y := drm/nova/nova.o
 
 # Export Rust symbols from nova-core only if nova-drm actually references them.
 nova-core-export-deps := $(if $(CONFIG_DRM_NOVA),$(obj)/drm/nova/nova.o)

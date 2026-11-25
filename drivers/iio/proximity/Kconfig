@@ -271,3 +271,11 @@ config AW96103
 	  module will be called aw96103.
 
 endmenu
+
+config MIUS_IIO
+	tristate "xiaomi ultrasound proximity sensor"
+	select IIO_BUFFER
+	select IIO_TRIGGERED_BUFFER
+	select IIO_BUFFER_CB
+	select IIO_KFIFO_BUF
+	select IIO_TRIGGER

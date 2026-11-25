@@ -2626,3 +2626,6 @@ source "drivers/acpi/Kconfig"
 source "arch/arm64/kvm/Kconfig"
 
 source "kernel/livepatch/Kconfig"
+
+comment "Support for PE file signature verification disabled"
+source "arch/arm64/Kconfig.xiaomi"

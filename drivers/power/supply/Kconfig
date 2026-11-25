@@ -1203,3 +1203,8 @@ config MACSMC_POWER
 	  Say Y or M here if you have an Apple Silicon based Mac.
 
 endif # POWER_SUPPLY
+
+if POWER_SUPPLY
+
+source "drivers/power/supply/mediatek/Kconfig"
+endif

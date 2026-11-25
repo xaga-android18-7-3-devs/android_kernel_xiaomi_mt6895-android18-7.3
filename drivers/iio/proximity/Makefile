@@ -26,3 +26,15 @@ obj-$(CONFIG_VL53L0X_I2C)	+= vl53l0x-i2c.o
 obj-$(CONFIG_VL53L1X_I2C)	+= vl53l1x-i2c.o
 obj-$(CONFIG_AW96103)		+= aw96103.o
 
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/scp/rv
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/scp/include
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/audio_ipi/common
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/audio_ipi/include
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/sensor/2.0/core
+
+MIUS_IIO_OBJS := us_prox.o
+MIUS_IIO_OBJS += kefifo_buf.o
+
+
+us_prox_iio-$(CONFIG_MIUS_IIO) := $(MIUS_IIO_OBJS)
+obj-$(CONFIG_MIUS_IIO) += us_prox_iio.o

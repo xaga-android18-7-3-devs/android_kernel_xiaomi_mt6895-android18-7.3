@@ -135,3 +135,9 @@ obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
 obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
 obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
 obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
+
+ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"plato")
+obj-y += mediatek/plato/
+else
+obj-y += mediatek/
+endif

@@ -2,6 +2,10 @@
 #
 # Makefile for MMC/SD host controller drivers
 #
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/blocktag/
+ccflags-y += -I$(srctree)/drivers/scsi/ufs/
+ccflags-y += -I$(srctree)/drivers/char/rpmb/
 
 obj-$(CONFIG_MMC_ARMMMCI) += armmmci.o
 armmmci-y := mmci.o
@@ -108,6 +112,9 @@ cqhci-y					+= cqhci-core.o
 cqhci-$(CONFIG_MMC_CRYPTO)		+= cqhci-crypto.o
 obj-$(CONFIG_MMC_HSQ)			+= mmc_hsq.o
 obj-$(CONFIG_MMC_LITEX)			+= litex_mmc.o
+obj-$(CONFIG_MMC_MTK_PRO)		+= mtk-mmc.o
+obj-$(CONFIG_MMC_AUTOK)			+= mtk-mmc-autok.o
+obj-$(CONFIG_MMC_DEBUG)			+= mtk-mmc-dbg.o
 
 ifeq ($(CONFIG_CB710_DEBUG),y)
 	CFLAGS-cb710-mmc	+= -DDEBUG
