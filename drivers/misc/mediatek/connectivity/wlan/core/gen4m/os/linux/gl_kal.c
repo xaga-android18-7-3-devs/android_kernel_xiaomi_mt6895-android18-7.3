@@ -7100,7 +7100,7 @@ u_int8_t kalSendUevent(const char *src)
 	envp[1] = NULL;
 
 	/*send uevent*/
-	strlcpy(event_string, src, sizeof(event_string));
+	strscpy(event_string, src, sizeof(event_string));
 	if (event_string[0] == '\0') { /*string is null*/
 		return FALSE;
 	}

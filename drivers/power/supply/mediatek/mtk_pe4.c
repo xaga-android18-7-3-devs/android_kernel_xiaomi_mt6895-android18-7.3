@@ -43,7 +43,7 @@
 #include <linux/sched.h>
 #include <linux/poll.h>
 #include <linux/power_supply.h>
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #include <linux/time.h>
 #include <linux/mutex.h>
 #include <linux/kthread.h>
@@ -2033,9 +2033,9 @@ static int mtk_pe4_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_pe4_remove(struct platform_device *dev)
+static void mtk_pe4_remove(struct platform_device *dev)
 {
-	return 0;
+	return;
 }
 
 static void mtk_pe4_shutdown(struct platform_device *dev)

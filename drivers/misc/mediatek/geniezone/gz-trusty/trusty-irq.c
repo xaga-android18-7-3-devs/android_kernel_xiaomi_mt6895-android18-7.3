@@ -689,7 +689,7 @@ err_alloc_is:
 	return ret;
 }
 
-static int trusty_irq_remove(struct platform_device *pdev)
+static void trusty_irq_remove(struct platform_device *pdev)
 {
 	int ret;
 	unsigned long irq_flags;
@@ -702,7 +702,7 @@ static int trusty_irq_remove(struct platform_device *pdev)
 	ret = cpuhp_state_remove_instance(trusty_irq_cpuhp_slot,
 					  &is->cpuhp_node);
 	if (WARN_ON(ret))
-		return ret;
+		return;
 
 	spin_lock_irqsave(&is->normal_irqs_lock, irq_flags);
 	trusty_irq_disable_irqset(is, &is->normal_irqs);
@@ -716,7 +716,7 @@ static int trusty_irq_remove(struct platform_device *pdev)
 
 	kfree(is);
 
-	return 0;
+	return;
 }
 
 /* for trusty */

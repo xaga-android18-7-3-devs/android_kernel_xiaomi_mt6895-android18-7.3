@@ -68,7 +68,7 @@
 #endif
 
 #if IS_ENABLED(CONFIG_PM_WAKELOCKS)
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #else
 #include <linux/wakelock.h>
 #endif
@@ -6755,7 +6755,7 @@ static int ISP_probe(struct platform_device *pDev)
 		}
 
 		/* Create class register */
-		pIspClass = class_create(THIS_MODULE, "ispdrv");
+		pIspClass = class_create("ispdrv");
 		if (IS_ERR(pIspClass)) {
 			Ret = PTR_ERR(pIspClass);
 			LOG_NOTICE("Unable to create class, err = %d\n", Ret);
@@ -7132,7 +7132,7 @@ EXIT:
 /*******************************************************************************
  * Called when the device is being detached from the driver
  ******************************************************************************/
-static int ISP_remove(struct platform_device *pDev)
+static void ISP_remove(struct platform_device *pDev)
 {
 	/*    struct resource *pRes; */
 	int IrqNum;
@@ -7162,7 +7162,7 @@ static int ISP_remove(struct platform_device *pDev)
 #if (ISP_BOTTOMHALF_WORKQ == 1)
 	destroy_workqueue(isr_log_wq);
 #endif
-	return 0;
+	return;
 }
 
 static int ISP_suspend(struct platform_device *pDev, pm_message_t Mesg)

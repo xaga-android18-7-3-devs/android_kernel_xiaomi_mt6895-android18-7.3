@@ -31,6 +31,8 @@
 #include "mtk_battery.h"
 #include "mtk_battery_table.h"
 #include "mtk_charger.h"
+#include <linux/hrtimer.h>
+#include <linux/power_supply.h>
 
 struct tag_bootmode {
 	u32 size;

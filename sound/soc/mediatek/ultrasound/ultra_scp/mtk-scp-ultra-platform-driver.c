@@ -23,7 +23,7 @@
 #ifdef ULTRA_PCM_DUMP
 #include "mtk-scp-ultra_dump.h"
 #endif
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #include "mtk-scp-ultra.h"
 #include "scp.h"
 

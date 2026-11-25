@@ -19,6 +19,7 @@
 #include "vpu_cfg.h"
 #include "vpu_mem.h"
 #include "vpu_debug.h"
+#include <linux/vmalloc.h>
 
 static void vpu_iova_free(struct device *dev, struct vpu_iova *i);
 

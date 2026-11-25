@@ -18,6 +18,8 @@
 #include <mt-plat/aee.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include "mmsram.h"
+#include <aee.h>
+#include <linux/of.h>
 
 #define MMSYSRAM_INTEN0		(0x000)
 #define MMSYSRAM_INTEN1		(0x004)

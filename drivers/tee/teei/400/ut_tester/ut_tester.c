@@ -114,10 +114,10 @@ static int ut_tester_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int ut_tester_remove(struct platform_device *pdev)
+static void ut_tester_remove(struct platform_device *pdev)
 {
 	remove_sysfs(pdev);
-	return 0;
+	return;
 }
 
 static const struct of_device_id ut_tester_of_match[] = {

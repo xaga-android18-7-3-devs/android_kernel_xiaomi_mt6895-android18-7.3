@@ -895,7 +895,7 @@ static int ktd2687_probe(struct i2c_client *client,
 	return 0;
 }
 
-static int ktd2687_remove(struct i2c_client *client)
+static void ktd2687_remove(struct i2c_client *client)
 {
 	struct ktd2687_flash *flash = i2c_get_clientdata(client);
 	unsigned int i;
@@ -909,7 +909,7 @@ static int ktd2687_remove(struct i2c_client *client)
 	pm_runtime_disable(&client->dev);
 
 	pm_runtime_set_suspended(&client->dev);
-	return 0;
+	return;
 }
 
 static int __maybe_unused ktd2687_suspend(struct device *dev)

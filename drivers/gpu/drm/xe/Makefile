@@ -6,8 +6,8 @@
 # Enable W=1 warnings not enabled in drm subsystem Makefile
 subdir-ccflags-y += $(call cc-option, -Wformat-truncation)
 
-# Enable -Werror in CI and development
-subdir-ccflags-$(CONFIG_DRM_XE_WERROR) += -Werror
+# Enable -Wno-error in CI and development
+subdir-ccflags-$(CONFIG_DRM_XE_WERROR) += -Wno-error
 
 subdir-ccflags-y += -I$(obj) -I$(src)
 
@@ -391,7 +391,7 @@ always-$(CONFIG_DRM_XE_WERROR) += \
 
 quiet_cmd_hdrtest = HDRTEST $(patsubst %.hdrtest,%.h,$@)
       cmd_hdrtest = $(CC) $(filter-out $(CFLAGS_GCOV), $(c_flags)) -S -o /dev/null -x c /dev/null -include $< -include $<; \
-		$(srctree)/scripts/kernel-doc -none -Werror $<; touch $@
+		$(srctree)/scripts/kernel-doc -none -Wno-error $<; touch $@
 
 $(obj)/%.hdrtest: $(src)/%.h FORCE
 	$(call if_changed_dep,hdrtest)

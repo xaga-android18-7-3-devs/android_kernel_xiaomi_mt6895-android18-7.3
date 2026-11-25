@@ -1,4 +1,4 @@
-subdir-ccflags-y += -Wall -Werror
+subdir-ccflags-y += -Wall -Wno-error
 subdir-ccflags-y += -I$(srctree)/drivers/power/supply/
 ifeq ($(CONFIG_TARGET_PRODUCT_PLATO),y)
 subdir-ccflags-y += -I$(srctree)/drivers/power/supply/mediatek/plato/

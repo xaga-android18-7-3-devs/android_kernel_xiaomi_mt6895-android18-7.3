@@ -12,6 +12,7 @@
 #include <asm/timex.h>
 #include "mcupm_driver.h"
 #include "mcupm_timesync.h"
+#include <linux/hrtimer.h>
 
 #define mcupm_ts_write(id, val) \
 	mcupm_mbox_write(MCUPM_TS_MBOX, id, (void *)&val, 1)

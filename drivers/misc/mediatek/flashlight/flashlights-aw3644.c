@@ -877,7 +877,7 @@ err_out:
 	return err;
 }
 
-static int aw3644_i2c_remove(struct i2c_client *client)
+static void aw3644_i2c_remove(struct i2c_client *client)
 {
 	struct aw3644_chip_data *chip = i2c_get_clientdata(client);
 
@@ -896,7 +896,7 @@ static int aw3644_i2c_remove(struct i2c_client *client)
 
 	pr_info("Remove done.\n");
 
-	return 0;
+	return;
 }
 
 static const struct i2c_device_id aw3644_i2c_id[] = {
@@ -947,7 +947,7 @@ static int aw3644_probe(struct platform_device *dev)
 	return 0;
 }
 
-static int aw3644_remove(struct platform_device *dev)
+static void aw3644_remove(struct platform_device *dev)
 {
 	pr_debug("Remove start.\n");
 
@@ -955,7 +955,7 @@ static int aw3644_remove(struct platform_device *dev)
 
 	pr_debug("Remove done.\n");
 
-	return 0;
+	return;
 }
 
 #ifdef CONFIG_OF

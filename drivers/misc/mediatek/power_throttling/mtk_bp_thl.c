@@ -12,6 +12,7 @@
 #include <linux/of_device.h>
 #include <linux/power_supply.h>
 #include "mtk_bp_thl.h"
+#include <linux/platform_device.h>
 
 #define BAT_PERCENT_LIMIT 15
 #define BAT_PERCENT_LIMIT_EXT 15

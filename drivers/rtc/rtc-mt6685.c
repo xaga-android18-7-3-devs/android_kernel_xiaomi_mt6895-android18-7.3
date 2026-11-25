@@ -17,6 +17,7 @@
 #include <linux/nvmem-provider.h>
 #include <linux/sched/clock.h>
 #include <linux/spmi.h>
+#include <linux/platform_device.h>
 
 #ifdef SUPPORT_EOSC_CALI
 #include <linux/mfd/mt6685/registers.h>

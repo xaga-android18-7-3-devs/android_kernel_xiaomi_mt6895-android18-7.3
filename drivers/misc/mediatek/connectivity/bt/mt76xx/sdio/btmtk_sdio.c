@@ -7320,7 +7320,7 @@ static int BTMTK_init(void)
 	BTMTK_INFO("%s driver(major %d) installed.",
 			"BT_chrdevfwlog", BT_majorfwlog);
 
-	pBTClass = class_create(THIS_MODULE, "BT_chrdev");
+	pBTClass = class_create("BT_chrdev");
 	if (IS_ERR(pBTClass)) {
 		BTMTK_ERR("class create fail, error code(%ld)",
 			PTR_ERR(pBTClass));

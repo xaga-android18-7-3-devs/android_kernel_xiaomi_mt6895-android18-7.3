@@ -500,12 +500,12 @@ static int mvpu_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int mvpu_remove(struct platform_device *pdev)
+static void mvpu_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 
 	dev_info(dev, "%s remove pass\n", __func__);
-	return 0;
+	return;
 }
 
 static struct platform_driver mvpu_driver = {

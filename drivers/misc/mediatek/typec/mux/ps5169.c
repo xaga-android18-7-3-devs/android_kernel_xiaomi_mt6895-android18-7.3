@@ -12,6 +12,7 @@
 #include <linux/platform_device.h>
 #include <linux/usb/typec.h>
 #include <linux/usb/typec_mux.h>
+#include <linux/pinctrl/consumer.h>
 
 #if IS_ENABLED(CONFIG_MTK_USB_TYPEC_MUX)
 #include "mux_switch.h"
@@ -158,12 +159,12 @@ static int ps5169_probe(struct i2c_client *client)
 	return ret;
 }
 
-static int ps5169_remove(struct i2c_client *client)
+static void ps5169_remove(struct i2c_client *client)
 {
 	struct ps5169 *ps = i2c_get_clientdata(client);
 
 	mtk_typec_switch_unregister(ps->sw);
-	return 0;
+	return;
 }
 
 static const struct i2c_device_id ps5169_table[] = {

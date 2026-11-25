@@ -12,6 +12,7 @@
 #include <linux/regmap.h>
 #include <linux/slab.h>
 #include <linux/thermal.h>
+#include <linux/platform_device.h>
 
 
 #define get_tia_rc_sel(val, offset, mask) (((val) & (mask)) >> (offset))

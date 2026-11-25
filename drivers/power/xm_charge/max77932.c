@@ -385,13 +385,13 @@ static const struct dev_pm_ops max77932_pm_ops = {
 	.resume = max77932_resume,
 };
 
-static int max77932_remove(struct i2c_client *client)
+static void max77932_remove(struct i2c_client *client)
 {
 	struct max77932_chip *max = i2c_get_clientdata(client);
 
 	cancel_delayed_work_sync(&max->irq_handle_work);
 
-	return 0;
+	return;
 }
 
 static void max77932_shutdown(struct i2c_client *client)

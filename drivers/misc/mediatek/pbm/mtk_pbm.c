@@ -28,6 +28,7 @@
 #include <mtk_gpufreq.h>
 #endif
 #include "mtk_pbm_gpu_cb.h"
+#include <linux/platform_device.h>
 
 #define DEFAULT_PBM_WEIGHT 1024
 #define MAX_FLASH_POWER 3500
@@ -855,7 +856,7 @@ static ssize_t mt_pbm_stop_proc_write
 #define PROC_FOPS_RW(name)						\
 static int mt_ ## name ## _proc_open(struct inode *inode, struct file *file)\
 {									\
-	return single_open(file, mt_ ## name ## _proc_show, PDE_DATA(inode));\
+	return single_open(file, mt_ ## name ## _proc_show, pde_data(inode));\
 }									\
 static const struct proc_ops mt_ ## name ## _proc_fops = {	\
 	.proc_open		= mt_ ## name ## _proc_open,			\
@@ -868,7 +869,7 @@ static const struct proc_ops mt_ ## name ## _proc_fops = {	\
 #define PROC_FOPS_RO(name)						\
 static int mt_ ## name ## _proc_open(struct inode *inode, struct file *file)\
 {									\
-	return single_open(file, mt_ ## name ## _proc_show, PDE_DATA(inode));\
+	return single_open(file, mt_ ## name ## _proc_show, pde_data(inode));\
 }									\
 static const struct proc_ops mt_ ## name ## _proc_fops = {	\
 	.proc_open		= mt_ ## name ## _proc_open,		\
@@ -1007,7 +1008,7 @@ static int pbm_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int pbm_remove(struct platform_device *pdev)
+static void pbm_remove(struct platform_device *pdev)
 {
 	struct cpu_pbm_policy *pbm_policy, *pbm_policy_t;
 
@@ -1023,7 +1024,7 @@ static int pbm_remove(struct platform_device *pdev)
 		kfree(pbm_policy);
 	}
 
-	return 0;
+	return;
 }
 
 static const struct of_device_id pbm_of_match[] = {

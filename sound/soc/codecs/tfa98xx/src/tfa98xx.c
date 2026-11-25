@@ -3508,7 +3508,7 @@ static void tfa98xx_remove(struct snd_soc_component *codec)
 {
 	struct tfa98xx *tfa98xx = snd_soc_component_get_drvdata(codec);
 #else
-static int tfa98xx_remove(struct snd_soc_codec *codec)
+static void tfa98xx_remove(struct snd_soc_codec *codec)
 {
 	struct tfa98xx *tfa98xx = snd_soc_codec_get_drvdata(codec);
 #endif
@@ -3530,7 +3530,7 @@ static int tfa98xx_remove(struct snd_soc_codec *codec)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,18,0)
 	return;
 #else
-	return 0;
+	return;
 #endif
 }
 

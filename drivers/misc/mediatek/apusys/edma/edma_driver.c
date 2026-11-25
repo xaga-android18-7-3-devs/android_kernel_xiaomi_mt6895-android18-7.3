@@ -224,9 +224,9 @@ static int mtk_edma_sub_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_edma_sub_remove(struct platform_device *pdev)
+static void mtk_edma_sub_remove(struct platform_device *pdev)
 {
-	return 0;
+	return;
 }
 
 static struct platform_driver mtk_edma_sub_driver = {
@@ -331,7 +331,7 @@ static int edma_probe(struct platform_device *pdev)
 	if (edma_reg_chardev(edma_device) == 0) {
 		/* Create class register */
 
-		edma_class = class_create(THIS_MODULE, EDMA_DEV_NAME);
+		edma_class = class_create(EDMA_DEV_NAME);
 		if (IS_ERR(edma_class)) {
 			ret = PTR_ERR(edma_class);
 			dev_notice(dev, "Unable to create class, err = %d\n",
@@ -368,7 +368,7 @@ dev_out:
 
 }
 
-static int edma_remove(struct platform_device *pdev)
+static void edma_remove(struct platform_device *pdev)
 {
 	struct edma_device *edma_device = platform_get_drvdata(pdev);
 
@@ -382,7 +382,7 @@ static int edma_remove(struct platform_device *pdev)
 
 	edma_remove_sysfs(&pdev->dev);
 
-	return 0;
+	return;
 }
 
 

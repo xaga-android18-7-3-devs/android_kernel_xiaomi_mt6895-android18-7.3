@@ -1699,7 +1699,7 @@ err_mutex:
 	return ret;
 }
 
-static int xmusb350_charger_remove(struct i2c_client *client)
+static void xmusb350_charger_remove(struct i2c_client *client)
 {
 	struct xmusb350_charger *chip = i2c_get_clientdata(client);
 
@@ -1713,7 +1713,7 @@ static int xmusb350_charger_remove(struct i2c_client *client)
 	if(product_name == PISSARRO)
 		cancel_delayed_work_sync(&chip->conn_therm_work);
 
-	return 0;
+	return;
 }
 
 static int xmusb350_suspend(struct device *dev)

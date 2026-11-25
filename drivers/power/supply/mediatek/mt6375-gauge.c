@@ -3719,7 +3719,7 @@ static int adc_cali_cdev_init(struct platform_device *pdev)
 		bm_err("adc_cali Error: cdev_add\n");
 
 	bat_cali_major = MAJOR(bat_cali_devno);
-	bat_cali_class = class_create(THIS_MODULE, BAT_CALI_DEVNAME);
+	bat_cali_class = class_create(BAT_CALI_DEVNAME);
 	class_dev = (struct class_device *)device_create(bat_cali_class,
 		NULL,
 		bat_cali_devno,
@@ -3999,12 +3999,12 @@ out_irq_chip:
 	return ret;
 }
 
-static int mt6375_gauge_remove(struct platform_device *pdev)
+static void mt6375_gauge_remove(struct platform_device *pdev)
 {
 	struct mt6375_priv *priv = platform_get_drvdata(pdev);
 
 	gauge_del_irq_chip(priv);
-	return 0;
+	return;
 }
 
 static void mt6375_gauge_shutdown(struct platform_device *pdev)

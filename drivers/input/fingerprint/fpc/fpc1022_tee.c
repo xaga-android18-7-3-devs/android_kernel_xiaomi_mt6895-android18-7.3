@@ -112,6 +112,7 @@ extern int mtk_drm_early_resume(int timeout);
 
 #include "teei_fp.h"
 #include "tee_client_api.h"
+#include <linux/pinctrl/consumer.h>
 struct TEEC_UUID uuid_ta_fpc = { 0x7778c03f, 0xc30c, 0x4dd0,
 	{0xa3, 0x19, 0xea, 0x29, 0x64, 0x3d, 0x4d, 0x4b}
 };
@@ -749,7 +750,7 @@ err_no_of_node:
 	return ret;
 }
 
-static int fpc1022_platform_remove(struct platform_device *pldev)
+static void fpc1022_platform_remove(struct platform_device *pldev)
 {
 	struct device *dev = &pldev->dev;
 	struct fpc1022_data *fpc1022 = dev_get_drvdata(dev);
@@ -770,7 +771,7 @@ static int fpc1022_platform_remove(struct platform_device *pldev)
 	regulator_put(buck);
 	devm_kfree(dev, fpc1022);
 
-	return 0;
+	return;
 }
 
 static struct of_device_id fpc1022_of_match[] = {
@@ -947,11 +948,11 @@ err_spi_setup:
 	return error;
 }
 
-static int fpc1022_spi_remove(struct spi_device *spi)
+static void fpc1022_spi_remove(struct spi_device *spi)
 {
 	printk(KERN_INFO "%s\n", __func__);
 
-	return 0;
+	return;
 }
 
 static struct of_device_id fpc1022_spi_of_match[] = {

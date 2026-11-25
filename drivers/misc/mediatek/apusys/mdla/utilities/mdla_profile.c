@@ -16,6 +16,7 @@
 #include <utilities/mdla_util.h>
 #include <utilities/mdla_debug.h>
 #include <utilities/mdla_trace.h>
+#include <linux/hrtimer.h>
 
 #define LAT_BRKDN_NUM (4)
 #define LAT_NUM       (LAT_BRKDN_NUM + 3)

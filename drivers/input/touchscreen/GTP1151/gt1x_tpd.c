@@ -65,7 +65,7 @@ static int tpd_i2c_probe(struct i2c_client *client,
 				const struct i2c_device_id *id);
 static int tpd_i2c_detect(struct i2c_client *client,
 				struct i2c_board_info *info);
-static int tpd_i2c_remove(struct i2c_client *client);
+static void tpd_i2c_remove(struct i2c_client *client);
 
 static irqreturn_t tpd_eint_interrupt_handler(int irq,
 							void *desc);
@@ -1115,11 +1115,11 @@ static u16 convert_productname(u8 *name)
 	return product;
 }
 
-static int tpd_i2c_remove(struct i2c_client *client)
+static void tpd_i2c_remove(struct i2c_client *client)
 {
 	gt1x_deinit();
 
-	return 0;
+	return;
 }
 
 static int tpd_local_init(void)

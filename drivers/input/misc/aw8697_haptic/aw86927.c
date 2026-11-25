@@ -39,6 +39,7 @@
 #include  "ringbuffer.h"
 #include "aw86927.h"
 #include "aw_config.h"
+#include <linux/hrtimer.h>
 
 
 #define AW86927_BROADCAST_ADDR			(0x00)

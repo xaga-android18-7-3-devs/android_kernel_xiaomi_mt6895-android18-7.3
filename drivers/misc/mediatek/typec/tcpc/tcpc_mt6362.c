@@ -2194,18 +2194,18 @@ err:
 	return ret;
 }
 
-static int mt6362_tcpc_remove(struct platform_device *pdev)
+static void mt6362_tcpc_remove(struct platform_device *pdev)
 {
 	struct mt6362_tcpc_data *tdata = platform_get_drvdata(pdev);
 
 	if (!tdata)
-		return 0;
+		return;
 #if CONFIG_WD_POLLING_ONLY
 	cancel_delayed_work_sync(&tdata->wd_poll_dwork);
 #endif /* CONFIG_WD_POLLING_ONLY */
 	if (tdata->tcpc)
 		tcpc_device_unregister(tdata->dev, tdata->tcpc);
-	return 0;
+	return;
 }
 
 static void mt6362_shutdown(struct platform_device *pdev)

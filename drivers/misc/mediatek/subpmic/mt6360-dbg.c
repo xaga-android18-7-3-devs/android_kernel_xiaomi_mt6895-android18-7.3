@@ -106,14 +106,14 @@ static int mt6360_dbg_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mt6360_dbg_remove(struct platform_device *pdev)
+static void mt6360_dbg_remove(struct platform_device *pdev)
 {
 	struct mt6360_dbg_info *mdi = platform_get_drvdata(pdev);
 	int i;
 
 	for (i = 0; i < MT6360_SLAVE_MAX; i++)
 		generic_debugfs_exit(&mdi->dbg_info[i]);
-	return 0;
+	return;
 }
 
 static const struct platform_device_id mt6360_dbg_id[] = {

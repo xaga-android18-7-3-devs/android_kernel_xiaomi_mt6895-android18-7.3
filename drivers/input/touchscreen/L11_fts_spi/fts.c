@@ -8834,7 +8834,7 @@ static int fts_probe(struct spi_device *client)
 #ifdef FTS_XIAOMI_TOUCHFEATURE
 		info->fts_tp_class = get_xiaomi_touch_class();
 #else
-		info->fts_tp_class = class_create(THIS_MODULE, "touch");
+		info->fts_tp_class = class_create("touch");
 #endif
 	info->fts_touch_dev = device_create(info->fts_tp_class, NULL, DCHIP_ID_0, info, "tp_dev");
 
@@ -9022,7 +9022,7 @@ ProbeErrorExit_0:
 static int fts_remove(struct i2c_client *client)
 {
 #else
-static int fts_remove(struct spi_device *client)
+static void fts_remove(struct spi_device *client)
 {
 #endif
 
@@ -9092,7 +9092,7 @@ static int fts_remove(struct spi_device *client)
 	/* free all */
 	kfree(info);
 
-	return OK;
+	return;
 }
 
 /**

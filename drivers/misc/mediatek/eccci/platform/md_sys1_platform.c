@@ -1335,9 +1335,9 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 	return 0;
 }
 
-static int ccci_modem_remove(struct platform_device *dev)
+static void ccci_modem_remove(struct platform_device *dev)
 {
-	return 0;
+	return;
 }
 
 static void ccci_modem_shutdown(struct platform_device *dev)

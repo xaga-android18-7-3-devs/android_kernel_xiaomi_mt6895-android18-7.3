@@ -484,7 +484,7 @@ static int us_prox_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int us_prox_remove(struct platform_device *pdev)
+static void us_prox_remove(struct platform_device *pdev)
 {
 	struct us_prox_data *us_prox;
 
@@ -497,7 +497,7 @@ static int us_prox_remove(struct platform_device *pdev)
 		kfree(us_prox);
 	}
 
-	return 0;
+	return;
 }
 
 static const struct of_device_id dt_match[] = {

@@ -47,7 +47,7 @@
 static struct mtk_ccu *dev_ccu;
 #endif
 static int mtk_ccu_probe(struct platform_device *dev);
-static int mtk_ccu_remove(struct platform_device *dev);
+static void mtk_ccu_remove(struct platform_device *dev);
 static int mtk_ccu_read_platform_info_from_dt(struct device_node
 	*node, uint32_t *ccu_hw_base, uint32_t *ccu_hw_size);
 static int mtk_ccu_get_power(struct device *dev);
@@ -57,7 +57,7 @@ static int
 mtk_ccu_allocate_mem(struct device *dev, struct mtk_ccu_mem_handle *memHandle)
 {
 	if (memHandle->meminfo.size <= 0)
-		return 0;
+		return;
 
 	/* get buffer virtual address */
 	memHandle->meminfo.va = dma_alloc_attrs(dev, memHandle->meminfo.size,
@@ -66,13 +66,13 @@ mtk_ccu_allocate_mem(struct device *dev, struct mtk_ccu_mem_handle *memHandle)
 
 	if (memHandle->meminfo.va == NULL) {
 		dev_err(dev, "fail to get buffer kernel virtual address");
-		return -EINVAL;
+		return;
 	}
 
 	dev_info(dev, "success: size(%x), va(%lx), mva(%lx)\n",
 	memHandle->meminfo.size, memHandle->meminfo.va, memHandle->meminfo.mva);
 
-	return 0;
+	return;
 }
 
 static int
@@ -920,7 +920,7 @@ static int mtk_ccu_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int mtk_ccu_remove(struct platform_device *pdev)
+static void mtk_ccu_remove(struct platform_device *pdev)
 {
 	struct mtk_ccu *ccu = platform_get_drvdata(pdev);
 
@@ -941,7 +941,7 @@ static int mtk_ccu_remove(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_MTK_CCU_DEBUG)
 	mtk_ccu_unreg_chardev(ccu);
 #endif
-	return 0;
+	return;
 }
 
 static int mtk_ccu_read_platform_info_from_dt(struct device_node
@@ -970,12 +970,12 @@ static int mtk_ccu1_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_ccu1_remove(struct platform_device *pdev)
+static void mtk_ccu1_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 
 	pm_runtime_disable(dev);
-	return 0;
+	return;
 }
 #endif
 

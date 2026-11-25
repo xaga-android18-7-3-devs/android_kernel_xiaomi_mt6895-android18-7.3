@@ -362,8 +362,8 @@ static int rt1711_regmap_init(struct rt1711_chip *chip)
 	if ((!props->name) || (!props->aliases))
 		return -ENOMEM;
 
-	strlcpy((char *)props->name, name, len+1);
-	strlcpy((char *)props->aliases, name, len+1);
+	strscpy((char *)props->name, name, len+1);
+	strscpy((char *)props->aliases, name, len+1);
 	props->io_log_en = 0;
 
 	chip->m_dev = rt_regmap_device_register(props,
@@ -1493,7 +1493,7 @@ static int rt1711_tcpcdev_init(struct rt1711_chip *chip, struct device *dev)
 	if (!desc->name)
 		return -ENOMEM;
 
-	strlcpy((char *)desc->name, name, len+1);
+	strscpy((char *)desc->name, name, len+1);
 
 	chip->tcpc_desc = desc;
 
@@ -1650,7 +1650,7 @@ err_regmap_init:
 	return ret;
 }
 
-static int rt1711_i2c_remove(struct i2c_client *client)
+static void rt1711_i2c_remove(struct i2c_client *client)
 {
 	struct rt1711_chip *chip = i2c_get_clientdata(client);
 
@@ -1661,7 +1661,7 @@ static int rt1711_i2c_remove(struct i2c_client *client)
 		rt1711_regmap_deinit(chip);
 	}
 
-	return 0;
+	return;
 }
 
 #if CONFIG_PM

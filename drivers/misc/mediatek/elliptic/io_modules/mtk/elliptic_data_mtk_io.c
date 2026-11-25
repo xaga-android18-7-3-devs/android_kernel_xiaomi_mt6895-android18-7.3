@@ -16,8 +16,8 @@
 #include <linux/errno.h>
 
 //#include <stdint.h>
-//#include <stddef.h>
-//#include <string.h>
+//#include <linux/stddef.h>
+//#include <linux/string.h>
 
 #include "scp_ipi_pin.h"
 #include <audio_task_manager.h>

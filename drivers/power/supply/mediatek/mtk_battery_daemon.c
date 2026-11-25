@@ -15,6 +15,7 @@
 #include <net/sock.h>		/* netlink */
 #include "mtk_battery_daemon.h"
 #include "mtk_battery.h"
+#include <linux/vmalloc.h>
 
 #if IS_ENABLED(CONFIG_PMIC_LBAT_SERVICE)
 #include <pmic_lbat_service.h>

@@ -161,7 +161,7 @@ static int __init cameralog_init(void)
     struct device *device;
     struct camlog_dev *camlog_dev = &camlogdev;
     camlog_major = register_chrdev(0, CAMLOG_DEV_NAME, &cameralog_fops);
-    camlog_class=class_create(THIS_MODULE, CAMLOG_DEV_NAME);
+    camlog_class=class_create(CAMLOG_DEV_NAME);
     if (IS_ERR(camlog_class)) {
         unregister_chrdev(camlog_major,  CAMLOG_DEV_NAME);
         pr_warn("Failed to create class.\n");

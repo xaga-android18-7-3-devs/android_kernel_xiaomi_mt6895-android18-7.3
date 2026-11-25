@@ -1560,7 +1560,7 @@ err_mutex:
 	return ret;
 }
 
-static int xmusb350_charger_remove(struct i2c_client *client)
+static void xmusb350_charger_remove(struct i2c_client *client)
 {
 	struct xmusb350_charger *chip = i2c_get_clientdata(client);
 
@@ -1573,7 +1573,7 @@ static int xmusb350_charger_remove(struct i2c_client *client)
 	cancel_delayed_work_sync(&chip->recheck_type_work);
 	cancel_delayed_work_sync(&chip->slow_pd_wa_work);
 
-	return 0;
+	return;
 }
 
 static int xmusb350_suspend(struct device *dev)

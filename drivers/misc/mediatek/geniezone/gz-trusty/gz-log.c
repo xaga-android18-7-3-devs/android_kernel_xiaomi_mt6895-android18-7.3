@@ -410,7 +410,7 @@ static int do_gz_log_read(struct gz_log_state *gls,
 static ssize_t gz_log_read(struct file *file, char __user *buf, size_t size,
 			   loff_t *ppos)
 {
-	struct gz_log_state *gls = PDE_DATA(file_inode(file));
+	struct gz_log_state *gls = pde_data(file_inode(file));
 	int ret = 0;
 
 	/* sanity check */
@@ -427,7 +427,7 @@ static ssize_t gz_log_read(struct file *file, char __user *buf, size_t size,
 
 static int gz_log_open(struct inode *inode, struct file *file)
 {
-	struct gz_log_state *gls = PDE_DATA(inode);
+	struct gz_log_state *gls = pde_data(inode);
 	int ret;
 
 	ret = nonseekable_open(inode, file);
@@ -444,7 +444,7 @@ static int gz_log_release(struct inode *inode, struct file *file)
 
 static unsigned int gz_log_poll(struct file *file, poll_table *wait)
 {
-	struct gz_log_state *gls = PDE_DATA(file_inode(file));
+	struct gz_log_state *gls = pde_data(file_inode(file));
 	int mask = 0;
 
 	if (!is_buf_empty(gls))
@@ -945,7 +945,7 @@ error_alloc_state:
 	return ret;
 }
 
-static int trusty_gz_log_remove(struct platform_device *pdev)
+static void trusty_gz_log_remove(struct platform_device *pdev)
 {
 	int ret = 0;
 	struct gz_log_state *gls = platform_get_drvdata(pdev);
@@ -981,7 +981,7 @@ static int trusty_gz_log_remove(struct platform_device *pdev)
 	kfree(gls);
 	memset(&glctx, 0, sizeof(glctx));
 
-	return 0;
+	return;
 }
 
 static const struct of_device_id trusty_gz_of_match[] = {

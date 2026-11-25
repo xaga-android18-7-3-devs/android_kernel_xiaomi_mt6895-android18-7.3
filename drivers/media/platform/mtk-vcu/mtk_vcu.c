@@ -29,7 +29,7 @@
 #include <linux/compat.h>
 #include <linux/freezer.h>
 #include <linux/pm_runtime.h>
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #include <linux/soc/mediatek/mtk-cmdq-ext.h>
 #include <linux/mailbox/mtk-cmdq-mailbox-ext.h>
 #include <linux/mailbox_controller.h>
@@ -2497,8 +2497,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 		goto err_add;
 	}
 
-	vcu_mtkdev[vcuid]->vcu_class = class_create(THIS_MODULE,
-						    vcu_mtkdev[vcuid]->vcuname);
+	vcu_mtkdev[vcuid]->vcu_class = class_create(vcu_mtkdev[vcuid]->vcuname);
 	if (IS_ERR_OR_NULL(vcu_mtkdev[vcuid]->vcu_class) == true) {
 		ret = (int)PTR_ERR(vcu_mtkdev[vcuid]->vcu_class);
 		dev_info(dev, "[VCU] class create fail (ret=%d)", ret);
@@ -2629,7 +2628,7 @@ static const struct of_device_id mtk_vcu_match[] = {
 
 MODULE_DEVICE_TABLE(of, mtk_vcu_match);
 
-static int mtk_vcu_remove(struct platform_device *pdev)
+static void mtk_vcu_remove(struct platform_device *pdev)
 {
 	struct mtk_vcu *vcu = platform_get_drvdata(pdev);
 
@@ -2644,7 +2643,7 @@ static int mtk_vcu_remove(struct platform_device *pdev)
 	cdev_del(vcu->vcu_cdev);
 	unregister_chrdev_region(vcu->vcu_devno, 1);
 
-	return 0;
+	return;
 }
 
 static const struct dev_pm_ops mtk_vcu_pm_ops = {
@@ -2729,9 +2728,9 @@ static const struct of_device_id mtk_vcu_io_match[] = {
 
 MODULE_DEVICE_TABLE(of, mtk_vcu_io_match);
 
-static int mtk_vcu_io_remove(struct platform_device *pdev)
+static void mtk_vcu_io_remove(struct platform_device *pdev)
 {
-	return 0;
+	return;
 }
 
 static struct platform_driver mtk_vcu_io_driver = {

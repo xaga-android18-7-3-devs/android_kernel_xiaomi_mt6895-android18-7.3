@@ -13,6 +13,7 @@
 #include <linux/irq.h>
 
 #include "spmi-mtk.h"
+#include <linux/platform_device.h>
 #if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
 #include <aee.h>
 #endif
@@ -1166,7 +1167,7 @@ err_put_ctrl:
 	return err;
 }
 
-static int mtk_spmi_remove(struct platform_device *pdev)
+static void mtk_spmi_remove(struct platform_device *pdev)
 {
 	struct spmi_controller *ctrl = platform_get_drvdata(pdev);
 	struct pmif *arb = spmi_controller_get_drvdata(ctrl);
@@ -1175,7 +1176,7 @@ static int mtk_spmi_remove(struct platform_device *pdev)
 		irq_domain_remove(arb->domain);
 	spmi_controller_remove(ctrl);
 	spmi_controller_put(ctrl);
-	return 0;
+	return;
 }
 
 static const struct of_device_id mtk_spmi_match_table[] = {

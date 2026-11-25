@@ -9,6 +9,7 @@
 #include <uapi/linux/dma-heap.h>
 #include "mtk_heap.h"
 #include "mtk-hcp_isp71.h"
+#include <linux/dma-mapping.h>
 
 static struct mtk_hcp_reserve_mblock *mb;
 

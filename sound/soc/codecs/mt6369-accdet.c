@@ -3166,7 +3166,7 @@ static int mt6369_accdet_probe(struct platform_device *pdev)
 	/* create class in sysfs, "sys/class/", so udev in userspace can create
 	 * device node, when device_create is called
 	 */
-	accdet->accdet_class = class_create(THIS_MODULE, ACCDET_DEVNAME);
+	accdet->accdet_class = class_create(ACCDET_DEVNAME);
 	if (!accdet->accdet_class) {
 		dev_dbg(&pdev->dev,
 			"Error: Create class failed (%d)\n", ret);
@@ -3240,7 +3240,7 @@ err_chrdevregion:
 	return ret;
 }
 
-static int mt6369_accdet_remove(struct platform_device *pdev)
+static void mt6369_accdet_remove(struct platform_device *pdev)
 {
 	destroy_workqueue(accdet->eint_workqueue);
 	destroy_workqueue(accdet->dis_micbias_workqueue);
@@ -3249,7 +3249,7 @@ static int mt6369_accdet_remove(struct platform_device *pdev)
 	class_destroy(accdet->accdet_class);
 	unregister_chrdev_region(accdet->accdet_devno, 1);
 	devm_kfree(&pdev->dev, accdet);
-	return 0;
+	return;
 }
 
 static struct platform_driver mt6369_accdet_driver = {

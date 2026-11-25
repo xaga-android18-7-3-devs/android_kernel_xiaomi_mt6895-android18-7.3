@@ -187,7 +187,7 @@ static int sec_init(struct platform_device *dev)
 		return ret;
 	}
 
-	sec_class = class_create(THIS_MODULE, SEC_DEV_NAME);
+	sec_class = class_create(SEC_DEV_NAME);
 	if (sec_class == NULL) {
 		pr_notice("[%s] Create class failed(0x%x)\n",
 			  SEC_DEV_NAME,
@@ -256,10 +256,10 @@ int masp_probe(struct platform_device *dev)
 }
 
 
-int masp_remove(struct platform_device *dev)
+void masp_remove(struct platform_device *dev)
 {
 	sec_exit();
-	return 0;
+	return;
 }
 
 static struct platform_driver masp_driver = {

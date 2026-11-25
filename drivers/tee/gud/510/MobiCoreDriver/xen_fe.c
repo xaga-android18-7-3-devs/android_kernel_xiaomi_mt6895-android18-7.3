@@ -487,12 +487,12 @@ static int xen_fe_probe(struct xenbus_device *xdev,
 	return 0;
 }
 
-static int xen_fe_remove(struct xenbus_device *dev)
+static void xen_fe_remove(struct xenbus_device *dev)
 {
 	struct tee_xfe *xfe = l_ctx.xfe;
 
 	tee_xfe_put(xfe);
-	return 0;
+	return;
 }
 
 static void xen_fe_backend_changed(struct xenbus_device *xdev,

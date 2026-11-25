@@ -10,6 +10,7 @@
 #include <linux/of_platform.h>
 #include <linux/usb/typec.h>
 #include <linux/usb/typec_mux.h>
+#include <linux/pinctrl/consumer.h>
 
 #if IS_ENABLED(CONFIG_MTK_USB_TYPEC_MUX)
 #include "mux_switch.h"
@@ -152,12 +153,12 @@ static int ptn36241g_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int ptn36241g_remove(struct platform_device *pdev)
+static void ptn36241g_remove(struct platform_device *pdev)
 {
 	struct ptn36241g *ptn = platform_get_drvdata(pdev);
 
 	mtk_typec_switch_unregister(ptn->sw);
-	return 0;
+	return;
 }
 
 static const struct of_device_id ptn36241g_ids[] = {

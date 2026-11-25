@@ -619,7 +619,7 @@ err_cleanup:
 	return ret;
 }
 
-static int bu24618_remove(struct i2c_client *client)
+static void bu24618_remove(struct i2c_client *client)
 {
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
 	struct bu24618_device *bu24618 = sd_to_bu24618_ois(sd);
@@ -632,7 +632,7 @@ static int bu24618_remove(struct i2c_client *client)
 		bu24618_power_off(bu24618);
 	pm_runtime_set_suspended(&client->dev);
 
-	return 0;
+	return;
 }
 
 static int __maybe_unused bu24618_ois_suspend(struct device *dev)

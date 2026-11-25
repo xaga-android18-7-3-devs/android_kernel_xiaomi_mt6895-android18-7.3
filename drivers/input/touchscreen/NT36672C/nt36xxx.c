@@ -26,6 +26,8 @@
 #include <linux/of_irq.h>
 
 #include "nt36xxx.h"
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #if NVT_TOUCH_ESD_PROTECT
 #include <linux/jiffies.h>
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */

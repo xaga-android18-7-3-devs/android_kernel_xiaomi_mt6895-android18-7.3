@@ -21,6 +21,7 @@
 #include <linux/gpio.h>
 
 #include "common_ese.h"
+#include <linux/timer.h>
 
 #define ESE_LEGACY_INTERFACE
 

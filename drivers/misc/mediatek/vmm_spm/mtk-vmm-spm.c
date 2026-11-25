@@ -11,6 +11,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/delay.h>
 #include <linux/irqflags.h>
+#include <linux/platform_device.h>
 
 #define ISPDVFS_DBG
 #ifdef ISPDVFS_DBG

@@ -397,7 +397,7 @@ err_cleanup:
 	return ret;
 }
 
-static int dw9825a_remove(struct i2c_client *client)
+static void dw9825a_remove(struct i2c_client *client)
 {
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
 	struct dw9825a_device *dw9825a = sd_to_dw9825a_vcm(sd);
@@ -411,7 +411,7 @@ static int dw9825a_remove(struct i2c_client *client)
 	pm_runtime_set_suspended(&client->dev);
 
 	LOG_INF("-\n");
-	return 0;
+	return;
 }
 
 static int __maybe_unused dw9825a_vcm_suspend(struct device *dev)

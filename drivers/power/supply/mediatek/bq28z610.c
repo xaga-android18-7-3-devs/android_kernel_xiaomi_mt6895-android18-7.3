@@ -2537,7 +2537,7 @@ static int fg_resume(struct device *dev)
 	return 0;
 }
 
-static int fg_remove(struct i2c_client *client)
+static void fg_remove(struct i2c_client *client)
 {
 	struct bq_fg_chip *bq = i2c_get_clientdata(client);
 
@@ -2546,7 +2546,7 @@ static int fg_remove(struct i2c_client *client)
 	mutex_destroy(&bq->i2c_rw_lock);
 	sysfs_remove_group(&bq->dev->kobj, &fg_attr_group);
 
-	return 0;
+	return;
 }
 
 static void fg_shutdown(struct i2c_client *client)

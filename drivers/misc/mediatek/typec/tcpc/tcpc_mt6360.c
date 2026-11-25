@@ -18,7 +18,7 @@
 #include <linux/kthread.h>
 #include <linux/cpu.h>
 #include <linux/version.h>
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #include <linux/of_irq.h>
 #include <linux/sched/clock.h>
 #include <uapi/linux/sched/types.h>
@@ -574,8 +574,8 @@ static int mt6360_regmap_init(struct mt6360_chip *chip)
 	props->aliases = kzalloc(len + 1, GFP_KERNEL);
 	if ((!props->name) || (!props->aliases))
 		return -ENOMEM;
-	strlcpy((char *)props->name, name, len + 1);
-	strlcpy((char *)props->aliases, name, len + 1);
+	strscpy((char *)props->name, name, len + 1);
+	strscpy((char *)props->aliases, name, len + 1);
 	props->io_log_en = 0;
 	chip->m_dev = rt_regmap_device_register(props, &mt6360_regmap_fops,
 						chip->dev, chip->client, chip);
@@ -2397,7 +2397,7 @@ static int mt6360_tcpcdev_init(struct mt6360_chip *chip, struct device *dev)
 	desc->name = kzalloc(len + 1, GFP_KERNEL);
 	if (!desc->name)
 		return -ENOMEM;
-	strlcpy((char *)desc->name, name, len + 1);
+	strscpy((char *)desc->name, name, len + 1);
 
 	chip->tcpc_desc = desc;
 	chip->tcpc = tcpc_device_register(dev, desc, &mt6360_tcpc_ops, chip);
@@ -2616,7 +2616,7 @@ err_tcpc_reg:
 	return ret;
 }
 
-static int mt6360_i2c_remove(struct i2c_client *client)
+static void mt6360_i2c_remove(struct i2c_client *client)
 {
 	struct mt6360_chip *chip = i2c_get_clientdata(client);
 
@@ -2633,7 +2633,7 @@ static int mt6360_i2c_remove(struct i2c_client *client)
 #endif /* CONFIG_RT_REGMAP */
 	}
 
-	return 0;
+	return;
 }
 
 #if CONFIG_PM

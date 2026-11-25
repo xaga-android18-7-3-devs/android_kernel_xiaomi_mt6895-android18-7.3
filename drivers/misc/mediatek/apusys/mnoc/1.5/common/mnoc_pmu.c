@@ -21,6 +21,7 @@
 //#include "mnoc_met_events.h"
 
 #include "mnoc_util.h"
+#include <linux/hrtimer.h>
 
 /* in micro-seconds (us) */
 #define PERIOD_DEFAULT 1000

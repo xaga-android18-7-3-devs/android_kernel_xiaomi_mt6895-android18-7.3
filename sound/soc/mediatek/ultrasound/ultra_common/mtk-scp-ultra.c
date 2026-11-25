@@ -9,6 +9,7 @@
 #include "mtk-scp-ultra.h"
 #include "mtk-afe-fe-dai.h"
 #include "mtk-afe-external.h"
+#include <sound/soc-card.h>
 #if IS_ENABLED(CONFIG_MTK_ULTRASND_PROXIMITY)
 #include "scp.h"
 #endif

@@ -12,6 +12,8 @@
 #include <linux/slab.h>
 #include <leds-mtk.h>
 #include "../drivers/gpu/drm/mediatek/mediatek_v2/mtk_panel_ext.h"
+#include <linux/device.h>
+#include <linux/of.h>
 
 extern int __attribute__ ((weak)) mtk_drm_gateic_set_backlight(unsigned int level, char func);
 extern int __attribute__ ((weak)) _gate_ic_backlight_set(unsigned int brightness);

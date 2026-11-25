@@ -6,6 +6,7 @@
 #include "charger_class.h"
 #include "mtk_charger.h"
 #include "mtk_pe5.h"
+#include <linux/power_supply.h>
 
 enum mtk_chg_type {
 	MTK_CHGTYP_SWCHG = 0,

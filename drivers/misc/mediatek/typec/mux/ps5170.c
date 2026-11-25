@@ -16,6 +16,7 @@
 #include <linux/atomic.h>
 #include <linux/interrupt.h>
 #include "tcpm.h"
+#include <linux/pinctrl/consumer.h>
 
 #if IS_ENABLED(CONFIG_MTK_USB_TYPEC_MUX)
 #include "mux_switch.h"
@@ -418,14 +419,14 @@ static int ps5170_probe(struct i2c_client *client)
 	return ret;
 }
 
-static int ps5170_remove(struct i2c_client *client)
+static void ps5170_remove(struct i2c_client *client)
 {
 	struct ps5170 *ps = i2c_get_clientdata(client);
 
 	mtk_typec_switch_unregister(ps->sw);
 	typec_mux_unregister(ps->mux);
 	/* typec_switch_unregister(pi->sw); */
-	return 0;
+	return;
 }
 
 static int __maybe_unused ps5170_suspend(struct device *dev)

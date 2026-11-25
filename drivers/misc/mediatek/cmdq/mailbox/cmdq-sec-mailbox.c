@@ -1751,14 +1751,14 @@ static int cmdq_sec_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int cmdq_sec_remove(struct platform_device *pdev)
+static void cmdq_sec_remove(struct platform_device *pdev)
 {
 	struct cmdq_sec *cmdq = platform_get_drvdata(pdev);
 
 	mbox_controller_unregister(&cmdq->mbox);
 	if (!cmdq->unprepare_in_idle)
 		clk_unprepare(cmdq->clock);
-	return 0;
+	return;
 }
 
 static struct platform_driver cmdq_sec_drv = {

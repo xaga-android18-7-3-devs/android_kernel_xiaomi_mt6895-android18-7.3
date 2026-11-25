@@ -158,7 +158,7 @@ fail:
 	return error;
 }
 
-static int remove_maple_controller(struct device *dev)
+static void remove_maple_controller(struct device *dev)
 {
 	struct maple_device *mdev = to_maple_dev(dev);
 	struct dc_pad *pad = maple_get_drvdata(mdev);
@@ -168,7 +168,7 @@ static int remove_maple_controller(struct device *dev)
 	maple_set_drvdata(mdev, NULL);
 	kfree(pad);
 
-	return 0;
+	return;
 }
 
 static struct maple_driver dc_pad_driver = {

@@ -251,10 +251,10 @@ static int wmt_detect_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int wmt_detect_remove(struct platform_device *pdev)
+static void wmt_detect_remove(struct platform_device *pdev)
 {
 	wmt_gpio_deinit();
-	return 0;
+	return;
 }
 #endif
 
@@ -330,7 +330,7 @@ static int wmt_detect_driver_init(void)
 		goto err1;
 	}
 
-	pDetectClass = class_create(THIS_MODULE, WMT_DETECT_DEVICE_NAME);
+	pDetectClass = class_create(WMT_DETECT_DEVICE_NAME);
 	if (IS_ERR(pDetectClass)) {
 		WMT_DETECT_PR_ERR("class create fail, error code(%ld)\n", PTR_ERR(pDetectClass));
 		goto err1;

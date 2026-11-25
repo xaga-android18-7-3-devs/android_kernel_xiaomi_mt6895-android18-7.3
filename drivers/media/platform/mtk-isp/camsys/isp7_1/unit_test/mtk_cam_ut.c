@@ -956,7 +956,7 @@ static inline int cam_reg_char_dev(struct mtk_cam_ut *ut)
 		goto EXIT;
 	}
 
-	ut->class = class_create(THIS_MODULE, CAM_DEV_NAME);
+	ut->class = class_create(CAM_DEV_NAME);
 	if (IS_ERR(ut->class)) {
 		ret = PTR_ERR(ut->class);
 		dev_dbg(ut->dev, "Fail to create class, %d\n", ret);
@@ -1285,7 +1285,7 @@ static int mtk_cam_ut_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_cam_ut_remove(struct platform_device *pdev)
+static void mtk_cam_ut_remove(struct platform_device *pdev)
 {
 	struct mtk_cam_ut *ut =
 		(struct mtk_cam_ut *)platform_get_drvdata(pdev);
@@ -1294,7 +1294,7 @@ static int mtk_cam_ut_remove(struct platform_device *pdev)
 
 	cam_unreg_char_dev(ut);
 
-	return 0;
+	return;
 }
 
 static int mtk_cam_ut_pm_suspend(struct device *dev)

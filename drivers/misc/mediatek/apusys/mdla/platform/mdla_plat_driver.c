@@ -10,6 +10,7 @@
 #include <utilities/mdla_util.h>
 
 #include "mdla_plat_internal.h"
+#include <linux/of.h>
 
 static u32 nr_core_ids = 1;
 static u32 default_polling_cmd_done;

@@ -2121,7 +2121,7 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 }
 
 static int gf_probe(struct spi_device *spi);
-static int gf_remove(struct spi_device *spi);
+static void gf_remove(struct spi_device *spi);
 
 static struct spi_driver gf_spi_driver = {
 	.driver = {
@@ -2395,7 +2395,7 @@ static int gf_probe(struct spi_device *spi)
 #endif //SUPPORT_REE_SPI
 
 	/* create class */
-	gf_dev->class = class_create(THIS_MODULE, GF_CLASS_NAME);
+	gf_dev->class = class_create(GF_CLASS_NAME);
 	if (IS_ERR(gf_dev->class)) {
 		gf_debug(ERR_LOG, "%s, Failed to create class.\n", __func__);
 		status = -ENODEV;
@@ -2562,7 +2562,7 @@ err:
 	return status;
 }
 
-static int gf_remove(struct spi_device *spi)
+static void gf_remove(struct spi_device *spi)
 {
 	struct gf_device *gf_dev = spi_get_drvdata(spi);
 
@@ -2588,7 +2588,7 @@ static int gf_remove(struct spi_device *spi)
 	if (gf_dev->input == NULL) {
 		kfree(gf_dev);
 		FUNC_EXIT();
-		return 0;
+		return;
 	}
 	mutex_lock(&gf_dev->release_lock);
 	input_unregister_device(gf_dev->input);
@@ -2634,7 +2634,7 @@ static int gf_remove(struct spi_device *spi)
 	kfree(gf_dev);
 	// kfree(freq_to_set);
 	FUNC_EXIT();
-	return 0;
+	return;
 }
 
 /*-------------------------------------------------------------------------*/

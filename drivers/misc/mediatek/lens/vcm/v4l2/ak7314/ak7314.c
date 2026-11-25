@@ -349,7 +349,7 @@ err_cleanup:
 	return ret;
 }
 
-static int ak7314_remove(struct i2c_client *client)
+static void ak7314_remove(struct i2c_client *client)
 {
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
 	struct ak7314_device *ak7314 = sd_to_ak7314_vcm(sd);
@@ -362,7 +362,7 @@ static int ak7314_remove(struct i2c_client *client)
 		ak7314_power_off(ak7314);
 	pm_runtime_set_suspended(&client->dev);
 
-	return 0;
+	return;
 }
 
 static int __maybe_unused ak7314_vcm_suspend(struct device *dev)

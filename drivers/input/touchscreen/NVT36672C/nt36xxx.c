@@ -37,6 +37,8 @@
 #endif
 
 #include "nt36xxx.h"
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #ifndef NVT_SAVE_TESTDATA_IN_FILE
 #include "nt36xxx_mp_ctrlram.h"
 #endif

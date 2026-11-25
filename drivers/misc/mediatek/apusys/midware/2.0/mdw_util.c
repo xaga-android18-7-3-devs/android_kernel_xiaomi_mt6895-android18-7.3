@@ -5,6 +5,7 @@
 
 #include "mdw_ioctl.h"
 #include "mdw_cmn.h"
+#include <linux/vmalloc.h>
 
 int mdw_util_ioctl(struct mdw_fpriv *mpriv, void *data)
 {

@@ -1465,7 +1465,7 @@ static const struct dev_pm_ops bq25980_pm_ops = {
 	.resume		= bq25980_resume,
 };
 
-static int bq25980_remove(struct i2c_client *client)
+static void bq25980_remove(struct i2c_client *client)
 {
 	struct bq25980_device *bq = i2c_get_clientdata(client);
 	int ret = 0;
@@ -1478,7 +1478,7 @@ static int bq25980_remove(struct i2c_client *client)
 	mutex_destroy(&bq->i2c_rw_lock);
 	bq_info("%s BQ25980 shutdown!\n", bq->log_tag);
 
-	return ret;
+	return;
 }
 
 static void bq25980_shutdown(struct i2c_client *client)

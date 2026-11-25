@@ -271,7 +271,7 @@ static int gt9896s_parse_dt(struct device_node *node,
 	if (!r) {
 		ts_info("avdd name form dt: %s", name_tmp);
 		if (strlen(name_tmp) < sizeof(board_data->avdd_name))
-			strlcpy(board_data->avdd_name,
+			strscpy(board_data->avdd_name,
 				name_tmp, sizeof(board_data->avdd_name));
 		else
 			ts_info("invalied avdd name length: %ld > %ld",
@@ -1359,7 +1359,7 @@ static void gt9896s_pdev_release(struct device *dev)
 #define BOOT_UPDATE_FIRMWARE_NAME novatek_firmware
 char novatek_firmware[25];
 
-static int gt9896s_spi_remove(struct spi_device *spi)
+static void gt9896s_spi_remove(struct spi_device *spi)
 {
 	if (gt9896s_pdev) {
 		platform_device_unregister(gt9896s_pdev);
@@ -1369,7 +1369,7 @@ static int gt9896s_spi_remove(struct spi_device *spi)
 	}
 
 	ts_info("GT9896S SPI");
-	return 0;
+	return;
 }
 
 
@@ -1457,15 +1457,15 @@ static int gt9896s_spi_probe(struct spi_device *spi)
 			if (strcmp("ft8756_fhdp_dphy_vdo_truly", gt9896s_lcm_buf) == 0) {
 				if (ts_device->board_data.panel_max_x == 1080
 					&& ts_device->board_data.panel_max_y == 2300) {
-					strlcpy(panel_config_buf,
+					strscpy(panel_config_buf,
 						"gt9896s_cfg_6893v02", 20);
-					strlcpy(panel_firmware_buf,
+					strscpy(panel_firmware_buf,
 						"gt9896s_firmware_6893v02", 25);
 				} else if (ts_device->board_data.panel_max_x == 1080
 					&& ts_device->board_data.panel_max_y == 2280) {
-					strlcpy(panel_config_buf,
+					strscpy(panel_config_buf,
 						"gt9896s_cfg_6893v01", 20);
-					strlcpy(panel_firmware_buf,
+					strscpy(panel_firmware_buf,
 						"gt9896s_firmware_6893v01", 25);
 				} else {
 					ts_info("%s, fault firmware!", gt9896s_lcm_buf);
@@ -1476,15 +1476,15 @@ static int gt9896s_spi_probe(struct spi_device *spi)
 					gt9896s_lcm_buf) == 0)) {
 				if (ts_device->board_data.panel_max_x == 1080
 					&& ts_device->board_data.panel_max_y == 2280) {
-					strlcpy(panel_config_buf,
+					strscpy(panel_config_buf,
 						"gt9896s_cfg_6893v05", 20);
-					strlcpy(panel_firmware_buf,
+					strscpy(panel_firmware_buf,
 						"gt9896s_firmware_6893v05", 25);
 				} else if (ts_device->board_data.panel_max_x == 1080
 					&& ts_device->board_data.panel_max_y == 2300) {
-					strlcpy(panel_config_buf,
+					strscpy(panel_config_buf,
 						"gt9896s_cfg_6893v02", 20);
-					strlcpy(panel_firmware_buf,
+					strscpy(panel_firmware_buf,
 						"gt9896s_firmware_6893v02", 25);
 				} else {
 					ts_info("%s, fault firmware!", gt9896s_lcm_buf);
@@ -1499,9 +1499,9 @@ static int gt9896s_spi_probe(struct spi_device *spi)
 					gt9896s_lcm_buf) == 0)) {
 				if (ts_device->board_data.panel_max_x == 1080
 					&& ts_device->board_data.panel_max_y == 2400) {
-					strlcpy(panel_config_buf,
+					strscpy(panel_config_buf,
 						"gt9896s_cfg_6893v04", 20);
-					strlcpy(panel_firmware_buf,
+					strscpy(panel_firmware_buf,
 						"gt9896s_firmware_6893v04", 25);
 				} else {
 					ts_info("%s, fault firmware!", gt9896s_lcm_buf);

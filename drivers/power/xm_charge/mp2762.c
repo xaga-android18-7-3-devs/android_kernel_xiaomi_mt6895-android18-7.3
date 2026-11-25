@@ -1255,13 +1255,13 @@ static int mp2762_resume(struct device *dev)
 	return disable_irq_wake(chip->platform_data.irq);
 }
 
-static int mp2762_charger_remove(struct i2c_client *client)
+static void mp2762_charger_remove(struct i2c_client *client)
 {
 	struct mp2762 *chip = i2c_get_clientdata(client);
 
 	sysfs_remove_group(&chip->dev->kobj, &mp2762_attr_group);
 
-	return 0;
+	return;
 }
 
 static void mp2762_charger_shutdown(struct i2c_client *client)

@@ -9,7 +9,7 @@
 #include <audio_task_manager.h>
 #include <linux/spinlock.h>
 #include <linux/device.h>
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #include <linux/mutex.h>
 
 #include <adsp_helper.h>
@@ -21,6 +21,8 @@
 #include "mtk-dsp-common.h"
 #include "mtk-dsp-platform-driver.h"
 #include "mtk-base-afe.h"
+#include <linux/vmalloc.h>
+#include <sound/soc-card.h>
 
 static DEFINE_MUTEX(adsp_wakelock_lock);
 

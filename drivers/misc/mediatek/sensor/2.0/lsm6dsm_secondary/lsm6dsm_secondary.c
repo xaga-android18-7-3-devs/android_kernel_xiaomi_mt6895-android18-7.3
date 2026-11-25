@@ -208,13 +208,13 @@ init_fail:
 	return err;
 }
 
-static int lsm6dsm_remove(struct spi_device *spi_dev)
+static void lsm6dsm_remove(struct spi_device *spi_dev)
 {
 	struct lsm6dsm_device *driver_dev = spi_get_drvdata(spi_dev);
 
 	hf_manager_destroy(driver_dev->hf_dev.manager);
 	kfree(driver_dev);
-	return 0;
+	return;
 }
 
 static const struct of_device_id lsm6dsm_ids[] = {

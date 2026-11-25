@@ -203,7 +203,7 @@ fail:
 	return error;
 }
 
-static int remove_maple_kbd(struct device *dev)
+static void remove_maple_kbd(struct device *dev)
 {
 	struct maple_device *mdev = to_maple_dev(dev);
 	struct dc_kbd *kbd = maple_get_drvdata(mdev);
@@ -214,7 +214,7 @@ static int remove_maple_kbd(struct device *dev)
 	kfree(kbd);
 
 	maple_set_drvdata(mdev, NULL);
-	return 0;
+	return;
 }
 
 static struct maple_driver dc_kbd_driver = {

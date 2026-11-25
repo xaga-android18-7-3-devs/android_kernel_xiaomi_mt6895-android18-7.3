@@ -629,7 +629,7 @@ ERROR:
 /*
  * ged driver remove
  */
-static int ged_pdrv_remove(struct platform_device *pdev)
+static void ged_pdrv_remove(struct platform_device *pdev)
 {
 #ifndef GED_BUFFER_LOG_DISABLE
 	ged_log_buf_free(gpufreq_ged_log);
@@ -685,7 +685,7 @@ static int ged_pdrv_remove(struct platform_device *pdev)
 
 	remove_proc_entry(GED_DRIVER_DEVICE_NAME, NULL);
 
-	return GED_OK;
+	return;
 }
 
 /*

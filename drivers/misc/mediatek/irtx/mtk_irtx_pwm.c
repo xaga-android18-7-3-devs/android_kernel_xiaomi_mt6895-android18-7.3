@@ -451,7 +451,7 @@ static int irtx_probe(struct platform_device *plat_dev)
 		goto exit;
 	}
 
-	dev_class = class_create(THIS_MODULE, irtx_driver_name);
+	dev_class = class_create(irtx_driver_name);
 	dev = device_create(dev_class, NULL, dev_t_irtx, NULL, "irtx");
 	if (IS_ERR(dev)) {
 		ret = PTR_ERR(dev);

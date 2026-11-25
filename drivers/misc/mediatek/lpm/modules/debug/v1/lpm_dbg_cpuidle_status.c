@@ -27,6 +27,7 @@
 #include "mtk_cpupm_dbg.h"
 #include "mtk_cpuidle_status.h"
 #include "mtk_cpuidle_cpc.h"
+#include <linux/hrtimer.h>
 
 #define DUMP_INTERVAL       sec_to_ns(5)
 static u64 last_dump_ns;

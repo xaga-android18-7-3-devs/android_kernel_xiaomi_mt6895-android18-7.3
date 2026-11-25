@@ -8,6 +8,7 @@
 #include <linux/regmap.h>
 #include <linux/spmi.h>
 #include <dt-bindings/spmi/spmi.h>
+#include <linux/of.h>
 
 struct mtk_spmi_pmic_debug_data {
 	struct mutex lock;
@@ -145,11 +146,11 @@ static int mtk_spmi_pmic_debug_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int mtk_spmi_pmic_debug_remove(struct platform_device *pdev)
+static void mtk_spmi_pmic_debug_remove(struct platform_device *pdev)
 {
 	device_remove_file(&pdev->dev, &dev_attr_pmic_access);
 
-	return 0;
+	return;
 }
 
 static const struct of_device_id mtk_spmi_pmic_debug_of_match[] = {

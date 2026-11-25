@@ -34,6 +34,8 @@
 #include "aw_haptic.h"
 #include "aw8697.h"
 #include "aw86927.h"
+#include <linux/gpio.h>
+#include <linux/pinctrl/consumer.h>
 
 #define AW_DRIVER_VERSION		"v0.5.1.1"
 
@@ -872,7 +874,7 @@ err_parse_dt:
 }
 
 
-static int awinic_i2c_remove(struct i2c_client *i2c)
+static void awinic_i2c_remove(struct i2c_client *i2c)
 {
 	struct awinic *awinic = i2c_get_clientdata(i2c);
 
@@ -915,13 +917,13 @@ static int awinic_i2c_remove(struct i2c_client *i2c)
 		awinic->aw86927 = NULL;
 	} else {
 		aw_err("%s no chip\n", __func__);
-		return -ERANGE;
+		return;
 	}
 	release_rb();
 	device_init_wakeup(awinic->dev, false);
 
 	aw_info("%s exit\n", __func__);
-	return 0;
+	return;
 }
 
 

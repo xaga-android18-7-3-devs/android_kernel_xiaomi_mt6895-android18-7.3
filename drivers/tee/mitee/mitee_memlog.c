@@ -297,7 +297,7 @@ static int do_mitee_memlog_read(struct mitee_memlog_state *s,
 static ssize_t mitee_memlog_read(struct file *file, char __user *buf, size_t size,
 			   loff_t *ppos)
 {
-	struct mitee_memlog_state *s = PDE_DATA(file_inode(file));
+	struct mitee_memlog_state *s = pde_data(file_inode(file));
 	int ret = 0;
 
 	if (atomic_xchg(&s->readable, 0)) {
@@ -310,7 +310,7 @@ static ssize_t mitee_memlog_read(struct file *file, char __user *buf, size_t siz
 
 static int mitee_memlog_open(struct inode *inode, struct file *file)
 {
-	struct mitee_memlog_state *s = PDE_DATA(inode);
+	struct mitee_memlog_state *s = pde_data(inode);
 	int ret;
 
 	ret = nonseekable_open(inode, file);
@@ -327,7 +327,7 @@ static int mitee_memlog_release(struct inode *inode, struct file *file)
 
 static unsigned int mitee_memlog_poll(struct file *file, struct poll_table_struct *wait)
 {
-	struct mitee_memlog_state *s = PDE_DATA(file_inode(file));
+	struct mitee_memlog_state *s = pde_data(file_inode(file));
 	int mask = 0;
 
 	if (!is_buf_empty(s))
@@ -350,7 +350,7 @@ static const struct proc_ops mitee_memlog_fops = {
 static ssize_t mitee_memlog_key_read(struct file *file, char __user *buf, size_t size,
 			   loff_t *ppos)
 {
-	struct mitee_memlog_state *s = PDE_DATA(file_inode(file));
+	struct mitee_memlog_state *s = pde_data(file_inode(file));
 	int ret = 0;
 	char* psrc = NULL;
 	pr_err("enter miteelog mitee_memlog_key_read\n");

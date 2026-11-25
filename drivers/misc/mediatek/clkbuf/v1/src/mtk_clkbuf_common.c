@@ -6,6 +6,7 @@
 #include <linux/of.h>
 
 #include "mtk_clkbuf_common.h"
+#include <linux/regmap.h>
 
 static const char *chip_name[CLKBUF_CHIP_ID_MAX] __initconst = {
 	[MT6983] = "mediatek,mt6983",

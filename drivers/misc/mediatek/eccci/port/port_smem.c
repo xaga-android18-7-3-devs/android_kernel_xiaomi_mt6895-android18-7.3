@@ -15,6 +15,8 @@
 #include "mt-plat/mtk_ccci_common.h"
 #include "ccci_fsm.h"
 #include "port_smem.h"
+#include <linux/hrtimer.h>
+#include <linux/sched/clock.h>
 
 #define TAG SMEM
 

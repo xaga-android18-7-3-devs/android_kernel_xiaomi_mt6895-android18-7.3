@@ -573,9 +573,9 @@ static int md_ccif_probe(struct platform_device *dev)
 	return 0;
 }
 
-int md_ccif_remove(struct platform_device *dev)
+void md_ccif_remove(struct platform_device *dev)
 {
-	return 0;
+	return;
 }
 
 void md_ccif_shutdown(struct platform_device *dev)

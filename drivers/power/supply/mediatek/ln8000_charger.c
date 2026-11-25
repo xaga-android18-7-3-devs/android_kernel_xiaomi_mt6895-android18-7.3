@@ -27,7 +27,7 @@
 #include <linux/of_gpio.h>
 #include <linux/of_device.h>
 #include <linux/pm_runtime.h>
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #include <linux/power_supply.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
@@ -40,6 +40,7 @@
 #include "charger_class.h"
 #include "mtk_charger.h"
 #include "ln8000_charger.h"
+#include <linux/gpio.h>
 #if defined(CONFIG_TARGET_PRODUCT_XAGA)
 #include "../../../misc/hwid/hwid.h"
 #endif
@@ -2369,7 +2370,7 @@ err_devmem:
 	return ret;
 }
 
-static int ln8000_remove(struct i2c_client *client)
+static void ln8000_remove(struct i2c_client *client)
 {
 	struct ln8000_info *info = i2c_get_clientdata(client);
 
@@ -2393,7 +2394,7 @@ static int ln8000_remove(struct i2c_client *client)
 	kfree(info->pdata);
 	kfree(info);
 
-	return 0;
+	return;
 }
 
 static void ln8000_shutdown(struct i2c_client *client)

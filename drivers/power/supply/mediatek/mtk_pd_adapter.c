@@ -1278,9 +1278,9 @@ err_register_adapter_dev:
 	return ret;
 }
 
-static int mtk_pd_adapter_remove(struct platform_device *dev)
+static void mtk_pd_adapter_remove(struct platform_device *dev)
 {
-	return 0;
+	return;
 }
 
 static void mtk_pd_adapter_shutdown(struct platform_device *dev)

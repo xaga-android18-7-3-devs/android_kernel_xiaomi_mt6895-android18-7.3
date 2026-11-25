@@ -739,7 +739,7 @@ static int mtk_protected_memory_allocator_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int protected_memory_allocator_remove(struct platform_device *pdev)
+static void protected_memory_allocator_remove(struct platform_device *pdev)
 {
 	struct protected_memory_allocator_device *pma_dev =
 		platform_get_drvdata(pdev);
@@ -747,7 +747,7 @@ static int protected_memory_allocator_remove(struct platform_device *pdev)
 	struct device *dev;
 
 	if (!pma_dev)
-		return -EINVAL;
+		return;
 
 	epma_dev = container_of(pma_dev, struct simple_pma_device, pma_dev);
 	dev = epma_dev->dev;
@@ -764,7 +764,7 @@ static int protected_memory_allocator_remove(struct platform_device *pdev)
 	dev_info(&pdev->dev,
 		"Protected memory allocator removed successfully\n");
 
-	return 0;
+	return;
 }
 
 static const struct of_device_id protected_memory_allocator_dt_ids[] = {

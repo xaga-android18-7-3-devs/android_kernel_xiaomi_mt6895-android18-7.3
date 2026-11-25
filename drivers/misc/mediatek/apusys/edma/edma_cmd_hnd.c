@@ -23,6 +23,7 @@
 #include "apusys_power.h"
 #include "edma_dbgfs.h"
 #include "edma_plat_internal.h"
+#include <linux/timer.h>
 
 #define EDMA_POWEROFF_TIME_DEFAULT 2000
 

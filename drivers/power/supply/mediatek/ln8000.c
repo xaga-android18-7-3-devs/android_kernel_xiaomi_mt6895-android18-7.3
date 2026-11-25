@@ -2044,7 +2044,7 @@ err_devmem:
 	return ret;
 }
 
-static int ln8000_remove(struct i2c_client *client)
+static void ln8000_remove(struct i2c_client *client)
 {
 	struct ln8000_info *info = i2c_get_clientdata(client);
 
@@ -2069,7 +2069,7 @@ static int ln8000_remove(struct i2c_client *client)
 	kfree(info->pdata);
 	kfree(info);
 
-	return 0;
+	return;
 }
 
 static void ln8000_shutdown(struct i2c_client *client)

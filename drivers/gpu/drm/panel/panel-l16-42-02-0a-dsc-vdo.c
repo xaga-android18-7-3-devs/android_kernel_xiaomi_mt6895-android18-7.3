@@ -34,6 +34,8 @@
 #endif
 #include <linux/i2c-dev.h>
 #include <linux/i2c.h>
+#include <linux/of.h>
+#include <linux/vmalloc.h>
 extern int get_panel_dead_flag(void);
 static const char *panel_name = "panel_name=dsi_l16_42_02_0a_dsc_vdo";
 static char led_wp_info_str[64] = {0};

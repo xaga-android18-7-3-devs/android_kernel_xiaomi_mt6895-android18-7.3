@@ -34,6 +34,7 @@
 #include "debug_drv.h"
 #include "apusys_debug_api.h"
 #include <debug_platform.h>
+#include <linux/vmalloc.h>
 
 #define FORCE_REG_DUMP_ENABLE (0)
 
@@ -352,7 +353,7 @@ static int debug_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int debug_remove(struct platform_device *pdev)
+static void debug_remove(struct platform_device *pdev)
 {
 	LOG_DEBUG("+\n");
 
@@ -363,7 +364,7 @@ static int debug_remove(struct platform_device *pdev)
 
 	LOG_DEBUG("-\n");
 
-	return 0;
+	return;
 }
 
 static struct platform_driver debug_driver = {

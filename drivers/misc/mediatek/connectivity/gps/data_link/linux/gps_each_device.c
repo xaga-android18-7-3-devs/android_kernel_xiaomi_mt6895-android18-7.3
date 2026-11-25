@@ -454,7 +454,7 @@ int gps_dl_cdev_setup(struct gps_each_device *dev, int index)
 		return result;
 	}
 
-	dev->cls = class_create(THIS_MODULE, dev->cfg.dev_name);
+	dev->cls = class_create(dev->cfg.dev_name);
 	if (IS_ERR(dev->cls)) {
 		GDL_LOGE("class_create fail on %s", dev->cfg.dev_name);
 		return -1;

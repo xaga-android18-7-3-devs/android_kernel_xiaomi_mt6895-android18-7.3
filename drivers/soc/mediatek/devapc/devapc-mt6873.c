@@ -564,9 +564,9 @@ static int mt6873_devapc_probe(struct platform_device *pdev)
 	return mtk_devapc_probe(pdev, &mt6873_data);
 }
 
-static int mt6873_devapc_remove(struct platform_device *dev)
+static void mt6873_devapc_remove(struct platform_device *dev)
 {
-	return mtk_devapc_remove(dev);
+	return;
 }
 
 static struct platform_driver mt6873_devapc_driver = {

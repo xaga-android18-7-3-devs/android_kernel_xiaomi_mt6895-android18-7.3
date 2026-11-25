@@ -1929,12 +1929,12 @@ static void clear_dapm_works(struct hdac_device *hdev)
 			cancel_work_sync(&pin->ports[i].dapm_work);
 }
 
-static int hdac_hdmi_dev_remove(struct hdac_device *hdev)
+static void hdac_hdmi_dev_remove(struct hdac_device *hdev)
 {
 	clear_dapm_works(hdev);
 	snd_hdac_display_power(hdev->bus, hdev->addr, false);
 
-	return 0;
+	return;
 }
 
 static int hdac_hdmi_runtime_suspend(struct device *dev)

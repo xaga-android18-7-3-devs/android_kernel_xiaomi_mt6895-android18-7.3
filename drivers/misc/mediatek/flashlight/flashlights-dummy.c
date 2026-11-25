@@ -470,7 +470,7 @@ err_out:
 	return err;
 }
 
-static int dummy_i2c_remove(struct i2c_client *client)
+static void dummy_i2c_remove(struct i2c_client *client)
 {
 	struct dummy_chip_data *chip = i2c_get_clientdata(client);
 
@@ -483,7 +483,7 @@ static int dummy_i2c_remove(struct i2c_client *client)
 
 	pr_debug("Remove done.\n");
 
-	return 0;
+	return;
 }
 
 static const struct i2c_device_id dummy_i2c_id[] = {
@@ -579,7 +579,7 @@ err_free:
 	return err;
 }
 
-static int dummy_remove(struct platform_device *pdev)
+static void dummy_remove(struct platform_device *pdev)
 {
 	struct dummy_platform_data *pdata = dev_get_platdata(&pdev->dev);
 	int i;
@@ -603,7 +603,7 @@ static int dummy_remove(struct platform_device *pdev)
 
 	pr_debug("Remove done.\n");
 
-	return 0;
+	return;
 }
 
 #ifdef CONFIG_OF

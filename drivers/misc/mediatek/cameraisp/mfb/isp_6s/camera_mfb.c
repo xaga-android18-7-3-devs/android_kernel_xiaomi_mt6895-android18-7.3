@@ -64,7 +64,7 @@
 #endif
 
 #ifdef MFB_USE_WAKELOCK
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #endif
 
 /*GKI*/
@@ -4187,7 +4187,7 @@ PM_OK:
 #endif
 
 		/* Create class register */
-		pMFBClass = class_create(THIS_MODULE, "MFBdrv");
+		pMFBClass = class_create("MFBdrv");
 		if (IS_ERR(pMFBClass)) {
 			Ret = PTR_ERR(pMFBClass);
 			LOG_ERR("Unable to create class, err = %d", Ret);

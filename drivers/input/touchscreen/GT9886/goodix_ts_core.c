@@ -21,6 +21,7 @@
 #include <uapi/linux/sched/types.h>
 #define TAG_CORE ""
 #include "goodix_ts_core.h"
+#include <linux/pinctrl/consumer.h>
 
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 38)
 #include <linux/input/mt.h>
@@ -2188,7 +2189,7 @@ out:
 	return r;
 }
 
-static int goodix_ts_remove(struct platform_device *pdev)
+static void goodix_ts_remove(struct platform_device *pdev)
 {
 	struct goodix_ts_core *core_data =
 		platform_get_drvdata(pdev);
@@ -2196,7 +2197,7 @@ static int goodix_ts_remove(struct platform_device *pdev)
 	goodix_ts_power_off(core_data);
 	goodix_debugfs_exit();
 	goodix_ts_sysfs_exit(core_data);
-	return 0;
+	return;
 }
 
 #ifdef CONFIG_PM

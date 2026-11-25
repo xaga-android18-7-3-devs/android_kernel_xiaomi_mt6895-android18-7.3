@@ -709,14 +709,14 @@ batt_err:
 	return ret;
 }
 
-static int wm97xx_remove(struct device *dev)
+static void wm97xx_remove(struct device *dev)
 {
 	struct wm97xx *wm = dev_get_drvdata(dev);
 
 	wm97xx_remove_battery(wm);
 	wm97xx_unregister_touch(wm);
 
-	return 0;
+	return;
 }
 
 static int wm97xx_mfd_probe(struct platform_device *pdev)

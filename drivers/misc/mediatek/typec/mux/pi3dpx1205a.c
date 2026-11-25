@@ -541,14 +541,14 @@ static int pi3dpx1205a_probe(struct i2c_client *client,
 	return ret;
 }
 
-static int pi3dpx1205a_remove(struct i2c_client *client)
+static void pi3dpx1205a_remove(struct i2c_client *client)
 {
 	struct pi3dpx1205a *pi3dpx = i2c_get_clientdata(client);
 
 	mtk_typec_switch_unregister(pi3dpx->sw);
 	typec_mux_unregister(pi3dpx->mux);
 	/* typec_switch_unregister(pi->sw); */
-	return 0;
+	return;
 }
 
 static const struct i2c_device_id pi3dpx1205a_id_table[] = {

@@ -2211,9 +2211,9 @@ static int vcp_io_device_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int vcp_io_device_remove(struct platform_device *dev)
+static void vcp_io_device_remove(struct platform_device *dev)
 {
-	return 0;
+	return;
 }
 
 static int vcp_device_probe(struct platform_device *pdev)
@@ -2492,7 +2492,7 @@ static int vcp_device_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int vcp_device_remove(struct platform_device *pdev)
+static void vcp_device_remove(struct platform_device *pdev)
 {
 	pm_runtime_disable(&pdev->dev);
 
@@ -2509,7 +2509,7 @@ static int vcp_device_remove(struct platform_device *pdev)
 		vcp_mbox_pin_send = NULL;
 	}
 
-	return 0;
+	return;
 }
 
 static int mtk_vcp_suspend(struct device *pdev)

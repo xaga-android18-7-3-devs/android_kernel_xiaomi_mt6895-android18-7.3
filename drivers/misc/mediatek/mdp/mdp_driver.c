@@ -1205,7 +1205,7 @@ static int cmdq_probe(struct platform_device *pDevice)
 
 	status = cdev_add(gMdpCDev, gMdpDevNo, 1);
 
-	gMDPClass = class_create(THIS_MODULE, MDP_DRIVER_DEVICE_NAME);
+	gMDPClass = class_create(MDP_DRIVER_DEVICE_NAME);
 	object = device_create(gMDPClass, NULL, gMdpDevNo, NULL,
 		MDP_DRIVER_DEVICE_NAME);
 
@@ -1233,11 +1233,11 @@ static int cmdq_probe(struct platform_device *pDevice)
 }
 
 
-static int cmdq_remove(struct platform_device *pDevice)
+static void cmdq_remove(struct platform_device *pDevice)
 {
 	cmdq_core_remove();
 	disable_irq(cmdq_dev_get_irq_id());
-	return 0;
+	return;
 }
 
 

@@ -25,6 +25,7 @@
 
 #include "gpueb_helper.h"
 #include "gpueb_reserved_mem.h"
+#include <linux/vmalloc.h>
 
 phys_addr_t gpueb_mem_base_phys;
 phys_addr_t gpueb_mem_base_virt;

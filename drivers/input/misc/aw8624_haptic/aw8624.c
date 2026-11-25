@@ -4551,7 +4551,7 @@ err_parse_dt:
 	return ret;
 }
 
-static int aw8624_i2c_remove(struct i2c_client *i2c)
+static void aw8624_i2c_remove(struct i2c_client *i2c)
 {
 	struct aw8624 *aw8624 = i2c_get_clientdata(i2c);
 
@@ -4573,7 +4573,7 @@ static int aw8624_i2c_remove(struct i2c_client *i2c)
 	devm_kfree(&i2c->dev, aw8624);
 	aw8624 = NULL;
 
-	return 0;
+	return;
 }
 
 static const struct i2c_device_id aw8624_i2c_id[] = {

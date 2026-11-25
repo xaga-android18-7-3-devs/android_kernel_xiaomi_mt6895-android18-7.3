@@ -1389,7 +1389,7 @@ static int st54spi_probe(struct spi_device *spi)
 	return status;
 }
 
-static int st54spi_remove(struct spi_device *spi)
+static void st54spi_remove(struct spi_device *spi)
 {
 	struct st54spi_data *st54spi = spi_get_drvdata(spi);
 
@@ -1416,7 +1416,7 @@ static int st54spi_remove(struct spi_device *spi)
 
 	mutex_unlock(&device_list_lock);
 
-	return 0;
+	return;
 }
 
 static struct spi_driver st54spi_spi_driver = {
@@ -1452,7 +1452,7 @@ static int __init st54spi_init(void)
 		__register_chrdev(0, 0, N_SPI_MINORS, "spi", &st54spi_fops);
 	pr_info("Loading st54spi driver, major: %d\n", spidev_major);
 
-	st54spi_class = class_create(THIS_MODULE, "st54spi");
+	st54spi_class = class_create("st54spi");
 	if (IS_ERR(st54spi_class)) {
 		unregister_chrdev(spidev_major, st54spi_spi_driver.driver.name);
 		return PTR_ERR(st54spi_class);

@@ -109,7 +109,7 @@ err_free_trig_info:
 	return ERR_PTR(ret);
 }
 
-static int iio_trig_loop_remove(struct iio_sw_trigger *swt)
+static void iio_trig_loop_remove(struct iio_sw_trigger *swt)
 {
 	struct iio_loop_info *trig_info;
 
@@ -119,7 +119,7 @@ static int iio_trig_loop_remove(struct iio_sw_trigger *swt)
 	iio_trigger_free(swt->trigger);
 	kfree(trig_info);
 
-	return 0;
+	return;
 }
 
 static const struct iio_sw_trigger_ops iio_trig_loop_ops = {

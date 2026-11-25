@@ -435,7 +435,7 @@ err_xfe_create:
 }
 
 /* Called when device is unregistered */
-static int xen_be_remove(struct xenbus_device *xdev)
+static void xen_be_remove(struct xenbus_device *xdev)
 {
 	struct tee_xfe *xfe = dev_get_drvdata(&xdev->dev);
 
@@ -446,7 +446,7 @@ static int xen_be_remove(struct xenbus_device *xdev)
 	mutex_unlock(&l_ctx.xfes_mutex);
 
 	tee_xfe_put(xfe);
-	return 0;
+	return;
 }
 
 static inline int xen_be_map_ring_valloc(struct xenbus_device *dev,
@@ -607,7 +607,7 @@ static int xen_be_early_init(int (*probe)(void), int (*start)(void))
 	if (IS_ERR(be_vm_id))
 		return PTR_ERR(be_vm_id);
 
-	strlcpy(l_ctx.vm_id, be_vm_id, sizeof(l_ctx.vm_id));
+	strscpy(l_ctx.vm_id, be_vm_id, sizeof(l_ctx.vm_id));
 	kfree(be_vm_id);
 	return 0;
 };

@@ -117,7 +117,7 @@ fail:
 	return error;
 }
 
-static int remove_maple_mouse(struct device *dev)
+static void remove_maple_mouse(struct device *dev)
 {
 	struct maple_device *mdev = to_maple_dev(dev);
 	struct dc_mouse *mse = maple_get_drvdata(mdev);
@@ -127,7 +127,7 @@ static int remove_maple_mouse(struct device *dev)
 	maple_set_drvdata(mdev, NULL);
 	kfree(mse);
 
-	return 0;
+	return;
 }
 
 static struct maple_driver dc_mouse_driver = {

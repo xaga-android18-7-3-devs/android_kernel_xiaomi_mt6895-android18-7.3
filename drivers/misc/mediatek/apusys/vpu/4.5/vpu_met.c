@@ -12,6 +12,7 @@
 
 #define CREATE_TRACE_POINTS
 #include "met_vpusys_events.h"
+#include <linux/hrtimer.h>
 
 #define vpu_trace_dump(fmt, args...) \
 { \

@@ -759,7 +759,7 @@ err_out:
 	return err;
 }
 
-static int lm3643_i2c_remove(struct i2c_client *client)
+static void lm3643_i2c_remove(struct i2c_client *client)
 {
 	struct lm3643_chip_data *chip = i2c_get_clientdata(client);
 
@@ -772,7 +772,7 @@ static int lm3643_i2c_remove(struct i2c_client *client)
 
 	pr_debug("Remove done.\n");
 
-	return 0;
+	return;
 }
 
 static const struct i2c_device_id lm3643_i2c_id[] = {
@@ -877,7 +877,7 @@ err_free:
 	return err;
 }
 
-static int lm3643_remove(struct platform_device *pdev)
+static void lm3643_remove(struct platform_device *pdev)
 {
 	struct lm3643_platform_data *pdata = dev_get_platdata(&pdev->dev);
 	int i;
@@ -900,7 +900,7 @@ static int lm3643_remove(struct platform_device *pdev)
 
 	pr_debug("Remove done.\n");
 
-	return 0;
+	return;
 }
 
 #ifdef CONFIG_OF

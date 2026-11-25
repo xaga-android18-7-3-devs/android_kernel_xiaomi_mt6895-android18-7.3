@@ -523,7 +523,7 @@ out_free_rproc:
 	return ret;
 }
 
-static int apu_remove(struct platform_device *pdev)
+static void apu_remove(struct platform_device *pdev)
 {
 	struct mtk_apu *apu = platform_get_drvdata(pdev);
 	struct mtk_apu_hw_ops *hw_ops = &apu->platdata->ops;
@@ -546,13 +546,13 @@ static int apu_remove(struct platform_device *pdev)
 	apu_mem_remove(apu);
 	if (!hw_ops->apu_memmap_remove) {
 		WARN_ON(1);
-		return -EINVAL;
+		return;
 	}
 	hw_ops->apu_memmap_remove(apu);
 
 	rproc_free(apu->rproc);
 
-	return 0;
+	return;
 }
 
 #ifndef MT6879_APUSYS_RV_PLAT_DATA

@@ -14,6 +14,7 @@
 #include <linux/types.h>
 #define CREATE_TRACE_POINTS
 #include "thermal_trace.h"
+#include <linux/hrtimer.h>
 
 /*==================================================
  * trace point API export

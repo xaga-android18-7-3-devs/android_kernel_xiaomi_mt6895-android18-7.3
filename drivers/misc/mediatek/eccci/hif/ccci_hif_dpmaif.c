@@ -65,6 +65,7 @@
 #include "net_pool.h"
 #include "md_spd_dvfs_method.h"
 #include "md_spd_dvfs_fn.h"
+#include <linux/hrtimer.h>
 
 #ifndef CCCI_KMODULE_ENABLE
 #if defined(CCCI_SKB_TRACE)

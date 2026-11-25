@@ -3693,7 +3693,7 @@ static int adc_cali_cdev_init(struct platform_device *pdev)
 		bm_err("adc_cali Error: cdev_add\n");
 
 	bat_cali_major = MAJOR(bat_cali_devno);
-	bat_cali_class = class_create(THIS_MODULE, BAT_CALI_DEVNAME);
+	bat_cali_class = class_create(BAT_CALI_DEVNAME);
 	class_dev = (struct class_device *)device_create(bat_cali_class,
 		NULL,
 		bat_cali_devno,
@@ -3845,13 +3845,13 @@ static const struct of_device_id mt6359_gauge_of_match[] = {
 	{},
 };
 
-static int mt6359_gauge_remove(struct platform_device *pdev)
+static void mt6359_gauge_remove(struct platform_device *pdev)
 {
 	struct mtk_gauge *gauge = platform_get_drvdata(pdev);
 
 	if (gauge)
 		devm_kfree(&pdev->dev, gauge);
-	return 0;
+	return;
 }
 
 MODULE_DEVICE_TABLE(of, mt6359_gauge_of_match);

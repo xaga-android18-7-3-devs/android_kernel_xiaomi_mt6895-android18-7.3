@@ -122,7 +122,7 @@ static unsigned long __read_mostly tracing_mark_write_addr;
 
 /*  #include "smi_common.h" */
 
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 /* CCF */
 #if !defined(CONFIG_MTK_LEGACY) && defined(CONFIG_COMMON_CLK) /*CCF*/
 #include <linux/clk.h>
@@ -3199,7 +3199,7 @@ static signed int RSC_probe(struct platform_device *pDev)
 #endif
 
 		/* Create class register */
-		pRSCClass = class_create(THIS_MODULE, "RSCdrv");
+		pRSCClass = class_create("RSCdrv");
 		if (IS_ERR(pRSCClass)) {
 			Ret = PTR_ERR(pRSCClass);
 			LOG_ERR("Unable to create class, err = %d", Ret);

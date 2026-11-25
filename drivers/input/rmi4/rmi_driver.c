@@ -1029,7 +1029,7 @@ int rmi_driver_resume(struct rmi_device *rmi_dev, bool clear_wake)
 }
 EXPORT_SYMBOL_GPL(rmi_driver_resume);
 
-static int rmi_driver_remove(struct device *dev)
+static void rmi_driver_remove(struct device *dev)
 {
 	struct rmi_device *rmi_dev = to_rmi_device(dev);
 	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
@@ -1042,7 +1042,7 @@ static int rmi_driver_remove(struct device *dev)
 	irq_domain_remove(data->irqdomain);
 	data->irqdomain = NULL;
 
-	return 0;
+	return;
 }
 
 #ifdef CONFIG_OF

@@ -12,6 +12,7 @@
 #include <asm/timex.h>
 #include "sspm_define.h"
 #include "sspm_timesync.h"
+#include <linux/hrtimer.h>
 
 #if SSPM_MBOX_SHARE_SUPPORT
 #define sspm_ts_write(id, val) \

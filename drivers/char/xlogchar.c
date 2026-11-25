@@ -161,7 +161,7 @@ static int xlogchar_setup_cdev(dev_t devno)
 		pr_info("xlog cdev registration failed !\n");
 		return err;
 	}
-	xlogdriver->xlogchar_class = class_create(THIS_MODULE, "xlog");
+	xlogdriver->xlogchar_class = class_create("xlog");
 	if (IS_ERR(xlogdriver->xlogchar_class)) {
 		pr_err("Error creating xlogchar class.\n");
 		return PTR_ERR(xlogdriver->xlogchar_class);
@@ -189,7 +189,7 @@ static int __init xlogchar_init(void)
 	xlogdriver->num = 1;
 	xlogdriver->name = ((void *)xlogdriver) + sizeof(struct xlogchar_dev);
 	xlogdriver->free_size = XLOGBUF_SIZE;
-	strlcpy(xlogdriver->name, "xlog", 4);
+	strscpy(xlogdriver->name, "xlog", 4);
 	/* Get major number from kernel and initialize */
 	ret = alloc_chrdev_region(&dev, xlogdriver->minor_start,
 				    xlogdriver->num, xlogdriver->name);

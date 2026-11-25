@@ -22,7 +22,7 @@
 #include <linux/module.h>
 #include <linux/of_platform.h>
 #include <linux/slab.h>
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #include <gz-trusty/smcall.h>
 #include <gz-trusty/trusty.h>
 #include <gz-trusty/trusty_ipc.h>
@@ -42,6 +42,7 @@
 #include "mtee_ut/gz_chmem_ut.h"
 #include "mtee_ut/gz_vreg_ut.h"
 #include "unittest.h"
+#include <linux/platform_device.h>
 
 #define enable_code 0 /*replace #if 0*/
 

@@ -696,13 +696,13 @@ err_get_chg_dev:
 	return ret;
 }
 
-static int rt_pd_manager_remove(struct platform_device *pdev)
+static void rt_pd_manager_remove(struct platform_device *pdev)
 {
 	int ret = 0;
 	struct rt_pd_manager_data *rpmd = platform_get_drvdata(pdev);
 
 	if (!rpmd)
-		return -EINVAL;
+		return;
 
 	ret = unregister_tcp_dev_notifier(rpmd->tcpc, &rpmd->pd_nb,
 					  TCP_NOTIFY_TYPE_ALL);
@@ -717,7 +717,7 @@ static int rt_pd_manager_remove(struct platform_device *pdev)
 #endif /* CONFIG_WATER_DETECTION */
 #endif /* CONFIG_MTK_CHARGER */
 
-	return ret;
+	return;
 }
 
 static const struct of_device_id rt_pd_manager_of_match[] = {

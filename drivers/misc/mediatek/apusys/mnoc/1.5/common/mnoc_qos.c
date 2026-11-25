@@ -34,6 +34,8 @@ static struct engine_pm_qos_counter engine_pm_qos_counter[NR_APU_QOS_ENGINE];
 #include <mtk_qos_bound.h>
 #include <mtk_qos_sram.h>
 #include "apusys_power.h"
+#include <linux/of.h>
+#include <linux/timer.h>
 
 
 #define DEFAUTL_QOS_POLLING_TIME (16)

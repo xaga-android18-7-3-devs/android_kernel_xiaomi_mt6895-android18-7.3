@@ -41,6 +41,7 @@
 #include <linux/platform_data/spi-mt65xx.h>
 #include "p73.h"
 #include "../nfc/nxp-i2c/common_ese.h"
+#include <linux/pinctrl/consumer.h>
 
 #define CLOCK_SPI 1
 #ifdef CLOCK_SPI

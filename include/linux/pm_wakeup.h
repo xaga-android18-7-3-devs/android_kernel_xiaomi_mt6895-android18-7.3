@@ -1,3 +1,4 @@
+#include <linux/device.h>
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  *  pm_wakeup.h - Power management wakeup interface

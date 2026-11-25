@@ -34,6 +34,8 @@
 #include  "ringbuffer.h"
 #include "aw_config.h"
 #include "aw8697.h"
+#include <linux/hrtimer.h>
+#include <linux/vmalloc.h>
 
 /******************************************************
  *

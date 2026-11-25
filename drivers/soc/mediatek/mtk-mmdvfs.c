@@ -11,6 +11,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
+#include <linux/of.h>
 
 #define MMDVFS_DBG
 #define MAX_OPP_NUM (6)

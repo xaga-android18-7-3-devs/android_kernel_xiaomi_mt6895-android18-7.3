@@ -38,6 +38,7 @@
 //mtk099077: #include <memory-amms.h>
 #include "ccci_util_log.h"
 #include "ccci_util_lib_main.h"
+#include <linux/vmalloc.h>
 /*************************************************************************
  **** Local debug option for this file only ******************************
  *************************************************************************

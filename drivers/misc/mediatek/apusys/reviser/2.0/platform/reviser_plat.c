@@ -10,6 +10,7 @@
 #include "reviser_cmn.h"
 #include "reviser_plat.h"
 #include "reviser_drv.h"
+#include <linux/of.h>
 
 
 int reviser_plat_init(struct platform_device *pdev)

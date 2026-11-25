@@ -4,6 +4,7 @@
  */
 
 #include <lpm_timer.h>
+#include <linux/timer.h>
 
 #define LPM_TIMER_GET_INTERVAL(ms)		msecs_to_jiffies(ms)
 #define LPM_TIMER_GET_TIME(jif)		jiffies_to_msecs(jif)

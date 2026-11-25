@@ -659,7 +659,7 @@ static int cs42l43_dai_probe(struct snd_soc_dai *dai)
 	return 0;
 }
 
-static int cs42l43_dai_remove(struct snd_soc_dai *dai)
+static void cs42l43_dai_remove(struct snd_soc_dai *dai)
 {
 	struct snd_soc_component *component = dai->component;
 	struct cs42l43_codec *priv = snd_soc_component_get_drvdata(component);
@@ -668,7 +668,7 @@ static int cs42l43_dai_remove(struct snd_soc_dai *dai)
 	for (i = 0; i < ARRAY_SIZE(priv->kctl); i++)
 		priv->kctl[i] = NULL;
 
-	return 0;
+	return;
 }
 
 static const struct snd_soc_dai_ops cs42l43_asp_ops = {

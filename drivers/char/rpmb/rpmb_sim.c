@@ -595,7 +595,7 @@ err:
 	return ret;
 }
 
-static int rpmb_sim_remove(struct device *dev)
+static void rpmb_sim_remove(struct device *dev)
 {
 	struct rpmb_sim_dev *rsdev;
 
@@ -609,7 +609,7 @@ static int rpmb_sim_remove(struct device *dev)
 
 	kfree(rsdev->da);
 	kfree(rsdev);
-	return 0;
+	return;
 }
 
 static void rpmb_sim_shutdown(struct device *dev)

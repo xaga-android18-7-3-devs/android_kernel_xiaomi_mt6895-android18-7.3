@@ -203,7 +203,7 @@ static int mtk_composite_probe(struct platform_device *dev)
 		pr_info("failed to allocate  media_device\n");
 		goto mdev_end;
 	}
-	strlcpy(pfdev->v4l2_dev.mdev->model, "mtk_camera_af",
+	strscpy(pfdev->v4l2_dev.mdev->model, "mtk_camera_af",
 			sizeof(pfdev->v4l2_dev.mdev->model));
 	pfdev->v4l2_dev.mdev->dev = &(dev->dev);
 
@@ -261,14 +261,14 @@ vdec_end:
 	return rc;
 }
 
-static int mtk_composite_remove(struct platform_device *dev)
+static void mtk_composite_remove(struct platform_device *dev)
 {
 	struct mtk_composite_v4l2_device *isp = platform_get_drvdata(dev);
 
 	v4l2_async_notifier_unregister(&isp->notifier);
 	mtk_composite_unregister_entities(isp);
 
-	return 0;
+	return;
 }
 
 static void mtk_composite_shutdown(struct platform_device *dev)

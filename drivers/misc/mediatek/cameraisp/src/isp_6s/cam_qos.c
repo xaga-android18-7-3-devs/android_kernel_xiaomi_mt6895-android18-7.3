@@ -22,6 +22,8 @@
 #include "mtk-interconnect.h"
 #include "inc/cam_qos.h"
 #include "inc/cam_common.h"
+#include <linux/of.h>
+#include <linux/pm.h>
 
 #define CONFIG_MTK_QOS_SUPPORT_ENABLE
 //#define EP_STAGE

@@ -27,6 +27,7 @@
 #include <linux/suspend.h>
 
 #include "camera_mem.h"
+#include <linux/of.h>
 
 
 #define CAM_MEM_DEV_NAME "camera-mem"
@@ -994,7 +995,7 @@ static int cam_mem_probe(struct platform_device *pDev)
 			pDev->dev.of_node->name);
 
 	/* Create class register */
-	pCamMemClass = class_create(THIS_MODULE, "CamMemDrv");
+	pCamMemClass = class_create("CamMemDrv");
 	if (IS_ERR(pCamMemClass)) {
 		Ret = PTR_ERR(pCamMemClass);
 		LOG_NOTICE("Unable to create class, err = %d\n", Ret);
@@ -1029,7 +1030,7 @@ EXIT:
 /*******************************************************************************
  * Called when the device is being detached from the driver
  ******************************************************************************/
-static int cam_mem_remove(struct platform_device *pDev)
+static void cam_mem_remove(struct platform_device *pDev)
 {
 	LOG_NOTICE("+\n");
 
@@ -1046,7 +1047,7 @@ static int cam_mem_remove(struct platform_device *pDev)
 
 	kfree(cam_mem_dev.larbs);
 
-	return 0;
+	return;
 }
 
 /*******************************************************************************

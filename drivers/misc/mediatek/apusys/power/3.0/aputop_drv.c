@@ -11,13 +11,14 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #if IS_ENABLED(CONFIG_PM_SLEEP)
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #endif
 #include <linux/uaccess.h>
 
 #include "apu_top.h"
 #include "aputop_rpmsg.h"
 #include <apu_top_entry.h>
+#include <linux/of.h>
 
 const struct apupwr_plat_data *pwr_data;
 
@@ -191,17 +192,17 @@ static int apu_top_probe(struct platform_device *pdev)
 	return pwr_data->plat_aputop_pb(pdev);
 }
 
-static int apu_top_remove(struct platform_device *pdev)
+static void apu_top_remove(struct platform_device *pdev)
 {
 	if (check_pwr_data())
-		return -ENODEV;
+		return;
 
 	dev_info(&pdev->dev, "%s %s\n", __func__, pwr_data->plat_name);
 	pwr_data->plat_aputop_rm(pdev);
 	pm_runtime_disable(&pdev->dev);
 	apu_pwr_wake_exit();
 
-	return 0;
+	return;
 }
 
 static int apu_top_suspend(struct device *dev)

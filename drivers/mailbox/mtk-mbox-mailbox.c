@@ -16,6 +16,7 @@
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/of_fdt.h>
+#include <linux/platform_device.h>
 #ifdef CONFIG_OF_RESERVED_MEM
 #include <linux/of_reserved_mem.h>
 #endif
@@ -248,12 +249,12 @@ static const struct of_device_id tinysys_mbox_of_ids[] = {
 	{}
 };
 
-static int tinysys_mbox_remove(struct platform_device *pdev)
+static void tinysys_mbox_remove(struct platform_device *pdev)
 {
 #ifdef CONFIG_MTK_SCMI_TIMEOUT_HOOK
 	unregister_trace_android_vh_scmi_timeout_sync(scmi_timeout_set, NULL);
 #endif
-	return 0;
+	return;
 }
 
 static struct platform_driver tinysys_mbox_drv = {

@@ -560,7 +560,7 @@ static int gps2scp_test_init(void)
 		pr_info("cdev_add fail: %d\n", err);
 		goto err_out;
 	}
-	gps2scp_devobj_test->cls = class_create(THIS_MODULE, "gps2scp_test");
+	gps2scp_devobj_test->cls = class_create("gps2scp_test");
 	if (IS_ERR(gps2scp_devobj_test->cls)) {
 		pr_info("Unable to create class, err = %d\n", (int)PTR_ERR(gps2scp_devobj_test->cls));
 	goto err_out;
@@ -620,7 +620,7 @@ static int gps2scp_init(void)
 		pr_info("cdev_add fail: %d\n", err);
 		goto err_out;
 	}
-	gps2scp_devobj->cls = class_create(THIS_MODULE, "gps2scp");
+	gps2scp_devobj->cls = class_create("gps2scp");
 	if (IS_ERR(gps2scp_devobj->cls)) {
 		pr_info("Unable to create class, err = %d\n", (int)PTR_ERR(gps2scp_devobj->cls));
 	goto err_out;

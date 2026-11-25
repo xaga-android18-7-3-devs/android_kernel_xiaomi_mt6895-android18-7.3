@@ -85,6 +85,7 @@ static wait_queue_head_t wait_queue_deque;
 static wait_queue_head_t wait_queue_enque;
 
 #include <linux/dma-buf.h>
+#include <linux/compat.h>
 struct device *dev;
 
 struct ccu_iova_t ccu_iova[CCU_IOVA_BUFFER_MAX];
@@ -1662,7 +1663,7 @@ if ((strcmp("ccu", g_ccu_device->dev->of_node->name) == 0)) {
 		}
 
 		/* Create class register */
-		ccu_class = class_create(THIS_MODULE, "ccudrv");
+		ccu_class = class_create("ccudrv");
 		if (IS_ERR(ccu_class)) {
 			ret = PTR_ERR(ccu_class);
 			LOG_ERR("Unable to create class, err = %d\n", ret);
@@ -1740,7 +1741,7 @@ EXIT:
 }
 
 
-static int ccu_remove(struct platform_device *pDev)
+static void ccu_remove(struct platform_device *pDev)
 {
 	/*    struct resource *pRes; */
 	int irq_num;
@@ -1777,7 +1778,7 @@ static int ccu_remove(struct platform_device *pDev)
 	class_destroy(ccu_class);
 	ccu_class = NULL;
 	/*  */
-	return 0;
+	return;
 }
 
 static int ccu_suspend(struct platform_device *pdev,

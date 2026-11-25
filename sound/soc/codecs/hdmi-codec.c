@@ -930,13 +930,13 @@ static int hdmi_dai_probe(struct snd_soc_dai *dai)
 	return hdmi_dai_proc_new(hcp, dai);
 }
 
-static int hdmi_dai_remove(struct snd_soc_dai *dai)
+static void hdmi_dai_remove(struct snd_soc_dai *dai)
 {
 	struct hdmi_codec_priv *hcp =
 		snd_soc_component_get_drvdata(dai->component);
 
 	hdmi_dai_proc_free(hcp);
-	return 0;
+	return;
 }
 
 static void hdmi_codec_jack_report(struct hdmi_codec_priv *hcp,

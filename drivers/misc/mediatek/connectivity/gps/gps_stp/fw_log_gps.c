@@ -184,7 +184,7 @@ static int gps_fw_log_init(void)
 		pr_info("cdev_add fail: %d\n", err);
 		goto err_out;
 	}
-	logdevobj->cls = class_create(THIS_MODULE, "gpsfwlog");
+	logdevobj->cls = class_create("gpsfwlog");
 	if (IS_ERR(logdevobj->cls)) {
 		pr_info("Unable to create class, err = %d\n", (int)PTR_ERR(logdevobj->cls));
 	goto err_out;

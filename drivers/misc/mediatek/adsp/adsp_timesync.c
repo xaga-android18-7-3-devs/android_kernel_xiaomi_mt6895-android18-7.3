@@ -16,6 +16,7 @@
 #include "adsp_core.h"
 #include "adsp_platform.h"
 #include "adsp_timesync.h"
+#include <linux/hrtimer.h>
 
 struct timesync_info_s {
 	u32 tick_h;

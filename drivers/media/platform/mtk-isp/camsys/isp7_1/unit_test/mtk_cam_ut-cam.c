@@ -715,7 +715,7 @@ static int mtk_ut_raw_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_ut_raw_remove(struct platform_device *pdev)
+static void mtk_ut_raw_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct mtk_ut_raw_device *drvdata = dev_get_drvdata(dev);
@@ -731,7 +731,7 @@ static int mtk_ut_raw_remove(struct platform_device *pdev)
 
 	kfifo_free(&drvdata->msgfifo);
 
-	return 0;
+	return;
 }
 
 static int mtk_ut_raw_pm_suspend(struct device *dev)
@@ -1090,7 +1090,7 @@ static int mtk_ut_yuv_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_ut_yuv_remove(struct platform_device *pdev)
+static void mtk_ut_yuv_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct mtk_ut_raw_device *drvdata = dev_get_drvdata(dev);
@@ -1105,7 +1105,7 @@ static int mtk_ut_yuv_remove(struct platform_device *pdev)
 	for (i = 0; i < drvdata->num_clks; i++)
 		clk_put(drvdata->clks[i]);
 
-	return 0;
+	return;
 }
 
 
@@ -1261,14 +1261,14 @@ static int mtk_ut_larb_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_ut_larb_remove(struct platform_device *pdev)
+static void mtk_ut_larb_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 
 	dev_info(dev, "%s disable larb\n", __func__);
 	pm_runtime_put(dev);
 	pm_runtime_disable(dev);
-	return 0;
+	return;
 }
 
 static const struct of_device_id mtk_ut_larb_of_ids[] = {

@@ -681,7 +681,7 @@ error_free_swd:
  *
  * Parameters follow those of iio_dummy_probe for buses.
  */
-static int iio_dummy_remove(struct iio_sw_device *swd)
+static void iio_dummy_remove(struct iio_sw_device *swd)
 {
 	/*
 	 * Get a pointer to the device instance iio_dev structure
@@ -705,7 +705,7 @@ static int iio_dummy_remove(struct iio_sw_device *swd)
 	kfree(indio_dev->name);
 	iio_device_free(indio_dev);
 
-	return 0;
+	return;
 }
 
 /*

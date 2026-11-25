@@ -14,6 +14,7 @@
 #include "gpueb_timesync.h"
 #include "gpueb_ipi.h"
 #include "gpueb_helper.h"
+#include <linux/hrtimer.h>
 
 #define TIMESYNC_TAG	"[GPUEB_TS]"
 

@@ -1324,7 +1324,7 @@ static int xiaomi_touch_probe(struct platform_device *pdev)
 	}
 	xiaomi_touch_device = &xiaomi_touch_dev;
 	if (!xiaomi_touch_dev.class)
-		xiaomi_touch_dev.class = class_create(THIS_MODULE, "touch");
+		xiaomi_touch_dev.class = class_create("touch");
 
 	if (!xiaomi_touch_dev.class) {
 		pr_err("%s create device class err\n", __func__);
@@ -1409,7 +1409,7 @@ parse_dt_err:
 	return ret;
 }
 
-static int xiaomi_touch_remove(struct platform_device *pdev)
+static void xiaomi_touch_remove(struct platform_device *pdev)
 {
 	int i;
 
@@ -1448,7 +1448,7 @@ static int xiaomi_touch_remove(struct platform_device *pdev)
 		touch_pdata->touch_data[1] = NULL;
 	}
 
-	return 0;
+	return;
 }
 
 static struct platform_driver xiaomi_touch_device_driver = {

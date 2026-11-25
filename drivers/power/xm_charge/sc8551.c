@@ -910,7 +910,7 @@ static const struct dev_pm_ops sc8551_pm_ops = {
 	.resume		= sc8551_resume,
 };
 
-static int sc8551_remove(struct i2c_client *client)
+static void sc8551_remove(struct i2c_client *client)
 {
 	struct sc8551 *chip = i2c_get_clientdata(client);
 	int ret = 0;
@@ -919,7 +919,7 @@ static int sc8551_remove(struct i2c_client *client)
 	if (ret)
 		sc_err("%s failed to disable ADC\n", chip->log_tag);
 
-	return 0;
+	return;
 }
 
 static void sc8551_shutdown(struct i2c_client *client)

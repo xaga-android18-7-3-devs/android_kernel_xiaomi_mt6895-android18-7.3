@@ -134,7 +134,7 @@ static int mtk_cpu_power_throttling_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int mtk_cpu_power_throttling_remove(struct platform_device *pdev)
+static void mtk_cpu_power_throttling_remove(struct platform_device *pdev)
 {
 	struct cpu_pt_policy *pt_policy, *pt_policy_t;
 
@@ -145,7 +145,7 @@ static int mtk_cpu_power_throttling_remove(struct platform_device *pdev)
 		kfree(pt_policy);
 	}
 
-	return 0;
+	return;
 }
 
 static const struct of_device_id cpu_power_throttling_of_match[] = {

@@ -730,13 +730,13 @@ static int qcm_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int qcm_remove(struct platform_device *pdev)
+static void qcm_remove(struct platform_device *pdev)
 {
 	struct qcm_chip *chip = platform_get_drvdata(pdev);
 
 	cancel_work(&chip->psy_change_work);
 	cancel_delayed_work(&chip->main_sm_work);
-	return 0;
+	return;
 }
 
 static struct platform_driver qcm_driver = {

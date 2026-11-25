@@ -14,6 +14,7 @@
 #include "mdw_cmn.h"
 #include "mdw_mem.h"
 #include "mdw_trace.h"
+#include <linux/vmalloc.h>
 
 struct mdw_mem_dma_attachment {
 	struct sg_table *sgt;

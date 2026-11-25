@@ -140,7 +140,7 @@
 #include <linux/fs.h>
 #endif
 /*  #include "smi_common.h" */
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 /* CCF */
 #if !IS_ENABLED(CONFIG_MTK_LEGACY) && IS_ENABLED(CONFIG_COMMON_CLK) /*CCF*/
 #include <linux/clk.h>
@@ -5852,8 +5852,8 @@ static int vidioc_querycap(struct file *file, void  *priv,
 {
 	struct DPE_device *dev = video_drvdata(file);
 	/*struct video_device *vdev = video_devdata(file);*/
-	strlcpy(cap->driver, "dpe", sizeof(cap->driver));
-	strlcpy(cap->card, "dpe", sizeof(cap->card));
+	strscpy(cap->driver, "dpe", sizeof(cap->driver));
+	strscpy(cap->card, "dpe", sizeof(cap->card));
 	snprintf(cap->bus_info, sizeof(cap->bus_info),
 			"platform:%s", dev->v4l2_dev.name);
 	LOG_DBG("[%s]\n", __func__);
@@ -6105,7 +6105,7 @@ if (DPE_dev->irq > 0) {
 #endif
 #endif
 		/* Create class register */
-		pDPEClass = class_create(THIS_MODULE, "DPEdrv");
+		pDPEClass = class_create("DPEdrv");
 		if (IS_ERR(pDPEClass)) {
 			Ret = PTR_ERR(pDPEClass);
 			LOG_ERR("Unable to create class, err = %d", Ret);
@@ -6210,7 +6210,7 @@ if (DPE_dev->irq > 0) {
 		mutex_init(&DPE_dev->mutex);
 		vfd = &DPE_dev->vid_dpe_dev;
 		memset(vfd, 0, sizeof(*vfd));
-		strlcpy(vfd->name, "dpe-vid", sizeof(vfd->name));
+		strscpy(vfd->name, "dpe-vid", sizeof(vfd->name));
 		vfd->fops = &vid_fops;
 		vfd->ioctl_ops = &vid_ioctl_ops;
 		vfd->release = video_device_release_empty;

@@ -1319,7 +1319,7 @@ static const struct dev_pm_ops ln8410_pm_ops = {
 	.resume		= ln8410_resume,
 };
 
-static int ln8410_remove(struct i2c_client *client)
+static void ln8410_remove(struct i2c_client *client)
 {
 	struct ln8410_device *chip = i2c_get_clientdata(client);
 	int ret = 0;
@@ -1329,7 +1329,7 @@ static int ln8410_remove(struct i2c_client *client)
 		xmc_info("%s failed to disable ADC\n", chip->log_tag);
 
 	power_supply_unregister(chip->cp_psy);
-	return ret;
+	return;
 }
 
 static void ln8410_shutdown(struct i2c_client *client)

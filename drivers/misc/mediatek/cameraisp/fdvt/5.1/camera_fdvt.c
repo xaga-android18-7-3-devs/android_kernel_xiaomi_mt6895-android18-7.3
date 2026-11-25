@@ -129,7 +129,7 @@ static unsigned long __read_mostly tracing_mark_write_addr;
 
 //#include <linux/wakelock.h>
 #if IS_ENABLED(CONFIG_PM_SLEEP) // modified by gasper for build pass
-#include <linux/pm_wakeup.h>
+#include <linux/device.h>
 #endif /* CONFIG_PM_SLEEP */
 
 #ifndef M4U_PORT_L20_IPE_FDVT_RDA_DISP
@@ -4174,7 +4174,7 @@ static signed int FDVT_probe(struct platform_device *pDev)
 #endif
 
 		/* Create class register */
-		pFDVTClass = class_create(THIS_MODULE, "FDVTdrv");
+		pFDVTClass = class_create("FDVTdrv");
 		if (IS_ERR(pFDVTClass)) {
 			ret = PTR_ERR(pFDVTClass);
 			log_err("Unable to create class, err = %d", ret);

@@ -1475,7 +1475,7 @@ remove_procfs:
 	return ret;
 }
 
-static int hw_logger_remove(struct platform_device *pdev)
+static void hw_logger_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 
@@ -1502,7 +1502,7 @@ static int hw_logger_remove(struct platform_device *pdev)
 		apu_mbox = NULL;
 	}
 
-	return 0;
+	return;
 }
 
 static const struct of_device_id apusys_hw_logger_of_match[] = {
