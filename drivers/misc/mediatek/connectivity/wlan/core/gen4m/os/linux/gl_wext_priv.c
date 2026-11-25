@@ -92,6 +92,7 @@
 #if CFG_SUPPORT_NAN
 #include "nan_data_engine.h"
 #include "nan_sec.h"
+#include <linux/string.h>
 #endif
 
 /*

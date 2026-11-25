@@ -82,6 +82,7 @@
 
 #if CFG_MTK_MDDP_SUPPORT
 #include "mddp.h"
+#include <linux/sched/clock.h>
 #endif
 
 /*******************************************************************************

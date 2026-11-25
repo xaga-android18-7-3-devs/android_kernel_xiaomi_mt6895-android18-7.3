@@ -7,11 +7,13 @@
 
 #include "gps_dl_osal.h"
 #include "gps_dl_log.h"
+#include <linux/string.h>
 
 
 char *gps_dl_osal_strncpy(char *dst, const char *src, unsigned int len)
 {
-	return strncpy(dst, src, len);
+	strscpy(dst, src, len);
+	return dst;
 }
 
 char *gps_dl_osal_strsep(char **str, const char *c)

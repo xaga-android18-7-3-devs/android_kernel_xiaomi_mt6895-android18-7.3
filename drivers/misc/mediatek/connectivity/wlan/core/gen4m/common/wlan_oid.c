@@ -76,6 +76,7 @@
 #if CFG_SUPPORT_NAN
 #include "cmd_buf.h"
 #include "nan_txm.h"
+#include <linux/string.h>
 #endif
 
 /******************************************************************************

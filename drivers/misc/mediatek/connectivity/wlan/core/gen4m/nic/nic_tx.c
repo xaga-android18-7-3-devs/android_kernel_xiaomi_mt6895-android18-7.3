@@ -74,6 +74,7 @@
 #include "que_mgt.h"
 #if CFG_SUPPORT_NAN
 #include "nan_txm.h"
+#include <linux/sched/clock.h>
 #endif
 
 /*******************************************************************************
@@ -5225,7 +5226,7 @@ void nicTxDirectTimerCheckSkbQ(unsigned long data)
 {
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
 	struct ADAPTER *prAdapter =
-		from_timer(prAdapter, timer, rTxDirectSkbTimer);
+		container_of(timer, struct ADAPTER, rTxDirectSkbTimer);
 	struct GLUE_INFO *prGlueInfo = prAdapter->prGlueInfo;
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)data;
@@ -5256,7 +5257,7 @@ void nicTxDirectTimerCheckHifQ(unsigned long data)
 {
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
 	struct ADAPTER *prAdapter =
-		from_timer(prAdapter, timer, rTxDirectHifTimer);
+		container_of(timer, struct ADAPTER, rTxDirectHifTimer);
 	struct GLUE_INFO *prGlueInfo = prAdapter->prGlueInfo;
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)data;

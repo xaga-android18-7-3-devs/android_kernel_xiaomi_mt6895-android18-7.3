@@ -47,6 +47,7 @@ endif
 ###############################################################################
 # Common_main
 ###############################################################################
+subdir-ccflags-y += -I$(KO_CODE_PATH)/../wlan/adaptor
 ccflags-y += -I$(KO_CODE_PATH)/include
 ccflags-y += -I$(KO_CODE_PATH)/base/include
 ccflags-y += -I$(KO_CODE_PATH)/core/include

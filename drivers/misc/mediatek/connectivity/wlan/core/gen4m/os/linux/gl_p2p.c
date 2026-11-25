@@ -564,7 +564,7 @@ static int p2pInit(struct net_device *prDev)
 	spin_lock_init(&prNetDevPrivate->napi_spinlock);
 	prNetDevPrivate->napi.dev = prDev;
 	netif_napi_add(prNetDevPrivate->napi.dev,
-		&prNetDevPrivate->napi, p2p_napi_poll, 64);
+		&prNetDevPrivate->napi, p2p_napi_poll);
 	DBGLOG(INIT, TRACE,
 		"GRO interface added successfully:%p\n", prDev);
 #endif
@@ -1374,8 +1374,8 @@ u_int8_t glRegisterP2P(struct GLUE_INFO *prGlueInfo, const char *prDevName,
 			"Set p2p role[%d] mac to " MACSTR " fgIsApMode(%d)\n",
 			i, MAC2STR(rMacAddr), fgIsApMode);
 
-		kalMemCopy(prP2pDev->dev_addr, rMacAddr, ETH_ALEN);
-		kalMemCopy(prP2pDev->perm_addr, prP2pDev->dev_addr, ETH_ALEN);
+		eth_hw_addr_set(prP2pDev, rMacAddr);
+		ether_addr_copy(prP2pDev->perm_addr, prP2pDev->dev_addr);
 
 		if (glSetupP2P(prGlueInfo, prP2pWdev, prP2pDev, i, fgIsApMode)
 				 != 0) {
@@ -2299,7 +2299,7 @@ skip_role:
 		return -EINVAL;
 	}
 
-	COPY_MAC_ADDR(prDev->dev_addr, sa->sa_data);
+	eth_hw_addr_set(prDev, sa->sa_data);
 
 	if ((prP2pInfo->prDevHandler == prDev)
 		&& mtk_IsP2PNetDevice(prGlueInfo, prDev)) {

@@ -411,8 +411,8 @@ struct wireless_dev *mtk_p2p_cfg80211_add_iface(struct wiphy *wiphy,
 					prGlueInfo->prAdapter
 						->prP2pInfo->u4DeviceNum << 2;
 		}
-		kalMemCopy(prNewNetDevice->dev_addr, rMacAddr, ETH_ALEN);
-		kalMemCopy(prNewNetDevice->perm_addr, rMacAddr, ETH_ALEN);
+		eth_hw_addr_set(prNewNetDevice, rMacAddr);
+		ether_addr_copy(prNewNetDevice->perm_addr, rMacAddr);
 
 		DBGLOG(P2P, INFO,
 			"mtk_p2p_cfg80211_add_iface ucBssIdx=%d\n",

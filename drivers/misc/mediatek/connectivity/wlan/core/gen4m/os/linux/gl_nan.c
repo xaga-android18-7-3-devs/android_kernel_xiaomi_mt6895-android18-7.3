@@ -751,8 +751,8 @@ glRegisterNAN(struct GLUE_INFO *prGlueInfo, const char *prDevName)
 
 	/* change to local administrated address */
 	rRandMacAddr[0] ^= (eRole + 1) << 3;
-	kalMemCopy(prNanDev->dev_addr, rRandMacAddr, ETH_ALEN);
-	kalMemCopy(prNanDev->perm_addr, prNanDev->dev_addr, ETH_ALEN);
+	eth_hw_addr_set(prNanDev, rRandMacAddr);
+	ether_addr_copy(prNanDev->perm_addr, prNanDev->dev_addr);
 
 	if (glSetupNAN(prGlueInfo, prNanWdev, prNanDev, eRole) != 0) {
 		DBGLOG(INIT, WARN, "glSetupnan FAILED\n");
@@ -769,7 +769,7 @@ glRegisterNAN(struct GLUE_INFO *prGlueInfo, const char *prDevName)
 	/* initialize NAN Data Engine */
 
 	prNANInfo = prAdapter->prGlueInfo->aprNANDevInfo[NAN_BSS_INDEX_BAND0];
-	nanDataEngineInit(prAdapter, prNANInfo->prDevHandler->dev_addr);
+	nanDataEngineInit(prAdapter, (uint8_t *)prNANInfo->prDevHandler->dev_addr);
 
 	/* initialize NAN Ranging Engine */
 	nanRangingEngineInit(prAdapter);

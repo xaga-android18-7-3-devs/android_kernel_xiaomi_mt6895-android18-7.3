@@ -94,6 +94,8 @@
 #endif
 #if (CFG_SUPPORT_CONNINFRA == 1)
 #include "fw_log_wifi.h"
+#include <linux/timer.h>
+#include <linux/string.h>
 #endif
 
 /*******************************************************************************
@@ -132,7 +134,6 @@ struct WLANDEV_INFO {
 
 MODULE_AUTHOR(NIC_AUTHOR);
 MODULE_DESCRIPTION(NIC_DESC);
-MODULE_SUPPORTED_DEVICE(NIC_NAME);
 
 /* MODULE_LICENSE("MTK Propietary"); */
 MODULE_LICENSE("Dual BSD/GPL");
@@ -2196,7 +2197,7 @@ static int wlanInit(struct net_device *prDev)
 	spin_lock_init(&prNetDevPrivate->napi_spinlock);
 	prNetDevPrivate->napi.dev = prDev;
 	netif_napi_add(prNetDevPrivate->napi.dev,
-		&prNetDevPrivate->napi, kal_napi_poll, 64);
+		&prNetDevPrivate->napi, kal_napi_poll);
 	DBGLOG(INIT, INFO,
 		"GRO interface added successfully:%p\n", prDev);
 #endif
@@ -2266,7 +2267,7 @@ static int wlanSetMacAddress(struct net_device *ndev, void *addr)
 		wlanGetBssIdx(ndev));
 
 	COPY_MAC_ADDR(prAisBssInfo->aucOwnMacAddr, sa->sa_data);
-	COPY_MAC_ADDR(ndev->dev_addr, sa->sa_data);
+	eth_hw_addr_set(ndev, sa->sa_data);
 	DBGLOG(INIT, INFO,
 		"[wlan%d] Set connect random macaddr to " MACSTR ".\n",
 		prAisBssInfo->ucBssIndex,
@@ -4978,11 +4979,9 @@ static int32_t wlanOnPreNetRegister(struct GLUE_INFO *prGlueInfo,
 			DBGLOG(INIT, WARN, "set MAC addr fail 0x%x\n",
 							rStatus);
 		} else {
-			kalMemCopy(prGlueInfo->prDevHandler->dev_addr,
-					&MacAddr.sa_data, ETH_ALEN);
-			kalMemCopy(prGlueInfo->prDevHandler->perm_addr,
-					prGlueInfo->prDevHandler->dev_addr,
-					ETH_ALEN);
+			eth_hw_addr_set(prGlueInfo->prDevHandler, (const u8 *)&MacAddr.sa_data);
+			ether_addr_copy(prGlueInfo->prDevHandler->perm_addr,
+					prGlueInfo->prDevHandler->dev_addr);
 
 #if CFG_SHOW_MACADDR_SOURCE
 			DBGLOG(INIT, INFO, "MAC address: " MACSTR,
@@ -4994,12 +4993,10 @@ static int32_t wlanOnPreNetRegister(struct GLUE_INFO *prGlueInfo,
 		if (KAL_AIS_NUM > 1) {
 			prDevHandler = wlanGetNetDev(prGlueInfo, 1);
 			if (prDevHandler) {
-				kalMemCopy(prDevHandler->dev_addr,
-					&prAdapter->rWifiVar.aucMacAddress1,
-					ETH_ALEN);
-				kalMemCopy(prDevHandler->perm_addr,
-					prDevHandler->dev_addr,
-					ETH_ALEN);
+				eth_hw_addr_set(prDevHandler,
+					prAdapter->rWifiVar.aucMacAddress1);
+				ether_addr_copy(prDevHandler->perm_addr,
+					prDevHandler->dev_addr);
 #if CFG_SHOW_MACADDR_SOURCE
 				DBGLOG(INIT, INFO,
 					"MAC1 address: " MACSTR,
@@ -6112,8 +6109,8 @@ static void wlanRemove(void)
 
 	if (HAL_IS_TX_DIRECT(prAdapter)) {
 		if (prAdapter->fgTxDirectInited) {
-			del_timer_sync(&prAdapter->rTxDirectSkbTimer);
-			del_timer_sync(&prAdapter->rTxDirectHifTimer);
+			timer_delete_sync(&prAdapter->rTxDirectSkbTimer);
+			timer_delete_sync(&prAdapter->rTxDirectHifTimer);
 		}
 	}
 

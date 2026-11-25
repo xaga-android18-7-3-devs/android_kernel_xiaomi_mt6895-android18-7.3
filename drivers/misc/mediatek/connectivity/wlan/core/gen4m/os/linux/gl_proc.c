@@ -81,6 +81,7 @@
 
 #if (CFG_TWT_SMART_STA == 1)
 #include "twt.h"
+#include <linux/string.h>
 #endif
 
 /*******************************************************************************

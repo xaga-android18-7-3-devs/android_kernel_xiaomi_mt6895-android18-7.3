@@ -41,6 +41,7 @@
 
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
+#include <linux/sched/clock.h>
 #endif /*#ifndef CFG_SUPPORT_VCODE_VDFS*/
 
 

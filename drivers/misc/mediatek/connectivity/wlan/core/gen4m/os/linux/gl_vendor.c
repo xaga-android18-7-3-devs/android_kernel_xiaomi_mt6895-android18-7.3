@@ -75,6 +75,7 @@
 #include "gl_cfg80211.h"
 #include "gl_vendor.h"
 #include "wlan_oid.h"
+#include <linux/string.h>
 
 #if KERNEL_VERSION(3, 16, 0) <= LINUX_VERSION_CODE
 

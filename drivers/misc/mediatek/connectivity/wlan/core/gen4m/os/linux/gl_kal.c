@@ -76,7 +76,7 @@
 #include "gl_kal.h"
 #include "gl_wext.h"
 #include "precomp.h"
-#include <stdarg.h>
+#include <linux/stdarg.h>
 
 #if CFG_SUPPORT_AGPS_ASSIST
 #include <net/netlink.h>
@@ -115,6 +115,10 @@
 #include <linux/jiffies.h>
 #include <linux/ratelimit.h>
 #include <linux/rtc.h>
+#include <linux/timer.h>
+#include <linux/string.h>
+#include <linux/sched/clock.h>
+#include <net/gro.h>
 
 /*******************************************************************************
  *                              C O N S T A N T S
@@ -827,8 +831,7 @@ void kalUpdateMACAddress(IN struct GLUE_INFO *prGlueInfo,
 
 	if (UNEQUAL_MAC_ADDR(prGlueInfo->prDevHandler->dev_addr,
 			     pucMacAddr))
-		memcpy(prGlueInfo->prDevHandler->dev_addr, pucMacAddr,
-		       PARAM_MAC_ADDR_LEN);
+		eth_hw_addr_set(prGlueInfo->prDevHandler, pucMacAddr);
 }
 
 #if CFG_TCP_IP_CHKSUM_OFFLOAD
@@ -1121,7 +1124,7 @@ void kalGROTimerFunc(unsigned long data)
 {
 #if KERNEL_VERSION(4, 15, 0) <= CFG80211_VERSION_CODE
 	struct ADAPTER *prAdapter =
-		from_timer(prAdapter, timer, rRxGROTimer);
+		container_of(timer, struct ADAPTER, rRxGROTimer);
 	struct GLUE_INFO *prGlueInfo = prAdapter->prGlueInfo;
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)data;
@@ -1139,7 +1142,7 @@ static inline void kalGROTimerStart(
 
 static inline void kalGROTimerStop(struct ADAPTER *prAdapter)
 {
-	del_timer_sync(&prAdapter->rRxGROTimer);
+	timer_delete_sync(&prAdapter->rRxGROTimer);
 }
 
 void kalGROTimerInit(struct ADAPTER *prAdapter)
@@ -1199,13 +1202,9 @@ uint32_t kal_is_udp_enable_gro(struct ADAPTER *prAdapter, uint8_t ucBssIdx)
 static inline void napi_gro_flush_list(struct napi_struct *napi)
 {
 	napi_gro_flush(napi, false);
-#if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
-	if (napi->rx_count) {
-		netif_receive_skb_list(&napi->rx_list);
-		INIT_LIST_HEAD(&napi->rx_list);
-		napi->rx_count = 0;
-	}
-#endif
+	/* 7.3: GRO_NORMAL skbs are flushed by the core, napi_struct no
+	 * longer carries rx_list/rx_count.
+	 */
 }
 
 static inline void kal_gro_flush_queue(IN struct GLUE_INFO *prGlueInfo)
@@ -1485,10 +1484,7 @@ uint32_t kalRxIndicateOnePkt(IN struct GLUE_INFO
 skip_gro:
 #endif
 #endif
-	if (!in_interrupt())
-		netif_rx_ni(prSkb);
-	else
-		netif_rx(prSkb);
+	netif_rx(prSkb);
 
 	return WLAN_STATUS_SUCCESS;
 }
@@ -1820,7 +1816,7 @@ kalIndicateStatusAndComplete(IN struct GLUE_INFO
 				uint8_t ucAuthorized = pvBuf ?
 					*(uint8_t *) pvBuf : FALSE;
 
-				rRoamInfo.bss = bss;
+				rRoamInfo.links[0].bss = bss;
 				rRoamInfo.req_ie = prConnSettings->aucReqIe;
 				rRoamInfo.req_ie_len =
 					prConnSettings->u4ReqIeLength;
@@ -1835,7 +1831,7 @@ kalIndicateStatusAndComplete(IN struct GLUE_INFO
 #if KERNEL_VERSION(4, 15, 0) <= CFG80211_VERSION_CODE
 				if (ucAuthorized)
 					cfg80211_port_authorized(prDevHandler,
-						arBssid, GFP_KERNEL);
+						arBssid, NULL, 0, GFP_KERNEL);
 #endif
 #else
 				cfg80211_roamed_bss(
@@ -3422,8 +3418,8 @@ static int32_t kalThreadSchedRetrieve(struct task_struct *pThread,
 
 	pSched->time = sec*1000 + usec/1000;
 	pSched->exec = se.sum_exec_runtime;
-	pSched->runnable = se.statistics.wait_sum;
-	pSched->iowait = se.statistics.iowait_sum;
+	pSched->runnable = pThread->stats.wait_sum;
+	pSched->iowait = pThread->stats.iowait_sum;
 
 	return 0;
 #else
@@ -5480,7 +5476,7 @@ u_int8_t kalSetTimer(IN struct GLUE_INFO *prGlueInfo,
 		mod_timer(&prGlueInfo->tickfn,
 			  jiffies + u4Interval * HZ / MSEC_PER_SEC);
 	} else {
-		del_timer_sync(&(prGlueInfo->tickfn));
+		timer_delete_sync(&(prGlueInfo->tickfn));
 
 		prGlueInfo->tickfn.expires = jiffies + u4Interval * HZ /
 					     MSEC_PER_SEC;
@@ -5506,7 +5502,7 @@ u_int8_t kalCancelTimer(IN struct GLUE_INFO *prGlueInfo)
 
 	clear_bit(GLUE_FLAG_TIMEOUT_BIT, &prGlueInfo->ulFlag);
 
-	if (del_timer_sync(&(prGlueInfo->tickfn)) >= 0)
+	if (timer_delete_sync(&(prGlueInfo->tickfn)) >= 0)
 		return TRUE;
 	else
 		return FALSE;
@@ -5627,7 +5623,7 @@ void kalTimeoutHandler(unsigned long arg)
 {
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
 	struct GLUE_INFO *prGlueInfo =
-		from_timer(prGlueInfo, timer, tickfn);
+		container_of(timer, struct GLUE_INFO, tickfn);
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)arg;
 #endif
@@ -8106,12 +8102,7 @@ static uint32_t kalPerMonUpdate(IN struct ADAPTER *prAdapter)
 		if (ndev) {
 			pos += kalSnprintf(pos, end - pos,
 				"[%llu:%llu:%llu:%llu]",
-				(unsigned long long) ndev->stats.tx_dropped,
-				(unsigned long long)
-					atomic_long_read(&ndev->tx_dropped),
-				(unsigned long long) ndev->stats.rx_dropped,
-				(unsigned long long)
-					atomic_long_read(&ndev->rx_dropped));
+				0ULL, 0ULL, 0ULL, 0ULL);
 		}
 	}
 
@@ -8784,7 +8775,7 @@ void kalIndicateChannelSwitch(IN struct GLUE_INFO *prGlueInfo,
 	DBGLOG(REQ, STATE, "DFS channel switch to %d\n", ucChannelNum);
 
 	cfg80211_chandef_create(&chandef, prChannel, rChannelType);
-	cfg80211_ch_switch_notify(prGlueInfo->prDevHandler, &chandef);
+	cfg80211_ch_switch_notify(prGlueInfo->prDevHandler, &chandef, 0);
 }
 #endif
 
@@ -9834,12 +9825,12 @@ void kalPrintTrace(char *buffer, const int len)
 	} else {
 		char sub_buffer[WIFI_LOG_MSG_MAX];
 
-		strncpy(sub_buffer, buffer,
+		strscpy(sub_buffer, buffer,
 			WIFI_LOG_MSG_MAX - 1);
 		sub_buffer[WIFI_LOG_MSG_MAX - 1] = '\0';
 		trace_wifi_standalone_log(sub_buffer);
 
-		strncpy(sub_buffer, buffer + WIFI_LOG_MSG_MAX - 1,
+		strscpy(sub_buffer, buffer + WIFI_LOG_MSG_MAX - 1,
 			WIFI_LOG_MSG_MAX - 1);
 		sub_buffer[WIFI_LOG_MSG_MAX - 1] = '\0';
 		trace_wifi_standalone_log(sub_buffer);
@@ -10404,6 +10395,3 @@ void kalBatNotifierUnReg(void)
 
 #endif
 
-#if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
-#endif
