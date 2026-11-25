@@ -42,6 +42,10 @@ obj-$(CONFIG_XILLYBUS_CLASS)	+= xillybus/
 obj-$(CONFIG_POWERNV_OP_PANEL)	+= powernv-op-panel.o
 obj-$(CONFIG_ADI)		+= adi.o
 
-obj-$(CONFIG_RPMB)		+= rpmb/
+# XAGA-TODO: MTK's drivers/char/rpmb (rpmb_dev_register with the vendor API,
+# used by TEE key provisioning) is not ported to the 7.3 rpmb-core API yet.
+# 7.3's UFS core needs drivers/misc/rpmb-core.c, which is built by the same
+# CONFIG_RPMB, so only one implementation may be enabled at a time.
+# obj-$(CONFIG_RPMB)		+= rpmb/
 
 obj-$(CONFIG_XLOGCHAR)		+= xlogchar.o
