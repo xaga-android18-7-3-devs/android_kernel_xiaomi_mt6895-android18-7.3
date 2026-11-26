@@ -190,7 +190,7 @@ int nfc_misc_register(struct nfc_dev *nfc_dev,
 		pr_err("%s: failed to alloc chrdev region ret %d\n", __func__, ret);
 		return ret;
 	}
-	nfc_dev->nfc_class = class_create(THIS_MODULE, classname);
+	nfc_dev->nfc_class = class_create(classname);
 	if (IS_ERR(nfc_dev->nfc_class)) {
 		ret = PTR_ERR(nfc_dev->nfc_class);
 		pr_err("%s: failed to register device class ret %d\n", __func__, ret);
