@@ -140,17 +140,18 @@ static void mtk_apu_rpmsg_destroy_ept(struct rpmsg_endpoint *ept)
 	kref_put(&ept->refcount, __mtk_ept_release);
 }
 
-static int mtk_apu_rpmsg_send(struct rpmsg_endpoint *ept, void *data, int len)
+static int mtk_apu_rpmsg_send(struct rpmsg_endpoint *ept,
+				const void *data, int len)
 {
 	struct mtk_apu_rpmsg_rproc_subdev *mtk_subdev =
 		to_mtk_apu_rpmsg_endpoint(ept)->mtk_subdev;
 
-	return mtk_subdev->info->send_ipi(mtk_subdev->pdev, ept->addr, data,
-					  len, 0);
+	return mtk_subdev->info->send_ipi(mtk_subdev->pdev, ept->addr,
+					  (void *)data, len, 0);
 }
 
 static int mtk_apu_rpmsg_trysend(struct rpmsg_endpoint *ept,
-				 void *data, int len)
+				 const void *data, int len)
 {
 	struct mtk_apu_rpmsg_rproc_subdev *mtk_subdev =
 		to_mtk_apu_rpmsg_endpoint(ept)->mtk_subdev;
@@ -159,8 +160,8 @@ static int mtk_apu_rpmsg_trysend(struct rpmsg_endpoint *ept,
 	 * TODO: This currently is same as mtk_apu_rpmsg_send, and wait until
 	 * APU received the last command.
 	 */
-	return mtk_subdev->info->send_ipi(mtk_subdev->pdev, ept->addr, data,
-					  len, 0);
+	return mtk_subdev->info->send_ipi(mtk_subdev->pdev, ept->addr,
+					  (void *)data, len, 0);
 }
 
 static const struct rpmsg_endpoint_ops mtk_apu_rpmsg_endpoint_ops = {

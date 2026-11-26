@@ -37,6 +37,10 @@
 /* CMDQ related SMC call (GCE prebuilt / disp-VA / mminfra control) */
 #define MTK_SIP_CMDQ_CONTROL		MTK_SIP_SMC_CMD(0x518)
 
+/* APUSYS related SMC calls */
+#define MTK_SIP_APUSYS_MNOC_CONTROL	MTK_SIP_SMC_CMD(0x519)
+#define MTK_SIP_APUSYS_CONTROL		MTK_SIP_SMC_CMD(0x51E)
+
 /* GPUEB */
 #define MTK_SIP_KERNEL_GPUEB_CONTROL	MTK_SIP_SMC_CMD(0x530)
 

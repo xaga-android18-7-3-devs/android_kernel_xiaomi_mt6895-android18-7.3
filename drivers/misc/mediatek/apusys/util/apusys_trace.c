@@ -4,6 +4,7 @@
  */
 
 #include <linux/sched.h>
+#include <linux/pid.h>
 #include <linux/string.h>
 #include <linux/kernel.h>
 #include "apusys_trace.h"

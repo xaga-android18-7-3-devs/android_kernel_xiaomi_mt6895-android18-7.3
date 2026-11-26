@@ -477,7 +477,7 @@ static uint32_t vpu_init_dev_algo_preload_entry(
 		goto out;
 
 	al->cnt++;
-	strncpy(alg->a.name, info->name, (ALGO_NAMELEN - 1));
+	strscpy(alg->a.name, info->name, (ALGO_NAMELEN - 1));
 
 	if (info->flag & 0x1 /* EXE_SEG */) {
 		vi = &alg->prog;
@@ -584,7 +584,7 @@ static int vpu_init_dev_algo_normal(
 				goto out;
 			}
 
-			strncpy(alg->a.name,
+			strscpy(alg->a.name,
 				algo_info->name, (ALGO_NAMELEN - 1));
 			alg->a.mva = mva;
 			alg->a.len = algo_info->length;

@@ -18,6 +18,7 @@
 #include <linux/sched/clock.h>
 
 #include <linux/dma-mapping.h>
+#include <linux/dma-buf.h>
 
 #include "apusys_power.h"
 #include "apusys_device.h"
@@ -395,6 +396,7 @@ int update_hash_pool(void *session, bool algo_in_img,
 	uint32_t buf_ofst = 0;
 	void *p_buf;
 	void *cp_buff;
+	struct iosys_map vmap;
 	void *buf_kva;
 
 #ifdef MVPU_SEC_DEBUG
@@ -457,7 +459,10 @@ int update_hash_pool(void *session, bool algo_in_img,
 				hash_pool[session_id]->hash_base_iova[hash_id]);
 
 	// get *kva
-	p_buf = dma_buf_vmap(hash_pool[session_id]->hash_dma_buf[hash_id]);
+	iosys_map_clear(&vmap);
+	if (dma_buf_vmap(hash_pool[session_id]->hash_dma_buf[hash_id], &vmap))
+		return -ENOMEM;
+	p_buf = vmap.vaddr;
 	//hash_pool[session_id]->hash_base_kva[hash_id] = (uint64_t *)p_buf;
 
 	if (!p_buf) {
@@ -521,7 +526,7 @@ int update_hash_pool(void *session, bool algo_in_img,
 	dma_buf_end_cpu_access(hash_pool[session_id]->hash_dma_buf[hash_id], DMA_TO_DEVICE);
 
 	if (p_buf)
-		dma_buf_vunmap(hash_pool[session_id]->hash_dma_buf[hash_id], p_buf);
+		dma_buf_vunmap(hash_pool[session_id]->hash_dma_buf[hash_id], &vmap);
 
 	return 0;
 }
@@ -611,8 +616,12 @@ int replace_mem(uint32_t session_id, uint32_t hash_id, uint32_t rp_num,
 	void *buf_ptr_base;
 	void *buf_ptr;
 	uint32_t target_pool_ofst = 0;
+	struct iosys_map vmap;
 
-	buf_ptr_base = dma_buf_vmap(hash_pool[session_id]->hash_dma_buf[hash_id]);
+	iosys_map_clear(&vmap);
+	if (dma_buf_vmap(hash_pool[session_id]->hash_dma_buf[hash_id], &vmap))
+		return -ENOMEM;
+	buf_ptr_base = vmap.vaddr;
 
 	if (!buf_ptr_base) {
 		pr_info("[MVPU][Sec] buf_ptr_base kva map failed\n");

@@ -45,7 +45,7 @@ probe_ap_mdw_cmd(void *data, uint32_t done, pid_t pid, pid_t tgid,
 	t.d.cmd.tgid = tgid;
 	t.d.cmd.cmd_id = cmd_id;
 	t.d.cmd.sc_info = sc_info;
-	strncpy(t.d.cmd.dev_name, dev_name, (MDW_DEV_NAME_SIZE - 1));
+	strscpy(t.d.cmd.dev_name, dev_name, (MDW_DEV_NAME_SIZE - 1));
 	t.d.cmd.multi_info = multi_info;
 	t.d.cmd.exec_info = exec_info;
 	t.d.cmd.tcm_info = tcm_info;

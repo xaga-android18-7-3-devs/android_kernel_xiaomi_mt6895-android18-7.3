@@ -170,7 +170,7 @@ static struct mdw_rsc_tab *mdw_rsc_add_tab(int type)
 	if (mdw_rsc_get_name(type, name))
 		return NULL;
 
-	strncpy(tab->name, name, sizeof(tab->name)-1);
+	strscpy(tab->name, name, sizeof(tab->name)-1);
 
 	/* dbgfs */
 	if (!mdw_dbg_device)
