@@ -274,8 +274,11 @@ subdir-ccflags-y += $(ccflags-y)
 
 # MTK: Tell the Linux build system from which .o file to create the kernel module
 # LD1.0
+# kbuild >= 6.x no longer supports a composite object made of another
+# composite object, so the parts are listed directly instead of going through
+# an intermediate mali_kbase.o (same shape as the r49 glue under gpu_mali/).
 obj-$(CONFIG_MALI_MIDGARD) += mali_kbase_$(MTK_PLATFORM).o
-mali_kbase_$(MTK_PLATFORM)-y := mali_kbase.o
+mali_kbase_$(MTK_PLATFORM)-y += $(mali_kbase-y)
 
 ifeq ($(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM), y)
     include $(srctree)/drivers/misc/mediatek/trusted_mem/Makefile.include

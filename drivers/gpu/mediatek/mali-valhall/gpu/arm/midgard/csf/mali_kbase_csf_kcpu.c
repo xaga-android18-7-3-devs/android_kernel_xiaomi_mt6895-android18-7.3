@@ -1325,7 +1325,7 @@ static void kbase_csf_fence_wait_callback(struct dma_fence *fence,
 
 #ifdef CONFIG_MALI_FENCE_DEBUG
 	/* Fence gets signaled. Deactivate the timer for fence-wait timeout */
-	del_timer(&kcpu_queue->fence_timeout);
+	timer_delete(&kcpu_queue->fence_timeout);
 #endif
 	KBASE_KTRACE_ADD_CSF_KCPU(kctx->kbdev, FENCE_WAIT_END, kcpu_queue,
 				  fence->context, fence->seqno);
@@ -1354,7 +1354,7 @@ static void kbase_kcpu_fence_wait_cancel(
 		 * the timer would already have been deactivated inside
 		 * kbase_csf_fence_wait_callback().
 		 */
-		del_timer_sync(&kcpu_queue->fence_timeout);
+		timer_delete_sync(&kcpu_queue->fence_timeout);
 #endif
 		if (removed)
 			KBASE_KTRACE_ADD_CSF_KCPU(kctx->kbdev, FENCE_WAIT_END,
@@ -1605,17 +1605,11 @@ static int kbase_kcpu_fence_signal_process(
 		struct kbase_kcpu_command_fence_info *fence_info)
 {
 	struct kbase_context *const kctx = kcpu_queue->kctx;
-	int ret;
 
 	if (WARN_ON(!fence_info->fence))
 		return -EINVAL;
 
-	ret = dma_fence_signal(fence_info->fence);
-
-	if (unlikely(ret < 0)) {
-		dev_warn(kctx->kbdev->dev,
-			"fence_signal() failed with %d\n", ret);
-	}
+	dma_fence_signal(fence_info->fence);
 
 	KBASE_KTRACE_ADD_CSF_KCPU(kctx->kbdev, FENCE_SIGNAL, kcpu_queue,
 				  fence_info->fence->context,
@@ -1624,7 +1618,7 @@ static int kbase_kcpu_fence_signal_process(
 	dma_fence_put(fence_info->fence);
 	fence_info->fence = NULL;
 
-	return ret;
+	return 0;
 }
 
 static int kbase_kcpu_fence_signal_prepare(
@@ -2247,7 +2241,7 @@ static void kcpu_queue_process(struct kbase_kcpu_command_queue *queue,
 		}
 	} else if (queue->pending_cmds_timer_active) {
 		/* no pending cmds -> del timer */
-		del_timer_sync(&queue->pending_cmds_timer);
+		timer_delete_sync(&queue->pending_cmds_timer);
 		queue->pending_cmds_timer_active = false;
 	}
 #endif /* CONFIG_MALI_MTK_KCPU_DEBUG */

@@ -73,7 +73,7 @@ static long ged_ioctl_compat(struct file *pFile,
 	unsigned int ioctlCmd, unsigned long arg);
 #endif
 static int ged_pdrv_probe(struct platform_device *pdev);
-static int ged_pdrv_remove(struct platform_device *pdev);
+static void ged_pdrv_remove(struct platform_device *pdev);
 static void ged_exit(void);
 static int ged_init(void);
 
@@ -724,4 +724,5 @@ module_exit(ged_exit);
 MODULE_DEVICE_TABLE(of, g_ged_of_match);
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("MediaTek GED Driver");
+MODULE_IMPORT_NS("DMA_BUF");
 MODULE_AUTHOR("MediaTek Inc.");

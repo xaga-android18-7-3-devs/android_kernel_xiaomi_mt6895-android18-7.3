@@ -296,7 +296,8 @@ static struct protected_memory_allocation *simple_pma_alloc_page(
 	/* Assign the tgid and requesting page num for the first time allocation */
 	if ((i == MAX_NUM_ACITVE_CONTEXT) && (empty_recording_idx < MAX_NUM_ACITVE_CONTEXT)) {
 		epma_dev->allocation_recording[empty_recording_idx].tgid = current->tgid;
-		strncpy(epma_dev->allocation_recording[empty_recording_idx].name, current->comm, 16);
+		strscpy(epma_dev->allocation_recording[empty_recording_idx].name,
+			current->comm, 16);
 		epma_dev->allocation_recording[empty_recording_idx].name[15] = '\0';
 		epma_dev->allocation_recording[empty_recording_idx].allocated_pages = num_pages_to_alloc;
 	}

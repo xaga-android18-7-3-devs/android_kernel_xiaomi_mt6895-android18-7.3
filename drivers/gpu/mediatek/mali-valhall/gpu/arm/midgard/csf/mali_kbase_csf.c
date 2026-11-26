@@ -2046,8 +2046,6 @@ void kbase_csf_ctx_term(struct kbase_context *kctx)
 	kbase_csf_tiler_heap_context_term(kctx);
 	kbase_csf_kcpu_queue_context_term(kctx);
 	kbase_csf_scheduler_context_term(kctx);
-
-	rt_mutex_destroy(&kctx->csf.lock);
 }
 
 int kbase_csf_event_wait_add(struct kbase_context *kctx,
@@ -3408,7 +3406,8 @@ int kbase_csf_doorbell_mapping_init(struct kbase_device *kbdev)
 	struct file *filp;
 	int ret;
 
-	filp = shmem_file_setup("mali csf", MAX_LFS_FILESIZE, VM_NORESERVE);
+	filp = shmem_file_setup("mali csf", MAX_LFS_FILESIZE,
+				mk_vma_flags(VMA_NORESERVE_BIT));
 	if (IS_ERR(filp))
 		return PTR_ERR(filp);
 

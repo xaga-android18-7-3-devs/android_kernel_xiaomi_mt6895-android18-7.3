@@ -90,13 +90,14 @@ struct sync_timeline {
  */
 struct sync_pt {
 	struct dma_fence base;
+	struct sync_timeline *parent;
 	struct list_head link;
 	struct rb_node node;
 };
 
 static inline struct sync_timeline *fence_parent(struct dma_fence *fence)
 {
-	return container_of(fence->lock, struct sync_timeline, lock);
+	return container_of(fence, struct sync_pt, base)->parent;
 }
 
 static const struct dma_fence_ops timeline_fence_ops;
@@ -172,12 +173,12 @@ static void timeline_fence_release(struct dma_fence *fence)
 	if (!list_empty(&pt->link)) {
 		unsigned long flags;
 
-		spin_lock_irqsave(fence->lock, flags);
+		spin_lock_irqsave(&parent->lock, flags);
 		if (!list_empty(&pt->link)) {
 			list_del(&pt->link);
 			rb_erase(&pt->node, &parent->pt_tree);
 		}
-		spin_unlock_irqrestore(fence->lock, flags);
+		spin_unlock_irqrestore(&parent->lock, flags);
 	}
 
 	sync_timeline_put(parent);
@@ -188,26 +189,12 @@ static bool timeline_fence_signaled(struct dma_fence *fence)
 {
 	struct sync_timeline *parent = fence_parent(fence);
 
-	return !__dma_fence_is_later(fence->seqno, parent->value, fence->ops);
+	return !__dma_fence_is_later(fence, fence->seqno, parent->value);
 }
 
 static bool timeline_fence_enable_signaling(struct dma_fence *fence)
 {
 	return true;
-}
-
-static void timeline_fence_value_str(struct dma_fence *fence,
-				    char *str, int size)
-{
-	snprintf(str, size, "%d", fence->seqno);
-}
-
-static void timeline_fence_timeline_value_str(struct dma_fence *fence,
-					     char *str, int size)
-{
-	struct sync_timeline *parent = fence_parent(fence);
-
-	snprintf(str, size, "%d", parent->value);
 }
 
 static const struct dma_fence_ops timeline_fence_ops = {
@@ -217,8 +204,6 @@ static const struct dma_fence_ops timeline_fence_ops = {
 	.signaled = timeline_fence_signaled,
 	.wait = dma_fence_default_wait,
 	.release = timeline_fence_release,
-	.fence_value_str = timeline_fence_value_str,
-	.timeline_value_str = timeline_fence_timeline_value_str,
 };
 
 /**
@@ -278,6 +263,7 @@ static struct sync_pt *sync_pt_create(struct sync_timeline *obj,
 		return NULL;
 
 	sync_timeline_get(obj);
+	pt->parent = obj;
 	dma_fence_init(&pt->base, &timeline_fence_ops, &obj->lock,
 		       obj->context, value);
 	INIT_LIST_HEAD(&pt->link);
