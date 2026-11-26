@@ -4,6 +4,10 @@ comment "Mediatek media platform drivers"
 
 source "drivers/media/platform/mediatek/jpeg/Kconfig"
 source "drivers/media/platform/mediatek/mdp/Kconfig"
-source "drivers/media/platform/mediatek/vcodec/Kconfig"
+# Not sourced: MT6895 uses the vendor vcodec driver in
+# drivers/media/platform/mtk-vcodec/ instead, under the same
+# CONFIG_VIDEO_MEDIATEK_VCODEC symbol.  Sourcing both would define the symbol
+# twice and build two drivers exporting mtk_vcodec_* under the same names.
+#source "drivers/media/platform/mediatek/vcodec/Kconfig"
 source "drivers/media/platform/mediatek/vpu/Kconfig"
 source "drivers/media/platform/mediatek/mdp3/Kconfig"

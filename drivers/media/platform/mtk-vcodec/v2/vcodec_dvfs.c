@@ -14,6 +14,7 @@
 #include <asm/div64.h>
 #endif
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include "vcodec_dvfs.h"
 #include <linux/time.h>
 #include <linux/ktime.h>

@@ -1,6 +1,37 @@
+config VIDEO_MEDIATEK_VCODEC
+	tristate "Mediatek Video Codec driver"
+	depends on MTK_IOMMU || COMPILE_TEST
+	depends on VIDEO_DEV
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	depends on VIDEO_MEDIATEK_VPU || MTK_SCP || MTK_TINYSYS_VCP_SUPPORT
+	# The two following lines ensure we have the same state ("m" or "y") as
+	# our dependencies, to avoid missing symbols during link.
+	depends on VIDEO_MEDIATEK_VPU || !VIDEO_MEDIATEK_VPU
+	depends on MTK_SCP || !MTK_SCP
+	depends on MTK_TINYSYS_VCP_SUPPORT || !MTK_TINYSYS_VCP_SUPPORT
+	select VIDEO_MEDIATEK_VCU
+	depends on MTK_SMI || (COMPILE_TEST && MTK_SMI=n)
+	select VIDEOBUF2_DMA_CONTIG
+	select V4L2_MEM2MEM_DEV
+	select VB2_MEDIATEK_DMA_CONTIG
+	help
+	  MediaTek vendor video codec driver, providing HW capability to encode
+	  and decode in a range of video formats on MT6895 and friends.
+
+	  This is the vendor driver.  The upstream VPU/SCP based driver under
+	  drivers/media/platform/mediatek/vcodec/ uses the same symbol and has
+	  been unhooked from the build (see mediatek/Makefile) because it has no
+	  support for these SoCs and would collide with this one.
+
+	  To compile this driver as modules, choose M here: the modules will be
+	  called mtk-vcodec-dec and mtk-vcodec-enc.
+
 config VIDEO_MEDIATEK_VCODEC_V1
 	bool "Specify Mediatek Video Vcodec Platform V1"
 	depends on MTK_LOW_POWER_MODULE
+	# The decoder/encoder objects are linked into whichever variant module is
+	# selected, so exactly one of V1/V2 may be enabled.
+	depends on !VIDEO_MEDIATEK_VCODEC_V2
 	help
 	  Select MediaTek Video Vcodec Platform V1
 	  v1 folder is dvfs setting for policy 1
