@@ -13577,7 +13577,7 @@ void wlanTpeTimeoutHandler(unsigned long ulData)
 #endif
 {
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
-	struct GLUE_INFO *prGlueInfo = from_timer(prGlueInfo, timer, rTpeTimer);
+	struct GLUE_INFO *prGlueInfo = timer_container_of(prGlueInfo, timer, rTpeTimer);
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)ulData;
 #endif
@@ -13643,7 +13643,7 @@ void wlanTpeUninit(struct GLUE_INFO *prGlueInfo)
 	if (!prAdapter->rWifiVar.ucTpEnhanceEnable)
 		return;
 
-	del_timer_sync(&(prGlueInfo->rTpeTimer));
+	timer_delete_sync(&(prGlueInfo->rTpeTimer));
 }
 
 int wlanTpeProcess(struct GLUE_INFO *prGlueInfo,
@@ -13728,7 +13728,7 @@ int wlanTpeProcess(struct GLUE_INFO *prGlueInfo,
 			prGlueInfo->u4TpeTimeout) {
 			/* Timeout already, flush out directly. */
 			if (timer_pending(&prGlueInfo->rTpeTimer))
-				del_timer(&prGlueInfo->rTpeTimer);
+				timer_delete(&prGlueInfo->rTpeTimer);
 			wlanTpeFlush(prGlueInfo);
 			kalSetEvent(prGlueInfo);
 		} else {
