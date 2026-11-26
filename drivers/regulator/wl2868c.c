@@ -579,7 +579,7 @@ static int wl2868c_driver_register(int index, struct regmap *regmap)
 	}
 
 	if (pwl2868c_class == NULL) {
-		pwl2868c_class = class_create(THIS_MODULE, WL2868C_CLASS_NAME);
+		pwl2868c_class = class_create(WL2868C_CLASS_NAME);
 		if (IS_ERR(pwl2868c_class)) {
 			int ret = PTR_ERR(pwl2868c_class);
 			wl2868c_debug("Unable to create class, err = %d\n", ret);
@@ -601,8 +601,7 @@ static int wl2868c_driver_register(int index, struct regmap *regmap)
 
 	return 0;
 }
-static int wl2868c_regulator_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int wl2868c_regulator_probe(struct i2c_client *client)
 {
 	int rc                = 0;
 	unsigned int val      = 0xFF;

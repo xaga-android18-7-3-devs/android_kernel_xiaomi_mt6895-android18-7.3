@@ -417,8 +417,7 @@ static int fan53870_parse_regulator(struct regmap *regmap, struct device *dev)
 	return 0;
 }
 
-static int fan53870_regulator_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int fan53870_regulator_probe(struct i2c_client *client)
 {
 	int rc = 0;
 	unsigned int val = 0;
