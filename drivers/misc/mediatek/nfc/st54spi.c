@@ -331,7 +331,8 @@ static int st54spi_message(struct st54spi_data *st54spi,
 		k_tmp->tx_nbits = u_tmp->tx_nbits;
 		k_tmp->rx_nbits = u_tmp->rx_nbits;
 		k_tmp->bits_per_word = u_tmp->bits_per_word;
-		k_tmp->delay_usecs = u_tmp->delay_usecs;
+		k_tmp->delay.value = u_tmp->delay_usecs;
+		k_tmp->delay.unit = SPI_DELAY_UNIT_USECS;
 		k_tmp->speed_hz = u_tmp->speed_hz;
 		if (!k_tmp->speed_hz)
 			k_tmp->speed_hz = st54spi->speed_hz;
@@ -976,7 +977,7 @@ static const struct file_operations st54spi_fops = {
 	.compat_ioctl = st54spi_compat_ioctl,
 	.open = st54spi_open,
 	.release = st54spi_release,
-	.llseek = no_llseek,
+	.llseek = noop_llseek,
 };
 
 /*-------------------------------------------------------------------------*/
@@ -1259,21 +1260,15 @@ static void st54spi_st21nfc_cb(int dir, void *data)
 }
 #endif // !MODULE
 
-/* Change CS_TIME for ST54 */
-// Unit is 1/109.2 us.
+/* Per-device MTK SPI tuning; CS timing is set through spi->cs_setup instead. */
 static struct mtk_chip_config st54spi_chip_info = {
 	.sample_sel = 0,
-
-	.cs_setuptime = 2184, // 20 us
-	.cs_holdtime = 0,
-	.cs_idletime = 0,
 };
 static int st54spi_probe(struct spi_device *spi)
 {
 	struct st54spi_data *st54spi;
 	int status, ret;
 	unsigned long minor;
-	struct mtk_chip_config *chip_config = NULL;
 
 	/*
 	 * st54spi should never be referenced in DT without a specific
@@ -1329,16 +1324,16 @@ static int st54spi_probe(struct spi_device *spi)
 	// st54spi_chip_info.cs_holdtime = period;
 	// }
 
-	// set timings for ST54, legacy method
-	if (chip_config == NULL) {
-		spi->controller_data = (void *)&st54spi_chip_info;
-		dev_dbg(&spi->dev, "Replaced chip_info!\n");
-	} else {
-		chip_config->cs_setuptime = st54spi_chip_info.cs_setuptime;
-		chip_config->cs_idletime = st54spi_chip_info.cs_idletime;
-		chip_config->cs_holdtime = st54spi_chip_info.cs_holdtime;
-		dev_dbg(&spi->dev, "Added into chip_info!\n");
-	}
+	spi->controller_data = (void *)&st54spi_chip_info;
+
+	/*
+	 * The ST54 needs a long CS setup time (20us). It used to be expressed
+	 * in mtk_chip_config.cs_setuptime, in 1/109.2us units; the SPI core
+	 * carries CS timing now (spi->cs_setup), which mtk_spi_set_hw_cs_timing()
+	 * programs on the next spi_setup().
+	 */
+	spi->cs_setup.value = 20;
+	spi->cs_setup.unit = SPI_DELAY_UNIT_USECS;
 
 	if (status == 0)
 		spi_set_drvdata(spi, st54spi);
