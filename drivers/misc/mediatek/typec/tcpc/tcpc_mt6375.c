@@ -21,6 +21,9 @@
 #include "inc/tcpci_core.h"
 #include "inc/std_tcpci_v10.h"
 
+/* iio consumer symbols are exported in the IIO_CONSUMER namespace */
+MODULE_IMPORT_NS("IIO_CONSUMER");
+
 #define MT6375_INFO_EN	1
 #define MT6375_DBGINFO_EN	1
 #define MT6375_WD1_EN	1
@@ -696,8 +699,7 @@ static void mt6375_enable_hidet_debtimer(struct mt6375_tcpc_data *ddata,
 					 bool en)
 {
 	if (en)
-		alarm_start_relative(&ddata->hidet_debtimer,
-				     ktime_set(0, 100000000));
+		alarm_start_timer(&ddata->hidet_debtimer, ktime_set(0, 100000000), true);
 	else
 		alarm_cancel(&ddata->hidet_debtimer);
 }
@@ -725,7 +727,7 @@ out:
 	tcpci_unlock_typec(ddata->tcpc);
 }
 
-static enum alarmtimer_restart
+static void
 mt6375_hidet_debtimer_handler(struct alarm *alarm, ktime_t now)
 {
 	struct mt6375_tcpc_data *ddata = container_of(alarm,
@@ -734,7 +736,6 @@ mt6375_hidet_debtimer_handler(struct alarm *alarm, ktime_t now)
 
 	pm_wakeup_event(ddata->dev, 1000);
 	schedule_delayed_work(&ddata->hidet_dwork, 0);
-	return ALARMTIMER_NORESTART;
 }
 
 static int mt6375_hidet_cc_evt_process(struct mt6375_tcpc_data *ddata)

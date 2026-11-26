@@ -1519,7 +1519,7 @@ static int ln8000_parse_dt(struct ln8000_info *info)
 	}
 	ln_info("ln8000_irq_gpio=%d\n", pdata->irq_gpio);
 
-	ret = devm_gpio_request(dev, pdata->irq_gpio, dev_name(dev));
+	ret = devm_gpio_request_one(dev, pdata->irq_gpio, 0, dev_name(dev));
 	if (ret) {
 		ln_err("%s failed to request gpio\n", __func__);
 		return ret;
@@ -1581,7 +1581,7 @@ static int ln8000_parse_dt(struct ln8000_info *info)
 static int ln8000_psy_register(struct ln8000_info *info)
 {
 	info->psy_cfg.drv_data = info;
-	info->psy_cfg.of_node  = info->client->dev.of_node;
+	info->psy_cfg.fwnode  = of_fwnode_handle(info->client->dev.of_node);
 
 	if (info->dev_role == LN_PRIMARY)
 		info->psy_desc.name = "cp_master";
@@ -2228,8 +2228,10 @@ static int try_to_find_i2c_regess(struct i2c_client *client)
         return ret;
 }
 
-static int ln8000_probe(struct i2c_client *client, const struct i2c_device_id *id)
+static int ln8000_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
+
 	struct ln8000_info *info;
 	int ret = 0;
 

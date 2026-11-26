@@ -593,7 +593,7 @@ static int rt1711_init_alert(struct tcpc_device *tcpc)
 	pr_info("%s name = %s, gpio = %d\n", __func__,
 				chip->tcpc_desc->name, chip->irq_gpio);
 
-	ret = devm_gpio_request(chip->dev, chip->irq_gpio, name);
+	ret = devm_gpio_request_one(chip->dev, chip->irq_gpio, 0, name);
 #if DEBUG_GPIO
 	gpio_request(DEBUG_GPIO, "debug_latency_pin");
 	gpio_direction_output(DEBUG_GPIO, 1);
@@ -1573,8 +1573,7 @@ static inline int rt1711h_check_revision(struct i2c_client *client)
 	return did;
 }
 
-static int rt1711_i2c_probe(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int rt1711_i2c_probe(struct i2c_client *client)
 {
 	struct rt1711_chip *chip;
 	int ret = 0, chip_id;

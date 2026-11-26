@@ -25,6 +25,10 @@
 
 #include "mtk_battery.h"
 #include "mtk_gauge.h"
+
+/* iio consumer symbols are exported in the IIO_CONSUMER namespace */
+MODULE_IMPORT_NS("IIO_CONSUMER");
+
 #if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
 #include <mt-plat/aee.h>
 #endif
@@ -394,8 +398,8 @@ static int gauge_add_irq_chip(struct mt6375_priv *priv)
 	priv->irq_chip.irq_disable = gauge_irq_disable;
 	priv->irq_chip.irq_enable = gauge_irq_enable;
 
-	priv->domain = irq_domain_add_linear(priv->dev->of_node, NUM_IRQ_REG * 8,
-					     &gauge_domain_ops, priv);
+	priv->domain = irq_domain_create_linear(dev_fwnode(priv->dev),
+						 NUM_IRQ_REG * 8, &gauge_domain_ops, priv);
 	if (!priv->domain) {
 		dev_err(priv->dev, "Failed to create IRQ domain\n");
 		return -ENOMEM;
@@ -2818,7 +2822,7 @@ static int mt6375_get_vbat_mon_rpt(struct mt6375_priv *priv, int *vbat)
 	int ret;
 	u16 data;
 
-	psy = devm_power_supply_get_by_phandle(priv->dev, "charger");
+	psy = devm_power_supply_get_by_reference(priv->dev, "charger");
 	if (psy) {
 		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CALIBRATE, &val);
 		if (ret >= 0)

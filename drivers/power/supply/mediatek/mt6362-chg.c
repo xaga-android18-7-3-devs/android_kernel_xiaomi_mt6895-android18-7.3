@@ -21,6 +21,9 @@
 #include "charger_class.h"
 #include "mtk_charger.h"
 
+/* iio consumer symbols are exported in the IIO_CONSUMER namespace */
+MODULE_IMPORT_NS("IIO_CONSUMER");
+
 #define MT6362_CHG_DRV_VERSION		"1.0.2_MTK"
 
 static bool dbg_log_en;
@@ -1260,16 +1263,6 @@ static enum power_supply_property mt6362_charger_properties[] = {
 	POWER_SUPPLY_PROP_CURRENT_MAX,
 };
 
-static enum power_supply_usb_type mt6362_charger_usb_types[] = {
-	POWER_SUPPLY_USB_TYPE_UNKNOWN,
-	POWER_SUPPLY_USB_TYPE_SDP,
-	POWER_SUPPLY_USB_TYPE_DCP,
-	POWER_SUPPLY_USB_TYPE_CDP,
-	POWER_SUPPLY_USB_TYPE_C,
-	POWER_SUPPLY_USB_TYPE_PD,
-	POWER_SUPPLY_USB_TYPE_PD_DRP,
-	POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID
-};
 
 static const struct power_supply_desc mt6362_charger_desc = {
 	.type			= POWER_SUPPLY_TYPE_USB,
@@ -1278,8 +1271,14 @@ static const struct power_supply_desc mt6362_charger_desc = {
 	.get_property		= mt6362_charger_get_property,
 	.set_property		= mt6362_charger_set_property,
 	.property_is_writeable	= mt6362_charger_property_is_writeable,
-	.usb_types		= mt6362_charger_usb_types,
-	.num_usb_types		= ARRAY_SIZE(mt6362_charger_usb_types),
+	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
+	              BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+	              BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+	              BIT(POWER_SUPPLY_USB_TYPE_CDP) |
+	              BIT(POWER_SUPPLY_USB_TYPE_C) |
+	              BIT(POWER_SUPPLY_USB_TYPE_PD) |
+	              BIT(POWER_SUPPLY_USB_TYPE_PD_DRP) |
+	              BIT(POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID),
 };
 
 static char *mt6362_charger_supplied_to[] = {
@@ -2996,7 +2995,7 @@ static int mt6362_chg_probe(struct platform_device *pdev)
 	data->psy_desc.name = dev_name(&pdev->dev);
 
 	charger_cfg.drv_data = data;
-	charger_cfg.of_node = pdev->dev.of_node;
+	charger_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
 	charger_cfg.supplied_to = mt6362_charger_supplied_to;
 	charger_cfg.num_supplicants = ARRAY_SIZE(mt6362_charger_supplied_to);
 	data->psy = devm_power_supply_register(&pdev->dev,

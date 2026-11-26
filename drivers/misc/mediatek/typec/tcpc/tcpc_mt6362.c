@@ -22,6 +22,9 @@
 #include "inc/tcpci_core.h"
 #include "inc/std_tcpci_v10.h"
 
+/* iio consumer symbols are exported in the IIO_CONSUMER namespace */
+MODULE_IMPORT_NS("IIO_CONSUMER");
+
 #define MT6362_INFO_EN	1
 #define MT6362_DBGINFO_EN	0
 #define MT6362_WD1_EN	1
@@ -1901,7 +1904,7 @@ static int mt6362_register_tcpcdev(struct mt6362_tcpc_data *tdata)
 	tdata->tcpc->tcpc_flags |= TCPC_FLAGS_CABLE_TYPE_DETECTION;
 #endif /* CONFIG_CABLE_TYPE_DETECTION */
 #if CONFIG_WD_POLLING_ONLY
-	chip->tcpc->tcpc_flags |= TCPC_FLAGS_WD_POLLING_ONLY;
+	tdata->tcpc->tcpc_flags |= TCPC_FLAGS_WD_POLLING_ONLY;
 #endif
 #if CONFIG_WATER_DETECTION
 	tdata->tcpc->tcpc_flags |= TCPC_FLAGS_WATER_DETECTION;

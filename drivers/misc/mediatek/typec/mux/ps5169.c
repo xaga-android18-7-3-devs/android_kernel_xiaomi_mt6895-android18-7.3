@@ -21,7 +21,7 @@
 struct ps5169 {
 	struct device *dev;
 	struct i2c_client *i2c;
-	struct typec_switch *sw;
+	struct typec_switch_dev *sw;
 	struct pinctrl *pinctrl;
 	struct pinctrl_state *enable;
 	struct pinctrl_state *disable;
@@ -38,7 +38,7 @@ static int ps5169_init(struct ps5169 *ps)
 	return 0;
 }
 
-static int ps5169_switch_set(struct typec_switch *sw,
+static int ps5169_switch_set(struct typec_switch_dev *sw,
 			enum typec_orientation orientation)
 {
 	struct ps5169 *ps = typec_switch_get_drvdata(sw);
@@ -184,7 +184,7 @@ static struct i2c_driver ps5169_driver = {
 		.name = "ps5169",
 		.of_match_table = ps5169_of_match,
 	},
-	.probe_new = ps5169_probe,
+	.probe = ps5169_probe,
 	.remove	= ps5169_remove,
 	.id_table = ps5169_table,
 };

@@ -179,7 +179,7 @@ struct adapter_ops {
 	int (*get_svid)(struct adapter_device *dev);
 	int (*request_vdm_cmd)(struct adapter_device *dev, enum uvdm_state cmd, unsigned char *data, unsigned int data_len);
 	int (*get_power_role)(struct adapter_device *dev);
-	int (*get_current_state)(struct adapter_device *dev);
+	int (*get_cur_state)(struct adapter_device *dev);
 	int (*get_pdos)(struct adapter_device *dev);
 	int (*set_pd_verify_process)(struct adapter_device *dev, int verify_in_process);
 };

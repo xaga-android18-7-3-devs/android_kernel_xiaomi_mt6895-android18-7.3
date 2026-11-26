@@ -17,8 +17,9 @@
 #include <linux/workqueue.h>
 #include <linux/kthread.h>
 #include <linux/cpu.h>
+#include <linux/sched/clock.h>
 #include <linux/version.h>
-#include <linux/wakelock.h>
+#include <linux/pm_wakeup.h>
 
 #include "inc/pd_dbg_info.h"
 #include "inc/tcpci.h"
@@ -552,7 +553,7 @@ static int rt5081_init_alert(struct tcpc_device *tcpc)
 	pr_info("%s name = %s, gpio = %d\n", __func__,
 				chip->tcpc_desc->name, chip->irq_gpio);
 
-	ret = devm_gpio_request(chip->dev, chip->irq_gpio, name);
+	ret = devm_gpio_request_one(chip->dev, chip->irq_gpio, 0, name);
 #if DEBUG_GPIO
 	gpio_request(DEBUG_GPIO, "debug_latency_pin");
 	gpio_direction_output(DEBUG_GPIO, 1);
@@ -1469,8 +1470,7 @@ static inline int rt5081_check_revision(struct i2c_client *client)
 	return did;
 }
 
-static int rt5081_i2c_probe(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int rt5081_i2c_probe(struct i2c_client *client)
 {
 	struct rt5081_chip *chip;
 	int ret = 0, chip_id;

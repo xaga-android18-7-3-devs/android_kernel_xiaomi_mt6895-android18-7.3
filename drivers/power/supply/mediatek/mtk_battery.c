@@ -480,7 +480,7 @@ static int battery_psy_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
 		bs_data = &gm->bs_data;
 		if (IS_ERR_OR_NULL(bs_data->chg_psy)) {
-			bs_data->chg_psy = devm_power_supply_get_by_phandle(
+			bs_data->chg_psy = devm_power_supply_get_by_reference(
 				&gm->gauge->pdev->dev, "charger");
 			bm_err("%s retry to get chg_psy\n", __func__);
 		}
@@ -571,7 +571,7 @@ static void mtk_battery_external_power_changed(struct power_supply *psy)
 	}
 
 	if (IS_ERR_OR_NULL(chg_psy)) {
-		chg_psy = devm_power_supply_get_by_phandle(&gm->gauge->pdev->dev,
+		chg_psy = devm_power_supply_get_by_reference(&gm->gauge->pdev->dev,
 							   "charger");
 		bm_err("%s retry to get chg_psy\n", __func__);
 		bs_data->chg_psy = chg_psy;
@@ -2932,8 +2932,8 @@ void fg_drv_thread_hrtimer_init(struct mtk_battery *gm)
 	ktime_t ktime;
 
 	ktime = ktime_set(10, 0);
-	hrtimer_init(&gm->fg_hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	gm->fg_hrtimer.function = fg_drv_thread_hrtimer_func;
+	hrtimer_setup(&gm->fg_hrtimer, fg_drv_thread_hrtimer_func,
+		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	hrtimer_start(&gm->fg_hrtimer, ktime, HRTIMER_MODE_REL);
 }
 
@@ -2950,7 +2950,7 @@ static void tracking_timer_work_handler(struct work_struct *data)
 	wakeup_fg_algo(gm, FG_INTR_FG_TIME);
 }
 
-static enum alarmtimer_restart tracking_timer_callback(
+static void tracking_timer_callback(
 	struct alarm *alarm, ktime_t now)
 {
 	struct mtk_battery *gm;
@@ -2959,7 +2959,6 @@ static enum alarmtimer_restart tracking_timer_callback(
 		struct mtk_battery, tracking_timer);
 	bm_debug("[%s]\n", __func__);
 	schedule_work(&gm->tracking_timer_work);
-	return ALARMTIMER_NORESTART;
 }
 
 static void one_percent_timer_work_handler(struct work_struct *data)
@@ -2972,7 +2971,7 @@ static void one_percent_timer_work_handler(struct work_struct *data)
 	wakeup_fg_algo_cmd(gm, FG_INTR_FG_TIME, 0, 1);
 }
 
-static enum alarmtimer_restart one_percent_timer_callback(
+static void one_percent_timer_callback(
 	struct alarm *alarm, ktime_t now)
 {
 	struct mtk_battery *gm;
@@ -2981,7 +2980,6 @@ static enum alarmtimer_restart one_percent_timer_callback(
 		struct mtk_battery, one_percent_timer);
 	bm_debug("[%s]\n", __func__);
 	schedule_work(&gm->one_percent_timer_work);
-	return ALARMTIMER_NORESTART;
 }
 
 static void sw_uisoc_timer_work_handler(struct work_struct *data)
@@ -2998,7 +2996,7 @@ static void sw_uisoc_timer_work_handler(struct work_struct *data)
 		wakeup_fg_algo(gm, FG_INTR_BAT_INT2_LT);
 }
 
-static enum alarmtimer_restart sw_uisoc_timer_callback(
+static void sw_uisoc_timer_callback(
 	struct alarm *alarm, ktime_t now)
 {
 	struct mtk_battery *gm;
@@ -3007,7 +3005,6 @@ static enum alarmtimer_restart sw_uisoc_timer_callback(
 		struct mtk_battery, sw_uisoc_timer);
 	bm_debug("[%s]\n", __func__);
 	schedule_work(&gm->sw_uisoc_timer_work);
-	return ALARMTIMER_NORESTART;
 }
 
 /* ============================================================ */
@@ -3440,7 +3437,7 @@ static int shutdown_event_handler(struct mtk_battery *gm)
 
 }
 
-static enum alarmtimer_restart power_misc_kthread_fgtimer_func(
+static void power_misc_kthread_fgtimer_func(
 	struct alarm *alarm, ktime_t now)
 {
 	struct shutdown_controller *info =
@@ -3448,7 +3445,6 @@ static enum alarmtimer_restart power_misc_kthread_fgtimer_func(
 			alarm, struct shutdown_controller, kthread_fgtimer);
 
 	wake_up_power_misc(info);
-	return ALARMTIMER_NORESTART;
 }
 
 static void power_misc_handler(void *arg)
@@ -3466,7 +3462,7 @@ static void power_misc_handler(void *arg)
 		end_time.tv_sec = tmp_time_now.tv_sec + secs;
 		ktime = ktime_set(end_time.tv_sec, end_time.tv_nsec);
 
-		alarm_start(&sdd->kthread_fgtimer, ktime);
+		alarm_start_timer(&sdd->kthread_fgtimer, ktime, false);
 		bm_debug("%s:set new alarm timer:%ds\n",
 			__func__, secs);
 	}
@@ -3553,7 +3549,7 @@ int battery_psy_init(struct platform_device *pdev)
 	gm->gauge = gauge;
 	mutex_init(&gm->ops_lock);
 
-	gm->bs_data.chg_psy = devm_power_supply_get_by_phandle(&pdev->dev,
+	gm->bs_data.chg_psy = devm_power_supply_get_by_reference(&pdev->dev,
 							 "charger");
 	if (IS_ERR_OR_NULL(gm->bs_data.chg_psy))
 		bm_err("[BAT_probe] %s: fail to get chg_psy !!\n", __func__);

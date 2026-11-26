@@ -1507,7 +1507,7 @@ static int ln8000_parse_dt(struct ln8000_info *info)
 static int ln8000_psy_register(struct ln8000_info *info)
 {
 	info->psy_cfg.drv_data = info;
-	info->psy_cfg.of_node  = info->client->dev.of_node;
+	info->psy_cfg.fwnode  = of_fwnode_handle(info->client->dev.of_node);
 
 	if (info->dev_role == LN_PRIMARY)
 		info->psy_desc.name = "cp_master";
@@ -1911,8 +1911,10 @@ static int ln8000_register_charger(struct ln8000_info *info, int work_mode)
 	return 0;
 }
 
-static int ln8000_probe(struct i2c_client *client, const struct i2c_device_id *id)
+static int ln8000_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
+
 	struct ln8000_info *info;
 	int ret = 0;
 

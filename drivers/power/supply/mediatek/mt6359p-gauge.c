@@ -23,6 +23,9 @@
 #include "mtk_battery.h"
 #include "mtk_gauge.h"
 
+/* iio consumer symbols are exported in the IIO_CONSUMER namespace */
+MODULE_IMPORT_NS("IIO_CONSUMER");
+
 /* ============================================================ */
 /* pmic control start*/
 /* ============================================================ */

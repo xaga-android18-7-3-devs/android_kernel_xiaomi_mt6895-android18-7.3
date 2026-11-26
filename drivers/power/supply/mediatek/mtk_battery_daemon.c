@@ -2294,7 +2294,7 @@ static ssize_t BAT_EC_store(
 		cmd_buf[3] = '\0';
 
 		if ((size - 4) > 0) {
-			strncpy(param_buf, buf + 4, size - 4);
+			strscpy(param_buf, buf + 4, size - 4);
 			param_buf[size - 4 - 1] = '\0';
 			bm_err("[FG_IT]cmd_buf %s, param_buf %s\n",
 				cmd_buf, param_buf);
@@ -2715,9 +2715,9 @@ static void mtk_battery_daemon_handler(struct mtk_battery *gm, void *nl_data,
 			ktime = ktime_set(end_time.tv_sec, end_time.tv_nsec);
 
 			if (msg->fgd_subcmd_para1 == 0)
-				alarm_start(&gm->tracking_timer, ktime);
+				alarm_start_timer(&gm->tracking_timer, ktime, false);
 			else
-				alarm_start(&gm->one_percent_timer, ktime);
+				alarm_start_timer(&gm->one_percent_timer, ktime, false);
 		} else {
 			if (msg->fgd_subcmd_para1 == 0)
 				alarm_cancel(&gm->tracking_timer);
@@ -2795,7 +2795,7 @@ static void mtk_battery_daemon_handler(struct mtk_battery *gm, void *nl_data,
 				gauge_coulomb_stop(gm, &gm->uisoc_plus);
 			else if (gm->soc != gm->ui_soc) {
 				ktime = ktime_set(60, 0);
-				alarm_start(&gm->sw_uisoc_timer, ktime);
+				alarm_start_timer(&gm->sw_uisoc_timer, ktime, false);
 			}
 		}
 		bm_debug(

@@ -2103,7 +2103,7 @@ static int sc8561_init_irq(struct sc8561_device *bq)
 {
 	int ret = 0;
 
-	ret = devm_gpio_request(bq->dev, bq->irq_gpio, dev_name(bq->dev));
+	ret = devm_gpio_request_one(bq->dev, bq->irq_gpio, 0, dev_name(bq->dev));
 	if (ret < 0) {
 		bq_err("%s failed to request gpio\n", bq->log_tag);
 		return -1;
@@ -2346,7 +2346,7 @@ static int sc8561_power_supply_init(struct sc8561_device *bq,
 							int driver_data)
 {
 	struct power_supply_config psy_cfg = { .drv_data = bq,
-						.of_node = dev->of_node, };
+						.fwnode = of_fwnode_handle(dev->of_node), };
 
 	switch (driver_data) {
 	case SC8561_MASTER:
@@ -2393,9 +2393,10 @@ static int cp_charge_detect_device(struct sc8561_device *bq)
 	return ret;
 }
 
-static int sc8561_probe(struct i2c_client *client,
-			 const struct i2c_device_id *id)
+static int sc8561_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
+
 	struct device *dev = &client->dev;
 	struct sc8561_device *bq;
 	int ret = 0;

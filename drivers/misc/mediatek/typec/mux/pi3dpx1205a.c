@@ -9,6 +9,7 @@
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/i2c.h>
 #include <linux/gpio.h>
 #include <linux/usb/typec.h>
@@ -46,8 +47,8 @@ static u8 eq_fg_sw[8][6];
 struct pi3dpx1205a {
 	struct device *dev;
 	struct i2c_client *i2c;
-	struct typec_switch *sw;
-	struct typec_mux *mux;
+	struct typec_switch_dev *sw;
+	struct typec_mux_dev *mux;
 	struct pinctrl *pinctrl;
 	struct pinctrl_state *pwr_en;
 	struct pinctrl_state *ext_pwr_en;
@@ -287,7 +288,7 @@ static int pi3dpx1205a_init(struct i2c_client *client)
  * xxxx1xxx = Pin Assignment D is supported. 2 lanes
  * xx1xxxxx = Pin Assignment F is supported. 2 lanes
  */
-static int pi3dpx1205a_mux_set(struct typec_mux *mux, struct typec_mux_state *state)
+static int pi3dpx1205a_mux_set(struct typec_mux_dev *mux, struct typec_mux_state *state)
 {
 	/*
 	 * struct tcp_ny_ama_dp_state {
@@ -381,7 +382,7 @@ static int pi3dpx1205a_mux_set(struct typec_mux *mux, struct typec_mux_state *st
 	return ret;
 }
 
-static int pi3dpx1205a_switch_set(struct typec_switch *sw,
+static int pi3dpx1205a_switch_set(struct typec_switch_dev *sw,
 	enum typec_orientation orientation)
 {
 	struct pi3dpx1205a *pi3dpx = typec_switch_get_drvdata(sw);
@@ -473,8 +474,7 @@ static int pi3dpx1205a_pinctrl(struct pi3dpx1205a *pi3dpx)
 	return ret;
 }
 
-static int pi3dpx1205a_probe(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int pi3dpx1205a_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
 	struct typec_switch_desc sw_desc;

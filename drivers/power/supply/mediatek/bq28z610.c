@@ -46,7 +46,7 @@ enum product_name {
 
 static int log_level = 1;
 static int product_name = XAGA_NO;
-static ktime_t time_init = -1;
+static ktime_t bq_time_init = -1;
 
 #define fg_err(fmt, ...)					\
 do {								\
@@ -1258,7 +1258,7 @@ static void fg_update_status(struct bq_fg_chip *bq)
 	} else {
                 gm = (struct mtk_battery *)power_supply_get_drvdata(bq->batt_psy);
 		time_now = ktime_get();
-		if (time_init != -1 && (time_now - time_init < 10000 ))
+		if (bq_time_init != -1 && (time_now - bq_time_init < 10000 ))
 		{
 			bq->ui_soc = bq->rsoc;
 			goto out;
@@ -2203,7 +2203,7 @@ ssize_t fg_verify_digest_store(struct device *dev, struct device_attribute *attr
 	char kbuf[70] = {0};
 
 	memset(kbuf, 0, sizeof(kbuf));
-	strncpy(kbuf, buf, count - 1);
+	strscpy(kbuf, buf, sizeof(kbuf));
 	fg_stringtohex(kbuf, random, &i);
 	if (bq->device_name == BQ_FG_BQ27Z561 || bq->device_name == BQ_FG_NFG1000A || bq->device_name == BQ_FG_NFG1000B)
 		fg_sha256_auth(bq, random, RANDOM_CHALLENGE_LEN_BQ27Z561);
@@ -2420,7 +2420,7 @@ static int fg_check_device(struct bq_fg_chip *bq)
 	return ret;
 }
 
-static int fg_probe(struct i2c_client *client, const struct i2c_device_id *id)
+static int fg_probe(struct i2c_client *client)
 {
 	struct bq_fg_chip *bq;
 	int ret = 0;
@@ -2478,7 +2478,7 @@ static int fg_probe(struct i2c_client *client, const struct i2c_device_id *id)
 		return ret;
 	}
 
-	time_init = ktime_get();
+	bq_time_init = ktime_get();
 	fg_update_status(bq);
 
 	ret = fg_init_psy(bq);

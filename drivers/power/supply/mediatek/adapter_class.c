@@ -504,8 +504,8 @@ static ssize_t current_state_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	struct adapter_device *adapter_dev = to_adapter_device(dev);
-	if (adapter_dev != NULL && adapter_dev->ops != NULL && adapter_dev->ops->get_current_state)
-		adapter_dev->ops->get_current_state(adapter_dev);
+	if (adapter_dev != NULL && adapter_dev->ops != NULL && adapter_dev->ops->get_cur_state)
+		adapter_dev->ops->get_cur_state(adapter_dev);
 	pr_err("%s: current_state is %d\n", __func__, adapter_dev->current_state);
 	if (adapter_dev->current_state >= (sizeof(usbpd_state_strings) / sizeof(usbpd_state_strings[0])))
 		adapter_dev->current_state = 0;

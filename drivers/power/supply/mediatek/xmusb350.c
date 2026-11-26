@@ -979,7 +979,7 @@ static int xmusb350_init_psy(struct xmusb350_charger *chip)
 	struct power_supply_config xmusb350_psy_cfg = {};
 
 	xmusb350_psy_cfg.drv_data = chip;
-	xmusb350_psy_cfg.of_node = chip->dev->of_node;
+	xmusb350_psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
 	chip->xmusb350_psy = devm_power_supply_register(chip->dev, &xmusb350_psy_desc, &xmusb350_psy_cfg);
 	if (IS_ERR(chip->xmusb350_psy)) {
 		xm35_err("failed to register xmusb350 psy\n");
@@ -992,7 +992,7 @@ static int xmusb350_init_psy(struct xmusb350_charger *chip)
 		return -1;
 	}
 
-	chip->charger_psy = devm_power_supply_get_by_phandle(chip->dev, "charger");
+	chip->charger_psy = devm_power_supply_get_by_reference(chip->dev, "charger");
 	if (!chip->charger_psy) {
 		xm35_err("failed to check charger_psy\n");
 		return -1;
@@ -1435,7 +1435,7 @@ static int xmusb350_init_irq(struct xmusb350_charger *chip)
 {
 	int ret = 0;
 
-	ret = devm_gpio_request(chip->dev, chip->xmusb350_irq_gpio, dev_name(chip->dev));
+	ret = devm_gpio_request_one(chip->dev, chip->xmusb350_irq_gpio, 0, dev_name(chip->dev));
 	if (ret < 0) {
 		xm35_err("failed to request gpio\n");
 		return -1;
@@ -1456,8 +1456,7 @@ static int xmusb350_init_irq(struct xmusb350_charger *chip)
 	return 0;
 }
 
-static int xmusb350_charger_probe(struct i2c_client *client,
-			const struct i2c_device_id *id)
+static int xmusb350_charger_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct xmusb350_charger *chip;
@@ -1511,8 +1510,7 @@ static int xmusb350_charger_probe(struct i2c_client *client,
 	}
 
 	// request xmusb350 reset gpio
-	ret = devm_gpio_request(&client->dev,
-				chip->xmusb350_rst_gpio, "xmusb350 reset gpio");
+	ret = devm_gpio_request_one(&client->dev, chip->xmusb350_rst_gpio, 0, "xmusb350 reset gpio");
 	if (ret) {
 		xm35_err("Failed to request xmusb350 reset gpio, rc=%d\n", ret);
 		goto err_psy;

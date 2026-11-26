@@ -1161,7 +1161,7 @@ static struct adapter_ops adapter_ops = {
 	.get_svid = pd_get_svid,
 	.request_vdm_cmd = pd_request_vdm_cmd,
 	.get_power_role = pd_get_power_role,
-	.get_current_state = pd_get_current_state,
+	.get_cur_state = pd_get_current_state,
 	.get_pdos = pd_get_pdos,
 	.set_pd_verify_process = pd_set_pd_verify_process,
 };

@@ -446,7 +446,7 @@ static int auxadc_handle_vbat0(struct mt6375_priv *priv, bool is_vbat0)
 		return ret;
 	}
 	/* notify gauge & charger */
-	chg_psy = devm_power_supply_get_by_phandle(priv->dev, "charger");
+	chg_psy = devm_power_supply_get_by_reference(priv->dev, "charger");
 	if (IS_ERR_OR_NULL(chg_psy))
 		return PTR_ERR(chg_psy);
 
@@ -504,7 +504,7 @@ static void auxadc_vbat0_poll_work(struct work_struct *work)
 	__pm_relax(priv->vbat0_ws);
 }
 
-static enum alarmtimer_restart vbat0_alarm_poll_func(
+static void vbat0_alarm_poll_func(
 					struct alarm *alarm, ktime_t now)
 {
 	struct mt6375_priv *priv = container_of(alarm, struct mt6375_priv,
@@ -512,7 +512,6 @@ static enum alarmtimer_restart vbat0_alarm_poll_func(
 	dev_info(priv->dev, "%s: ++\n", __func__);
 	schedule_work(&priv->vbat0_work);
 	dev_info(priv->dev, "%s: --\n", __func__);
-	return ALARMTIMER_NORESTART;
 }
 
 static int auxadc_check_vbat_event(struct mt6375_priv *priv, u8 *status_buf)
@@ -548,7 +547,7 @@ static int auxadc_check_vbat_event(struct mt6375_priv *priv, u8 *status_buf)
 	/* start alarm */
 	now = ktime_get_boottime();
 	add = ktime_set(VBAT0_POLL_TIME_SEC, 0);
-	alarm_start(&priv->vbat0_alarm, ktime_add(now, add));
+	alarm_start_timer(&priv->vbat0_alarm, ktime_add(now, add), false);
 	return ret;
 }
 
@@ -643,8 +642,8 @@ static int auxadc_add_irq_chip(struct mt6375_priv *priv)
 	priv->irq_chip.irq_disable = auxadc_irq_disable;
 	priv->irq_chip.irq_enable = auxadc_irq_enable;
 
-	priv->domain = irq_domain_add_linear(priv->dev->of_node, NUM_IRQ_REG * 8,
-					     &auxadc_domain_ops, priv);
+	priv->domain = irq_domain_create_linear(dev_fwnode(priv->dev),
+						 NUM_IRQ_REG * 8, &auxadc_domain_ops, priv);
 	if (!priv->domain) {
 		dev_err(priv->dev, "Failed to create IRQ domain\n");
 		return -ENOMEM;

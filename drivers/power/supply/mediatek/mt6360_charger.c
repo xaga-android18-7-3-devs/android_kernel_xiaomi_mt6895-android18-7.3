@@ -159,16 +159,6 @@ enum mt6360_pmu_chg_type {
 	MT6360_CHG_TYPE_MAX,
 };
 
-static enum power_supply_usb_type mt6360_charger_usb_types[] = {
-	POWER_SUPPLY_USB_TYPE_UNKNOWN,
-	POWER_SUPPLY_USB_TYPE_SDP,
-	POWER_SUPPLY_USB_TYPE_DCP,
-	POWER_SUPPLY_USB_TYPE_CDP,
-	POWER_SUPPLY_USB_TYPE_C,
-	POWER_SUPPLY_USB_TYPE_PD,
-	POWER_SUPPLY_USB_TYPE_PD_DRP,
-	POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID
-};
 
 static inline unsigned int mt6360_trans_reg_sel(u32 data, u32 min_val, u32 step,
 						u32 max_sel)
@@ -579,8 +569,14 @@ static const struct power_supply_desc mt6360_charger_desc = {
 	.get_property		= mt6360_charger_get_property,
 	.set_property		= mt6360_charger_set_property,
 	.property_is_writeable	= mt6360_charger_property_is_writeable,
-	.usb_types		= mt6360_charger_usb_types,
-	.num_usb_types		= ARRAY_SIZE(mt6360_charger_usb_types),
+	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
+	              BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+	              BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+	              BIT(POWER_SUPPLY_USB_TYPE_CDP) |
+	              BIT(POWER_SUPPLY_USB_TYPE_C) |
+	              BIT(POWER_SUPPLY_USB_TYPE_PD) |
+	              BIT(POWER_SUPPLY_USB_TYPE_PD_DRP) |
+	              BIT(POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID),
 };
 
 static const struct regulator_ops mt6360_chg_otg_ops = {
@@ -1109,7 +1105,7 @@ static int mt6360_charger_probe(struct platform_device *pdev)
 	memcpy(&mci->psy_desc, &mt6360_charger_desc, sizeof(mci->psy_desc));
 	mci->psy_desc.name = dev_name(&pdev->dev);
 	charger_cfg.drv_data = mci;
-	charger_cfg.of_node = pdev->dev.of_node;
+	charger_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
 	charger_cfg.supplied_to = mt6360_charger_supplied_to;
 	charger_cfg.num_supplicants = ARRAY_SIZE(mt6360_charger_supplied_to);
 	mci->psy = devm_power_supply_register(&pdev->dev,

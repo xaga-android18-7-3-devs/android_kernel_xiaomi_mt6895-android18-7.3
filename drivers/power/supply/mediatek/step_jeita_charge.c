@@ -28,6 +28,9 @@
 #include "adapter_class.h"
 #include "bq28z610.h"
 
+/* iio consumer symbols are exported in the IIO_CONSUMER namespace */
+MODULE_IMPORT_NS("IIO_CONSUMER");
+
 static void get_index(struct step_jeita_cfg0 *cfg, int fallback_hyst, int forward_hyst, int value, int *index, bool ignore_hyst)
 {
 	int new_index = 0, i = 0;

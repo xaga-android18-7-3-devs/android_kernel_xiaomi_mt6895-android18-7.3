@@ -55,6 +55,7 @@
 #include <linux/suspend.h>
 #include <linux/of.h>
 #include <linux/of_irq.h>
+#include <linux/of_device.h>
 #include <linux/of_address.h>
 #include <linux/reboot.h>
 #include <asm/setup.h>
@@ -671,7 +672,7 @@ static void mtk_charger_start_timer(struct mtk_charger *info)
 
 	chr_err("%s: alarm timer start:%d, %ld %ld\n", __func__, ret,
 		info->endtime.tv_sec, info->endtime.tv_nsec);
-	alarm_start(&info->charger_timer, ktime);
+	alarm_start_timer(&info->charger_timer, ktime, false);
 }
 
 static void check_battery_exist(struct mtk_charger *info)
@@ -842,7 +843,7 @@ void manual_set_cc_toggle(bool en)
 
 		chr_err("%s: alarm timer start:%d, %ld %ld\n", __func__, ret,
 			end_time.tv_sec, end_time.tv_nsec);
-		alarm_start(&pinfo->rust_det_work_timer, ktime);
+		alarm_start_timer(&pinfo->rust_det_work_timer, ktime, false);
 		chr_err("ui set cc toggle : start hrtimer\n");
 	} else
 	{
@@ -884,7 +885,7 @@ static void hrtime_otg_work_func(struct work_struct *work)
 	chr_err("hrtime_otg_work_func enter\n");
 }
 
-static enum alarmtimer_restart rust_det_work_timer_handler(struct alarm *alarm, ktime_t now)
+static void rust_det_work_timer_handler(struct alarm *alarm, ktime_t now)
 {
 	if (pinfo != NULL)
 	{
@@ -892,7 +893,6 @@ static enum alarmtimer_restart rust_det_work_timer_handler(struct alarm *alarm, 
 		schedule_delayed_work(&pinfo->hrtime_otg_work, 0);
 	}
 	chr_err("rust_det_work_timer_handler enter\n");
-	return ALARMTIMER_NORESTART;
 }
 #endif
 
@@ -3007,7 +3007,7 @@ static void charger_status_check(struct mtk_charger *info)
 	int ret;
 	bool charging = true;
 
-	chg_psy = devm_power_supply_get_by_phandle(&info->pdev->dev,
+	chg_psy = devm_power_supply_get_by_reference(&info->pdev->dev,
 						       "charger");
 	if (IS_ERR_OR_NULL(chg_psy)) {
 		chr_err("%s Couldn't get chg_psy\n", __func__);
@@ -3235,7 +3235,7 @@ static int rust_det_notifier_call(struct notifier_block *nb,
 
 				chr_err("%s: alarm timer start:%d, %ld %ld\n", __func__, ret,
 						end_time.tv_sec, end_time.tv_nsec);
-				alarm_start(&pinfo->rust_det_work_timer, ktime);
+				alarm_start_timer(&pinfo->rust_det_work_timer, ktime, false);
 				chr_info("typec plug out, start hrtimer\n");
 			}
 			schedule_delayed_work(&pinfo->rust_detection_work, msecs_to_jiffies(5000));
@@ -3424,7 +3424,7 @@ static int charger_pm_event(struct notifier_block *notifier,
 }
 #endif /* CONFIG_PM */
 
-static enum alarmtimer_restart
+static void
 	mtk_charger_alarm_timer_func(struct alarm *alarm, ktime_t now)
 {
 	struct mtk_charger *info =
@@ -3456,7 +3456,6 @@ static enum alarmtimer_restart
 			ktime_us_delta(time_p[7], time_p[6]),
 			ktime_us_delta(time_p[7], time_p[0]));
 
-	return ALARMTIMER_NORESTART;
 }
 
 static void mtk_charger_init_timer(struct mtk_charger *info)
@@ -3596,7 +3595,9 @@ void mtk_charger_get_atm_mode(struct mtk_charger *info)
 		size = ptr_e - (ptr + strlen(keyword));
 		if (size <= 0)
 			goto end;
-		strncpy(atm_str, ptr + strlen(keyword), size);
+		if (size >= sizeof(atm_str))
+			size = sizeof(atm_str) - 1;
+		strscpy(atm_str, ptr + strlen(keyword), size + 1);
 		atm_str[size] = '\0';
 		chr_err("%s: atm_str: %s\n", __func__, atm_str);
 
@@ -3894,7 +3895,7 @@ static void mtk_charger_external_power_changed(struct power_supply *psy)
 
 	if (IS_ERR_OR_NULL(chg_psy)) {
 		pr_notice("%s Couldn't get chg_psy\n", __func__);
-		chg_psy = devm_power_supply_get_by_phandle(&info->pdev->dev,
+		chg_psy = devm_power_supply_get_by_reference(&info->pdev->dev,
 						       "charger");
 		info->chg_psy = chg_psy;
 	} else {
@@ -3995,7 +3996,7 @@ static void mtk_charger_external_power_usb_changed(struct power_supply *psy)
 
 	if (IS_ERR_OR_NULL(chg_psy)) {
 		pr_notice("%s Couldn't get chg_psy\n", __func__);
-		chg_psy = devm_power_supply_get_by_phandle(&info->pdev->dev,
+		chg_psy = devm_power_supply_get_by_reference(&info->pdev->dev,
 						       "charger");
 		info->chg_psy = chg_psy;
 	} else {
@@ -5063,12 +5064,12 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	info->psy1 = power_supply_register(&pdev->dev, &info->psy_desc1,
 			&info->psy_cfg1);
 
-	info->chg_psy = devm_power_supply_get_by_phandle(&pdev->dev,
+	info->chg_psy = devm_power_supply_get_by_reference(&pdev->dev,
 		"charger");
 	if (IS_ERR_OR_NULL(info->chg_psy))
 		chr_err("%s: devm power fail to get chg_psy\n", __func__);
 
-	info->bat_psy = devm_power_supply_get_by_phandle(&pdev->dev,
+	info->bat_psy = devm_power_supply_get_by_reference(&pdev->dev,
 		"gauge");
 	if (IS_ERR_OR_NULL(info->bat_psy))
 		chr_err("%s: devm power fail to get bat_psy\n", __func__);
