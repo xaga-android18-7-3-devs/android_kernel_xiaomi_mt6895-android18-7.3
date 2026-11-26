@@ -1,29 +1,35 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Minimal stub for downstream tinysys SCMI interface.
- * The full SCMI/tinysys driver is not ported yet.
+ * Copyright (C) 2021 MediaTek Inc.
  */
-#ifndef __TINYSYS_SCMI_H__
-#define __TINYSYS_SCMI_H__
 
-#include <linux/device.h>
-#include <linux/scmi_protocol.h>
+#include "protocol.h"
+
+
+#define SCMI_TINYSYS_CB_MAX		20 /* must large/equal than tinysys side define */
+
 
 struct scmi_tinysys_info_st {
-void *ph;
-struct scmi_device *sdev;
+	struct scmi_device *sdev;
+	struct scmi_protocol_handle *ph;
 };
 
-static inline struct scmi_tinysys_info_st *get_scmi_tinysys_info(void)
-{
-return NULL;
-}
+typedef struct scmi_tinysys_report_st {
+	u32 feature_id;
+	u32 p1; u32 p2;
+	u32 p3; u32 p4;
+}scmi_tinysys_report;
 
-static inline int scmi_tinysys_common_set(void *ph, int feature_id,
-  int cmd, int arg0, int arg1,
-  int arg2, int arg3)
-{
-return -ENOTSUPP;
-}
+struct scmi_tinysys_info_st *get_scmi_tinysys_info(void);
 
-#endif
+int scmi_tinysys_common_set(const struct scmi_protocol_handle *ph, u32 feature_id,
+	u32 p1, u32 p2, u32 p3, u32 p4, u32 p5);
+
+int scmi_tinysys_common_get(const struct scmi_protocol_handle *ph, u32 feature_id,
+	u32 p1, struct scmi_tinysys_status *rvalue);
+
+int scmi_tinysys_event_notify(u32 feature_id, u32 notify_enable);
+
+typedef void (*f_handler_t)(u32 feature_id, scmi_tinysys_report* report);
+
+void scmi_tinysys_register_event_notifier(u32 feature_id, f_handler_t hand);

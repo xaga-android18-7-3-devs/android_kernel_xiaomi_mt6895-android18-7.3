@@ -19,7 +19,6 @@
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <mt-plat/aee.h>
 #include <soc/mediatek/emi.h>
-#include <aee.h>
 
 /* global pointer for exported functions */
 struct emi_mpu *global_emi_mpu;

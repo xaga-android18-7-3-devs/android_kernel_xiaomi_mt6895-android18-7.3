@@ -19,7 +19,6 @@
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <mt-plat/aee.h>
 #include <soc/mediatek/emi.h>
-#include <aee.h>
 
 static void set_regs(
 	struct reg_info_t *reg_list, unsigned int reg_cnt,

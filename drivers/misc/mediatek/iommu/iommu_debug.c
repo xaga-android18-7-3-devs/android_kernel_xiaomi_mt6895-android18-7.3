@@ -27,7 +27,7 @@
 #if IS_ENABLED(CONFIG_MTK_AEE_FEATURE) && !IOMMU_BRING_UP
 #include <aee.h>
 #endif
-#include "mtk_iommu.h"
+#include "mtk_iommu_mt6895.h"
 #include "iommu_secure.h"
 #include "iommu_debug.h"
 #include "iommu_iova_dbg.h"

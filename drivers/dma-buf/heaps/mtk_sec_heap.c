@@ -28,7 +28,7 @@
 #include <public/trusted_mem_api.h>
 #include "mtk_heap_priv.h"
 #include "mtk_heap.h"
-#include "mtk_iommu.h"
+#include <mtk_iommu_mt6895.h>
 
 enum sec_heap_region_type {
 	/* MM heap */
@@ -876,7 +876,6 @@ static int mtk_sec_heap_dma_buf_get_flags(struct dma_buf *dmabuf, unsigned long 
 
 static const struct dma_buf_ops sec_buf_region_ops = {
 	/* one attachment can only map once */
-	.cache_sgt_mapping = 1,
 	.attach = mtk_sec_heap_attach,
 	.detach = mtk_sec_heap_detach,
 	.map_dma_buf = mtk_sec_heap_region_map_dma_buf,
@@ -887,7 +886,6 @@ static const struct dma_buf_ops sec_buf_region_ops = {
 
 static const struct dma_buf_ops sec_buf_page_ops = {
 	/* one attachment can only map once */
-	.cache_sgt_mapping = 1,
 	.attach = mtk_sec_heap_attach,
 	.detach = mtk_sec_heap_detach,
 	.map_dma_buf = mtk_sec_heap_page_map_dma_buf,
@@ -1069,8 +1067,8 @@ static struct dma_buf *alloc_dmabuf(struct dma_heap *heap, struct mtk_sec_heap_b
 
 static struct dma_buf *tmem_page_allocate(struct dma_heap *heap,
 				     unsigned long len,
-				     unsigned long fd_flags,
-				     unsigned long heap_flags)
+				     u32 fd_flags,
+				     u64 heap_flags)
 {
 	int ret = -ENOMEM;
 	struct dma_buf *dmabuf;
@@ -1128,8 +1126,8 @@ free_buffer:
 
 static struct dma_buf *tmem_region_allocate(struct dma_heap *heap,
 				     unsigned long len,
-				     unsigned long fd_flags,
-				     unsigned long heap_flags)
+				     u32 fd_flags,
+				     u64 heap_flags)
 {
 	int ret = -ENOMEM;
 	struct dma_buf *dmabuf;

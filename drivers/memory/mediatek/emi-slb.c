@@ -16,7 +16,6 @@
 #include <linux/slab.h>
 #include <mt-plat/aee.h>
 #include <soc/mediatek/emi.h>
-#include <aee.h>
 
 struct emi_slb {
 	unsigned int dump_cnt;
