@@ -471,10 +471,10 @@ static void cmdq_test_mbox_large_cmd(struct cmdq_test *test, const u32 count)
 
 static void cmdq_test_mbox_sync_token_loop_iter(struct timer_list *t)
 {
-	struct cmdq_test *test = from_timer(test, t, timer);
+	struct cmdq_test *test = container_of(t, struct cmdq_test, timer);
 
 	if (!test->tick)
-		del_timer(&test->timer);
+		timer_delete(&test->timer);
 	else {
 		mod_timer(&test->timer, jiffies + msecs_to_jiffies(300));
 		test->iter += 1;
@@ -518,7 +518,7 @@ static void cmdq_test_mbox_loop(struct cmdq_test *test)
 	cmdq_mbox_stop(test->loop);
 	clk_disable_unprepare(test->gce.clk);
 	test->tick = false;
-	del_timer(&test->timer);
+	timer_delete(&test->timer);
 }
 
 static void cmdq_test_mbox_dma_access(struct cmdq_test *test, const bool secure)
@@ -665,7 +665,7 @@ static void cmdq_test_mbox_write_dma_cpr(
 static void cmdq_test_mbox_sync_token_flush(struct timer_list *t)
 {
 	u32	val;
-	struct cmdq_test *test = from_timer(test, t, timer);
+	struct cmdq_test *test = container_of(t, struct cmdq_test, timer);
 
 	if (clk_prepare_enable(test->gce.clk)) {
 		cmdq_err("clk fail");
@@ -679,7 +679,7 @@ static void cmdq_test_mbox_sync_token_flush(struct timer_list *t)
 		test->token_user0, (1 << 16), val);
 
 	if (!test->tick)
-		del_timer(&test->timer);
+		timer_delete(&test->timer);
 	else
 		mod_timer(&test->timer, jiffies + msecs_to_jiffies(10));
 
@@ -743,7 +743,7 @@ void cmdq_test_mbox_flush(
 	}
 
 	test->tick = false;
-	del_timer(&test->timer);
+	timer_delete(&test->timer);
 
 	cmdq_msg("%s end", __func__);
 }

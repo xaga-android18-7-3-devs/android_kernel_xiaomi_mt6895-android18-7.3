@@ -1039,7 +1039,7 @@ static int clkbuf_dcxo_dts_init_xo_by_name_prop(struct device_node *node,
 		return -EFIND_DTS_ERR;
 	}
 
-	strncpy(buf, dcxo->xo_bufs[idx].xo_name, 10);
+	strscpy(buf, dcxo->xo_bufs[idx].xo_name, sizeof(buf));
 	p = buf;
 	strsep(&p, "_");
 	if (!(*p))
@@ -1049,8 +1049,8 @@ static int clkbuf_dcxo_dts_init_xo_by_name_prop(struct device_node *node,
 		*pp = tolower(*pp);
 		pp++;
 	}
-	strncpy(xo_en_prop, CLKBUF_XO_PROP, 20);
-	strncat(xo_en_prop, p, 20);
+	strscpy(xo_en_prop, CLKBUF_XO_PROP, sizeof(xo_en_prop));
+	strncat(xo_en_prop, p, sizeof(xo_en_prop) - strlen(xo_en_prop) - 1);
 
 	ret = of_property_read_u32(ctl_node, xo_en_prop, &tmp);
 	if (ret)

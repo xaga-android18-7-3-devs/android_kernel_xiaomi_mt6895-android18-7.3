@@ -41,11 +41,8 @@ void mtk_smi_check_comm_ref_cnt(struct device *dev);
 void mtk_smi_check_larb_ref_cnt(struct device *dev);
 void mtk_smi_larb_clamp(u32 larb_id, bool on);
 int mtk_smi_larb_ultra_dis(struct device *larbdev, bool is_dis);
-
-static inline s32 mtk_smi_dbg_hang_detect(const char *user)
-{
-	return 0;
-}
+/* real prototype as in 5.10: mtk-smi-dbg.c defines it when MTK_SMI is on */
+s32 mtk_smi_dbg_hang_detect(const char *user);
 
 #else
 

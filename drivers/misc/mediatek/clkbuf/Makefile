@@ -7,7 +7,9 @@ else
     ccflags-y += -D UFS_CLKBUF_SUPPORT=0
 endif
 
-ccflags-y += -I$(src)/src \
+# the v1/ headers must win over the legacy src/ ones (same file names)
+ccflags-y += -I$(src)/v1/inc \
+     -I$(src)/src \
      -I$(MFD_TOP)/
 
 obj-$(CONFIG_MTK_CLK_BUFFER) += clkbuf.o
@@ -24,7 +26,7 @@ clkbuf-pmic-$(CONFIG_MTK_CLK_BUFFER) +=  src/mtk-clkbuf-pmic.o
 obj-$(CONFIG_MTK_CLKBUF) += clkbuf.o
 ifneq ($(CONFIG_MTK_CLKBUF),)
 	clkbuf-y += v1/src/mtk_clkbuf_common.o
-	ccflags-y += -I$(srctree)/$(src)/v1/inc
+	ccflags-y += -I$(src)/v1/inc
 endif
 
 clkbuf-$(CONFIG_MTK_CLKBUF_V1) += v1/src/mtk_clkbuf_ctl.o

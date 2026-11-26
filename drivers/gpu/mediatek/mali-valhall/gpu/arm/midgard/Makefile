@@ -136,7 +136,7 @@ endif
 
 # make $(src) as absolute path if it is not already, by prefixing $(srctree)
 # This is to prevent any build issue due to wrong path.
-# src:=$(if $(patsubst /%,,$(src)),$(srctree)/$(src),$(src))
+# src:=$(if $(patsubst /%,,$(src)),$(src),$(src))
 
 KO_CODE_PATH := $(if $(filter /%,$(src)),,$(srctree)/)$(src)
 

@@ -15,6 +15,9 @@
 #include "mtk-mml-buf.h"
 #include "mtk-mml-core.h"
 
+/* dma-buf exports live in the DMA_BUF namespace since 6.14 */
+MODULE_IMPORT_NS("DMA_BUF");
+
 s32 mml_buf_get_fd(struct mml_file_buf *buf, int32_t *fd, u32 cnt, const char *name)
 {
 	u32 i;

@@ -69,7 +69,7 @@ include $(src)/mtk_csi_phy_3_0/sub_drv.mk
 obj-$(CONFIG_VIDEO_MTK_ISP_CAMSYS) += mtk-cam-isp.o
 obj-$(CONFIG_VIDEO_MTK_ISP_CAMSYS) += mtk-cam-plat-util.o
 
-PLATFORM_PATH = $(srctree)/$(src)
+PLATFORM_PATH = $(src)
 # workaround for external build
 ifneq ($(M),)
 PLATFORM_PATH = $(src)

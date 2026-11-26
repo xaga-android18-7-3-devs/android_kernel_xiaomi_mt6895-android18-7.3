@@ -28,13 +28,13 @@ endif
 
 # driver module
 obj-y := camera_pda_dummy.o
-ifneq ($(wildcard $(srctree)/$(src)/isp_71/camera_pda.c),)
+ifneq ($(wildcard $(src)/isp_71/camera_pda.c),)
 obj-$(CONFIG_MTK_CAMERA_ISP_PDA_SUPPORT) += isp_71/camera_pda.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/isp_71/camera_pda_mt6879.c),)
+ifneq ($(wildcard $(src)/isp_71/camera_pda_mt6879.c),)
 obj-$(CONFIG_MTK_CAMERA_ISP_PDA_SUPPORT) += pda_drv_mt6879.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/isp_71/camera_pda_mt6895.c),)
+ifneq ($(wildcard $(src)/isp_71/camera_pda_mt6895.c),)
 obj-$(CONFIG_MTK_CAMERA_ISP_PDA_SUPPORT) += pda_drv_mt6895.o
 endif
 

@@ -80,28 +80,28 @@ obj-$(CONFIG_PINCTRL_MT8127)	+= pinctrl-mt8127.o
 obj-$(CONFIG_PINCTRL_MT6765)	+= pinctrl-mt6765.o
 obj-$(CONFIG_PINCTRL_MT6779)	+= pinctrl-mt6779.o
 obj-$(CONFIG_PINCTRL_MT6797)	+= pinctrl-mt6797.o
-ifneq ($(wildcard $(srctree)/$(src)/pinctrl-mt6373.c),)
+ifneq ($(wildcard $(src)/pinctrl-mt6373.c),)
 obj-$(CONFIG_PINCTRL_MT6373)	+= pinctrl-mt6373.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/pinctrl-mt6853.c),)
+ifneq ($(wildcard $(src)/pinctrl-mt6853.c),)
 obj-$(CONFIG_PINCTRL_MT6853)	+= pinctrl-mt6853.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/pinctrl-mt6855.c),)
+ifneq ($(wildcard $(src)/pinctrl-mt6855.c),)
 # XAGA-STALE obj-$(CONFIG_PINCTRL_MT6855)	+= pinctrl-mt6855.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/pinctrl-mt6873.c),)
+ifneq ($(wildcard $(src)/pinctrl-mt6873.c),)
 obj-$(CONFIG_PINCTRL_MT6873)	+= pinctrl-mt6873.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/pinctrl-mt6879.c),)
+ifneq ($(wildcard $(src)/pinctrl-mt6879.c),)
 # XAGA-STALE obj-$(CONFIG_PINCTRL_MT6879)	+= pinctrl-mt6879.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/pinctrl-mt6885.c),)
+ifneq ($(wildcard $(src)/pinctrl-mt6885.c),)
 # XAGA-STALE obj-$(CONFIG_PINCTRL_MT6885)	+= pinctrl-mt6885.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/pinctrl-mt6895.c),)
+ifneq ($(wildcard $(src)/pinctrl-mt6895.c),)
 obj-$(CONFIG_PINCTRL_MT6895)	+= pinctrl-mt6895.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/pinctrl-mt6983.c),)
+ifneq ($(wildcard $(src)/pinctrl-mt6983.c),)
 obj-$(CONFIG_PINCTRL_MT6983)	+= pinctrl-mt6983.o
 endif
 obj-$(CONFIG_PINCTRL_MT7622)	+= pinctrl-mt7622.o

@@ -56,7 +56,7 @@ obj-$(CONFIG_COMMON_CLK_MT2712_VDECSYS) += clk-mt2712-vdec.o
 obj-$(CONFIG_COMMON_CLK_MT2712_VENCSYS) += clk-mt2712-venc.o
 obj-$(CONFIG_COMMON_CLK_MT7622) += clk-mt7622-apmixedsys.o clk-mt7622.o \
 				   clk-mt7622-infracfg.o
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6833.c),)
+ifneq ($(wildcard $(src)/clk-mt6833.c),)
 obj-$(CONFIG_COMMON_CLK_MT6833) += clk-mt6833.o clk-bringup.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6833_AUDIOSYS) += clk-mt6833-audiosys.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6833_CAM) += clk-mt6833-cam.o
@@ -67,7 +67,7 @@ obj-$(CONFIG_COMMON_CLK_MT6833) += clk-mt6833.o clk-bringup.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6833_MFG) += clk-mt6833-mfgcfg.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6833_VCODEC) += clk-mt6833-vcodec.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6853.c),)
+ifneq ($(wildcard $(src)/clk-mt6853.c),)
 obj-$(CONFIG_COMMON_CLK_MT6853) += clk-mt6853.o
 obj-$(CONFIG_COMMON_CLK_MT6853_APU0) += clk-mt6853-apu0.o
 obj-$(CONFIG_COMMON_CLK_MT6853_APU1) += clk-mt6853-apu1.o
@@ -93,7 +93,7 @@ obj-$(CONFIG_COMMON_CLK_MT6853_SCP_ADSP) += clk-mt6853-scp_par.o
 obj-$(CONFIG_COMMON_CLK_MT6853_VDEC_GCON) += clk-mt6853-vdec.o
 obj-$(CONFIG_COMMON_CLK_MT6853_VENC_GCON) += clk-mt6853-venc.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6855.c),)
+ifneq ($(wildcard $(src)/clk-mt6855.c),)
 obj-$(CONFIG_COMMON_CLK_MT6855) += clk-mt6855.o clk-bringup.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6855_ADSP) += clk-mt6855-adsp.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6855_CAMSYS_MAIN) += clk-mt6855-cam_m.o
@@ -108,7 +108,7 @@ obj-$(CONFIG_COMMON_CLK_MT6855) += clk-mt6855.o clk-bringup.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6855_MDPSYS) += clk-mt6855-mdp.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6855_VCODEC) += clk-mt6855-vcodec.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6879.c),)
+ifneq ($(wildcard $(src)/clk-mt6879.c),)
 obj-$(CONFIG_COMMON_CLK_MT6879) += clk-mt6879.o clk-bringup.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6879_ADSP) += clk-mt6879-adsp.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6879_CAM) += clk-mt6879-cam.o
@@ -121,7 +121,7 @@ obj-$(CONFIG_COMMON_CLK_MT6879) += clk-mt6879.o clk-bringup.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6879_MFG) += clk-mt6879-mfgcfg.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6879_VCODEC) += clk-mt6879-vcodec.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6893.c),)
+ifneq ($(wildcard $(src)/clk-mt6893.c),)
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6893) += clk-mt6893.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6893_APU0) += clk-mt6893-apu0.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6893_APU1) += clk-mt6893-apu1.o
@@ -151,7 +151,7 @@ ifneq ($(wildcard $(srctree)/$(src)/clk-mt6893.c),)
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6893_VENCSYS_C1) += clk-mt6893-ven2.o
 # XAGA-STALE obj-$(CONFIG_COMMON_CLK_MT6893_VENCSYS) += clk-mt6893-ven1.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6895.c),)
+ifneq ($(wildcard $(src)/clk-mt6895.c),)
 obj-$(CONFIG_COMMON_CLK_MT6895) += clk-mt6895.o clk-bringup.o
 obj-$(CONFIG_COMMON_CLK_MT6895_ADSP) += clk-mt6895-adsp.o
 obj-$(CONFIG_COMMON_CLK_MT6895_CAM) += clk-mt6895-cam.o
@@ -164,7 +164,7 @@ obj-$(CONFIG_COMMON_CLK_MT6895_MDPSYS) += clk-mt6895-mdpsys.o
 obj-$(CONFIG_COMMON_CLK_MT6895_MFG) += clk-mt6895-mfgcfg.o
 obj-$(CONFIG_COMMON_CLK_MT6895_VCODEC) += clk-mt6895-vcodec.o
 endif
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6983.c),)
+ifneq ($(wildcard $(src)/clk-mt6983.c),)
 obj-$(CONFIG_COMMON_CLK_MT6983) += clk-mt6983.o clk-bringup.o
 obj-$(CONFIG_COMMON_CLK_MT6983_ADSP) += clk-mt6983-adsp_grp.o
 obj-$(CONFIG_COMMON_CLK_MT6983_CCU) += clk-mt6983-ccu_main.o
@@ -335,7 +335,7 @@ ccflags-y += -I$(srctree)/drivers/misc/mediatek/sspm/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/mcupm/
 ccflags-y += -I$(srctree)/drivers/gpu/mediatek/gpueb/
 
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6833.c),)
+ifneq ($(wildcard $(src)/clk-mt6833.c),)
 obj-$(CONFIG_COMMON_CLK_MT6833) += clk-chk-mt6833.o
 # XAGA-STALE clk-chk-mt6833-$(CONFIG_COMMON_CLK_MT6833) += clkchk-mt6833.o
 obj-$(CONFIG_COMMON_CLK_MT6833) += clk-fmeter-mt6833.o
@@ -348,7 +348,7 @@ obj-$(CONFIG_COMMON_CLK_MT6833) += clk-dbg-mt6833.o
 endif
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6853.c),)
+ifneq ($(wildcard $(src)/clk-mt6853.c),)
 obj-$(CONFIG_COMMON_CLK_MT6853) += clk-chk-mt6853.o
 clk-chk-mt6853-$(CONFIG_COMMON_CLK_MT6853) += clkchk-mt6853.o
 ifeq ($(CONFIG_DEBUG_FS), y)
@@ -357,7 +357,7 @@ clk-dbg-mt6853-$(CONFIG_COMMON_CLK_MT6853) += clkdbg-mt6853.o
 endif
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6879.c),)
+ifneq ($(wildcard $(src)/clk-mt6879.c),)
 obj-$(CONFIG_COMMON_CLK_MT6879) += clk-chk-mt6879.o
 # XAGA-STALE clk-chk-mt6879-$(CONFIG_COMMON_CLK_MT6879) += clkchk-mt6879.o
 obj-$(CONFIG_COMMON_CLK_MT6879) += clk-fmeter-mt6879.o
@@ -370,7 +370,7 @@ obj-$(CONFIG_COMMON_CLK_MT6879) += clk-dbg-mt6879.o
 endif
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6893.c),)
+ifneq ($(wildcard $(src)/clk-mt6893.c),)
 obj-$(CONFIG_COMMON_CLK_MT6893) += clk-chk-mt6893.o
 # XAGA-STALE clk-chk-mt6893-$(CONFIG_COMMON_CLK_MT6893) += clkchk-mt6893.o
 obj-$(CONFIG_COMMON_CLK_MT6893) += clk-fmeter-mt6893.o
@@ -383,7 +383,7 @@ obj-$(CONFIG_COMMON_CLK_MT6893) += clk-dbg-mt6893.o
 endif
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6895.c),)
+ifneq ($(wildcard $(src)/clk-mt6895.c),)
 obj-$(CONFIG_COMMON_CLK_MT6895) += clk-chk-mt6895.o
 clk-chk-mt6895-$(CONFIG_COMMON_CLK_MT6895) += clkchk-mt6895.o
 obj-$(CONFIG_COMMON_CLK_MT6895) += clk-fmeter-mt6895.o
@@ -396,7 +396,7 @@ clk-dbg-mt6895-$(CONFIG_COMMON_CLK_MT6895) += clkdbg-mt6895.o
 endif
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/clk-mt6983.c),)
+ifneq ($(wildcard $(src)/clk-mt6983.c),)
 obj-$(CONFIG_COMMON_CLK_MT6983) += clk-chk-mt6983.o
 clk-chk-mt6983-$(CONFIG_COMMON_CLK_MT6983) += clkchk-mt6983.o
 obj-$(CONFIG_COMMON_CLK_MT6983) += clk-fmeter-mt6983.o

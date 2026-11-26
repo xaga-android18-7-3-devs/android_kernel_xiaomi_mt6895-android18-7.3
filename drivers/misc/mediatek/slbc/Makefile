@@ -27,15 +27,15 @@ obj-${CONFIG_MTK_SLBC} += mtk_slbc.o
 mtk_slbc-y += slbc.o
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/slbc_mt6893.c),)
+ifneq ($(wildcard $(src)/slbc_mt6893.c),)
 obj-${CONFIG_MTK_SLBC_MT6893} += slbc_mt6893.o
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/slbc_mt6983.c),)
+ifneq ($(wildcard $(src)/slbc_mt6983.c),)
 obj-${CONFIG_MTK_SLBC_MT6983} += slbc_mt6983.o
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/slbc_mt6895.c),)
+ifneq ($(wildcard $(src)/slbc_mt6895.c),)
 obj-${CONFIG_MTK_SLBC_MT6895} += slbc_mt6895.o
 endif
 

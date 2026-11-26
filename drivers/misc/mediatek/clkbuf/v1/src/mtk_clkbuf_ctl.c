@@ -4,6 +4,7 @@
  * Author: ren-ting.wang <ren-ting.wang@mediatek.com>
  */
 
+#include <linux/vmalloc.h>
 #include <linux/device.h>
 #include <linux/module.h>
 #include <linux/notifier.h>

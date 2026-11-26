@@ -14,10 +14,11 @@
 #include <linux/sched/clock.h>
 #include <linux/slab.h>
 #include <soc/mediatek/smi.h>
+/* 7.3 renamed drivers/iommu/mtk_iommu.h */
+#include "mtk_iommu_mt6895.h"
 #if IS_ENABLED(CONFIG_MTK_EMI)
 #include <soc/mediatek/emi.h>
 #endif
-#include "mtk_iommu.h"
 //#include <dt-bindings/memory/mtk-smi-larb-port.h>
 
 #define DRV_NAME	"mtk-smi-dbg"

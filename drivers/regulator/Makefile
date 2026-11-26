@@ -230,11 +230,11 @@ obj-$(CONFIG_REGULATOR_WL2868C) += wl2868c.o
 obj-$(CONFIG_REGULATOR_FAN53870) += fan53870.o
 obj-$(CONFIG_REGULATOR_WL2866D) += wl2866d.o
 
-ifneq ($(wildcard $(srctree)/$(src)/k6983v1_64_alpha),)
+ifneq ($(wildcard $(src)/k6983v1_64_alpha),)
 # XAGA-STALE obj-$(CONFIG_REGULATOR_MT6983_ALPHA_SUPPORT) += k6983v1_64_alpha/
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/k6895v1_64_95t_alpha),)
+ifneq ($(wildcard $(src)/k6895v1_64_95t_alpha),)
 # XAGA-STALE obj-$(CONFIG_REGULATOR_MT6895_ALPHA_SUPPORT) += k6895v1_64_95t_alpha/
 endif
 

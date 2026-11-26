@@ -130,10 +130,10 @@ obj-$(CONFIG_TOUCHSCREEN_NVT36672C_HOSTDL_SPI) += NVT36672C/
 TOUCH_LISTS := $(subst ",,$(CONFIG_TOUCHSCREEN_MTK_TOUCH))
 obj-y += $(foreach TOUCH,$(TOUCH_LISTS),$(TOUCH)/)
 
-ifneq ($(wildcard $(srctree)/$(src)/k6983v1_64_alpha),)
+ifneq ($(wildcard $(src)/k6983v1_64_alpha),)
 # XAGA-STALE obj-$(CONFIG_TOUCHSCREEN_MT6983_ALPHA_SUPPORT) += k6983v1_64_alpha/
 endif
 
-ifneq ($(wildcard $(srctree)/$(src)/k6895v1_64_95t_alpha),)
+ifneq ($(wildcard $(src)/k6895v1_64_95t_alpha),)
 # XAGA-STALE obj-$(CONFIG_TOUCHSCREEN_MT6895_ALPHA_SUPPORT) += k6895v1_64_95t_alpha/
 endif
