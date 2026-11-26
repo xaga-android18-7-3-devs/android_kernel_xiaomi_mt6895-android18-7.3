@@ -92,8 +92,7 @@ char panel_firmware_buf[128];
 char panel_config_buf[128];
 
 static struct goodix_ts_board_data *touch_filter_bdata;
-static int goodix_i2c_probe(struct i2c_client *client,
-	const struct i2c_device_id *dev_id);
+static int goodix_i2c_probe(struct i2c_client *client);
 
 static int goodix_parse_dt_display(struct goodix_ts_board_data *board_data)
 {
@@ -2378,8 +2377,7 @@ static void goodix_pdev_release(struct device *dev)
 	kfree(goodix_pdev);
 }
 
-static int goodix_i2c_probe(struct i2c_client *client,
-	const struct i2c_device_id *dev_id)
+static int goodix_i2c_probe(struct i2c_client *client)
 {
 	struct goodix_ts_device *ts_device = NULL;
 	struct goodix_ts_board_data *ts_bdata = NULL;

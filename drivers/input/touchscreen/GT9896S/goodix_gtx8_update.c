@@ -1358,14 +1358,14 @@ static ssize_t gt9896s_sysfs_fwsize_store(struct gt9896s_ext_module *module,
 }
 
 static ssize_t gt9896s_sysfs_fwimage_store(struct file *file,
-		struct kobject *kobj, struct bin_attribute *attr,
+		struct kobject *kobj, const struct bin_attribute *attr,
 		char *buf, loff_t pos, size_t count)
 {
 	struct fw_update_ctrl *fw_ctrl;
 	struct firmware_data *fw_data;
 
-	fw_ctrl = container_of(attr, struct fw_update_ctrl,
-			attr_fwimage);
+	fw_ctrl = (struct fw_update_ctrl *)container_of_const(attr,
+			struct fw_update_ctrl, attr_fwimage);
 	fw_data = &fw_ctrl->fw_data;
 
 	if (!fw_data->firmware) {
@@ -1512,7 +1512,7 @@ static int gt9896s_fw_update_init(struct gt9896s_ts_core *core_data,
 	else {
 		if (gt9896s_find_touch_node == 1) {
 			strncat(panel_firmware_buf, ".bin", 4);
-			strncpy(gt9896s_fw_update_ctrl.fw_name,
+			strscpy(gt9896s_fw_update_ctrl.fw_name,
 				panel_firmware_buf,
 				sizeof(gt9896s_fw_update_ctrl.fw_name));
 		} else {

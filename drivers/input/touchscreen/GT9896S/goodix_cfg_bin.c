@@ -438,7 +438,7 @@ static int gt9896s_read_cfg_bin(struct device *dev, struct gt9896s_cfg_bin *cfg_
 	/*get cfg_bin_name*/
 	if (gt9896s_find_touch_node == 1) {
 		strncat(panel_config_buf, ".bin", 4);
-		strncpy(cfg_bin_name, panel_config_buf, sizeof(cfg_bin_name));
+		strscpy(cfg_bin_name, panel_config_buf, sizeof(cfg_bin_name));
 	} else {
 		r = snprintf(cfg_bin_name, sizeof(cfg_bin_name), "%s%s.bin",
 			TS_DEFAULT_CFG_BIN, gt9896s_config_buf);

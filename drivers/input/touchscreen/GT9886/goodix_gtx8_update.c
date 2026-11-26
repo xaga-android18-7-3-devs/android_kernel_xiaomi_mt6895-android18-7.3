@@ -1273,14 +1273,14 @@ static ssize_t goodix_sysfs_fwsize_store(struct goodix_ext_module *module,
 }
 
 static ssize_t goodix_sysfs_fwimage_store(struct file *file,
-		struct kobject *kobj, struct bin_attribute *attr,
+		struct kobject *kobj, const struct bin_attribute *attr,
 		char *buf, loff_t pos, size_t count)
 {
 	struct fw_update_ctrl *fw_ctrl;
 	struct firmware_data *fw_data;
 
-	fw_ctrl = container_of(attr, struct fw_update_ctrl,
-			attr_fwimage);
+	fw_ctrl = (struct fw_update_ctrl *)container_of_const(attr,
+			struct fw_update_ctrl, attr_fwimage);
 	fw_data = &fw_ctrl->fw_data;
 
 	if (!fw_data->firmware) {
@@ -1419,7 +1419,7 @@ static int goodix_fw_update_init(struct goodix_ts_core *core_data,
 	else {
 		if (gt9886_find_touch_node == 1) {
 			strncat(panel_firmware_buf, ".bin", 4);
-			strncpy(fwu_ctrl->fw_name,
+			strscpy(fwu_ctrl->fw_name,
 				panel_firmware_buf,
 				sizeof(fwu_ctrl->fw_name));
 		} else {

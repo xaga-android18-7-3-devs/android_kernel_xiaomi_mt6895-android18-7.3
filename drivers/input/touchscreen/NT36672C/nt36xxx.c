@@ -984,10 +984,10 @@ static int32_t nvt_parse_dt(struct device *dev)
 	int32_t ret = 0;
 
 #if NVT_TOUCH_SUPPORT_HW_RST
-	ts->reset_gpio = of_get_named_gpio_flags(np, "novatek,reset-gpio", 0, &ts->reset_flags);
+	ts->reset_gpio = of_get_named_gpio(np, "novatek,reset-gpio", 0);
 	NVT_LOG("novatek,reset-gpio=%d\n", ts->reset_gpio);
 #endif
-	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
+	ts->irq_gpio = of_get_named_gpio(np, "novatek,irq-gpio", 0);
 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
 
 	ret = of_property_read_u32(np, "novatek,swrst-n8-addr", &SWRST_N8_ADDR);
@@ -1562,9 +1562,9 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	if (nvt_find_lcm == 1) {
 		if (strcmp("nt36672e_fhdp_dphy_vdo_tianma_120hz_hfp",
 			nvt_lcm_buf) == 0) {
-			strncpy(novatek_firmware, firmware_name_144hz, sizeof(firmware_name_144hz));
+			strscpy(novatek_firmware, firmware_name_144hz, sizeof(firmware_name_144hz));
 		} else {
-			strncpy(novatek_firmware, firmware_name, sizeof(firmware_name));
+			strscpy(novatek_firmware, firmware_name, sizeof(firmware_name));
 		}
 		NVT_LOG("nvt_find_lcm nt36672c touch fw name : %s", BOOT_UPDATE_FIRMWARE_NAME);
 	} else {
@@ -1583,22 +1583,22 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 				videolfb_tag->lcmname) == 0 ||
 				strcmp("nt36672c_fhdp_dsi_vdo_cphy_90hz_jdi_rt4801_hfp_lcm_drv",
 				videolfb_tag->lcmname) == 0)
-				strncpy(novatek_firmware, firmware_name_jdi,
+				strscpy(novatek_firmware, firmware_name_jdi,
 					sizeof(firmware_name_jdi));
 			else if (strcmp("nt36672c_fhdp_dsi_vdo_cphy_90hz_tianma_rt4801_lcm_drv",
 				videolfb_tag->lcmname) == 0 ||
 				strcmp("nt36672c_fhdp_dsi_vdo_cphy_90hz_tianma_rt4801_hfp_lcm_drv",
 				videolfb_tag->lcmname) == 0)
-				strncpy(novatek_firmware, firmware_name_tm,
+				strscpy(novatek_firmware, firmware_name_tm,
 					sizeof(firmware_name_tm));
 			else if (strcmp("nt36672e_fhdp_dsi_vdo_120hz_tianma_hfp_lcm_drv",
 				videolfb_tag->lcmname) == 0 ||
 				strcmp("nt36672e_fhdp_dphy_vdo_tianma_120hz_hfp",
 				videolfb_tag->lcmname) == 0)
-				strncpy(novatek_firmware, firmware_name_144hz,
+				strscpy(novatek_firmware, firmware_name_144hz,
 					sizeof(firmware_name_144hz));
 			else
-				strncpy(novatek_firmware, firmware_name, sizeof(firmware_name));
+				strscpy(novatek_firmware, firmware_name, sizeof(firmware_name));
 			NVT_LOG("nt36672c touch fw name : %s", BOOT_UPDATE_FIRMWARE_NAME);
 		} else {
 			NVT_ERR("Can't find node: chose in dts");
@@ -1606,7 +1606,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	}
 
 	//---prepare for spi parameter---
-	if (ts->client->master->flags & SPI_MASTER_HALF_DUPLEX) {
+	if (ts->client->controller->flags & SPI_CONTROLLER_HALF_DUPLEX) {
 		NVT_ERR("Full duplex not supported by master\n");
 		ret = -EIO;
 		goto err_ckeck_full_duplex;
@@ -1924,7 +1924,7 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_remove(struct spi_device *client)
+static void nvt_ts_remove(struct spi_device *client)
 {
 	NVT_LOG("Removing driver...\n");
 
@@ -1985,8 +1985,6 @@ static int32_t nvt_ts_remove(struct spi_device *client)
 		kfree(ts);
 		ts = NULL;
 	}
-
-	return 0;
 }
 
 static void nvt_ts_shutdown(struct spi_device *client)
