@@ -655,7 +655,7 @@ static int p61_probe(struct spi_device *spi)
 	struct p61_spi_platform_data platform_data1;
 	struct p61_dev *p61_dev = NULL;
 	struct device_node *np = spi->dev.of_node;
-	pr_info("%s chip select : %d , bus number = %d \n", __FUNCTION__, spi->chip_select, spi->master->bus_num);
+	pr_info("%s chip select : %d , bus number = %d \n", __FUNCTION__, spi->chip_select, spi->controller->bus_num);
 
 	ret = p61_parse_dt(&spi->dev, &platform_data1);
 	if (ret) {
@@ -759,7 +759,7 @@ static void p61_shutdown(struct spi_device *spi)
  *
 */
 
-static int p61_remove(struct spi_device *spi)
+static void p61_remove(struct spi_device *spi)
 {
 	struct p61_dev *p61_dev = p61_get_data(spi);
 	P61_DBG_MSG("Entry : %s\n", __FUNCTION__);
@@ -769,7 +769,6 @@ static int p61_remove(struct spi_device *spi)
 		kfree(p61_dev);
 	}
 	P61_DBG_MSG("Exit : %s\n", __FUNCTION__);
-	return 0;
 }
 
 #if DRAGON_P61

@@ -309,22 +309,8 @@ err:
 	return ret;
 }
 
-static int mt635x_auxadc_of_xlate(struct iio_dev *indio_dev,
-				  const struct of_phandle_args *iiospec)
-{
-	int i;
-
-	for (i = 0; i < indio_dev->num_channels; i++) {
-		if (indio_dev->channels[i].channel == iiospec->args[0])
-			return i;
-	}
-
-	return -EINVAL;
-}
-
 static const struct iio_info mt635x_auxadc_info = {
 	.read_raw = &mt635x_auxadc_read_raw,
-	.of_xlate = &mt635x_auxadc_of_xlate,
 };
 
 static int auxadc_init_imix_r(struct mt635x_auxadc_device *adc_dev,

@@ -41,7 +41,7 @@ struct mi_thermal_device {
 #ifdef CONFIG_MI_THERMAL_MULTI_CHARGE
 	struct delayed_work work;
 #endif
-	struct class *class;
+	const struct class *class;
 	struct attribute_group attrs;
 };
 
@@ -626,11 +626,11 @@ static void create_thermal_message_node(void)
 	struct kernfs_node *sysfs_sd = NULL;
 	struct kernfs_node *thermal_sd = NULL;
 	struct kernfs_node *class_sd = NULL;
-	struct class *cls = NULL;
+	const struct class *cls = NULL;
 	struct subsys_private *cp = NULL;
 	struct kobject *kobj_tmp = NULL;
 
-	sysfs_sd = kernel_kobj->sd->parent;
+	sysfs_sd = kernfs_get_parent(kernel_kobj->sd);
 	if (!sysfs_sd) {
 		pr_err("%s: sysfs_sd is NULL\n", __func__);
 	} else {
