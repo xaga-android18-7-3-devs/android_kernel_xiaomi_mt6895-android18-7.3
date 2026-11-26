@@ -467,8 +467,7 @@ static void mtk_aie_hw_job_finish(struct mtk_aie_dev *fd,
 	src_vbuf = v4l2_m2m_src_buf_remove(ctx->fh.m2m_ctx);
 	dst_vbuf = v4l2_m2m_dst_buf_remove(ctx->fh.m2m_ctx);
 
-	v4l2_m2m_buf_copy_metadata(src_vbuf, dst_vbuf,
-				   V4L2_BUF_FLAG_TSTAMP_SRC_MASK);
+	v4l2_m2m_buf_copy_metadata(src_vbuf, dst_vbuf);
 	v4l2_m2m_buf_done(src_vbuf, vb_state);
 	v4l2_m2m_buf_done(dst_vbuf, vb_state);
 	v4l2_m2m_job_finish(fd->m2m_dev, ctx->fh.m2m_ctx);
@@ -594,7 +593,7 @@ static void mtk_aie_hw_disconnect(struct mtk_aie_dev *fd)
 		cmdq_mbox_disable(fd->fdvt_clt->chan);
 		//mtk_aie_mmdvfs_set(fd, 0, 0);
 		if (fd->map_count == 1) { //have qbuf + map memory
-			dma_buf_vunmap(fd->dmabuf, (void *)fd->kva);
+			dma_buf_vunmap_unlocked(fd->dmabuf, &fd->map);
 			dma_buf_end_cpu_access(fd->dmabuf, DMA_BIDIRECTIONAL);
 			dma_buf_put(fd->dmabuf);
 			fd->map_count--;
@@ -1351,15 +1350,31 @@ int mtk_aie_vidioc_qbuf(struct file *file, void *priv,
 				  struct v4l2_buffer *buf)
 {
 	struct mtk_aie_dev *fd = video_drvdata(file);
+	int ret = 0;
 	/* dev_info(fd->dev, "[%s] start!:%x %x\n", __func__, buf->length, fd->map_count); */
 
 	if (buf->length) {
 		if (!fd->map_count) {
-			int ret = 0;
-
 			fd->dmabuf = dma_buf_get(buf->m.planes[buf->length-1].m.fd);
-			dma_buf_begin_cpu_access(fd->dmabuf, DMA_BIDIRECTIONAL);
-			fd->kva = (u64)dma_buf_vmap(fd->dmabuf);
+			if (IS_ERR(fd->dmabuf) || fd->dmabuf == NULL) {
+				dev_info(fd->dev, "%s, dma_buf_get failed\n", __func__);
+				return -ENOMEM;
+			}
+
+			ret = dma_buf_begin_cpu_access(fd->dmabuf, DMA_BIDIRECTIONAL);
+			if (ret < 0) {
+				dev_info(fd->dev, "%s, begin_cpu_access failed\n", __func__);
+				ret = -ENOMEM;
+				goto ERROR_PUTBUF;
+			}
+
+			ret = dma_buf_vmap_unlocked(fd->dmabuf, &fd->map);
+			if (ret < 0) {
+				dev_info(fd->dev, "%s, map kernel va failed\n", __func__);
+				ret = -ENOMEM;
+				goto ERROR;
+			}
+			fd->kva = (u64)fd->map.vaddr;
 			memcpy((char *)&g_user_param, (char *)fd->kva, sizeof(g_user_param));
 			fd->base_para->rpn_anchor_thrd = (signed short)
 						(g_user_param.feature_threshold & 0x0000FFFF);
@@ -1394,6 +1409,14 @@ int mtk_aie_vidioc_qbuf(struct file *file, void *priv,
 	}
 
 	return v4l2_m2m_ioctl_qbuf(file, priv, buf);
+
+ERROR:
+	dma_buf_end_cpu_access(fd->dmabuf, DMA_BIDIRECTIONAL);
+
+ERROR_PUTBUF:
+	dma_buf_put(fd->dmabuf);
+
+	return ret;
 }
 
 static const struct vb2_ops mtk_aie_vb2_ops = {
@@ -1403,8 +1426,6 @@ static const struct vb2_ops mtk_aie_vb2_ops = {
 	.buf_queue = mtk_aie_vb2_buf_queue,
 	.start_streaming = mtk_aie_vb2_start_streaming,
 	.stop_streaming = mtk_aie_vb2_stop_streaming,
-	.wait_prepare = vb2_ops_wait_prepare,
-	.wait_finish = vb2_ops_wait_finish,
 	.buf_request_complete = mtk_aie_vb2_request_complete,
 };
 
@@ -1583,7 +1604,7 @@ static int mtk_vfd_open(struct file *filp)
 		goto err_free_ctrl_handler;
 	}
 
-	v4l2_fh_add(&ctx->fh);
+	v4l2_fh_add(&ctx->fh, filp);
 
 	return 0;
 
@@ -1608,7 +1629,7 @@ static int mtk_vfd_release(struct file *filp)
 #if CHECK_SERVICE_0
 	v4l2_ctrl_handler_free(&ctx->hdl);
 #endif
-	v4l2_fh_del(&ctx->fh);
+	v4l2_fh_del(&ctx->fh, filp);
 	v4l2_fh_exit(&ctx->fh);
 
 	kfree(ctx);
@@ -1959,11 +1980,8 @@ static int mtk_aie_probe(struct platform_device *pdev)
 			return -ENOMEM;
 	}
 
-	if (dev->dma_parms) {
-		ret = dma_set_max_seg_size(dev, UINT_MAX);
-		if (ret)
-			dev_info(dev, "Failed to set DMA segment size\n");
-	}
+	if (dev->dma_parms)
+		dma_set_max_seg_size(dev, UINT_MAX);
 
 	dev_set_drvdata(dev, fd);
 	fd->dev = dev;
@@ -2193,3 +2211,5 @@ module_platform_driver(mtk_aie_driver);
 MODULE_AUTHOR("Fish Wu <fish.wu@mediatek.com>");
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("Mediatek AIE driver");
+MODULE_IMPORT_NS("DMA_BUF");
+MODULE_IMPORT_NS("DMA_BUF_HEAP");

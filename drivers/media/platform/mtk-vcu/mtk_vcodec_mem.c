@@ -26,6 +26,10 @@ struct mtk_vcu_queue *mtk_vcu_mem_init(struct device *dev,
 	}
 	INIT_LIST_HEAD(&vcu_queue->pa_pages.list);
 	vcu_queue->mem_ops = &vb2_dma_contig_memops;
+	vcu_queue->vb_queue.mem_ops = &vb2_dma_contig_memops;
+	vcu_queue->vb_queue.dma_dir = 0;
+	vcu_queue->vb_queue.dma_attrs = 0;
+	vcu_queue->vb_queue.gfp_flags = 0;
 	vcu_queue->dev = dev;
 	vcu_queue->cmdq_dev = cmdq_dev;
 	vcu_queue->num_buffers = 0;
@@ -113,7 +117,7 @@ void *mtk_vcu_set_buffer(struct mtk_vcu_queue *vcu_queue,
 	if (dbuf == NULL && src_vb != NULL)
 		for (plane = 0; plane < src_vb->num_planes; plane++) {
 			dma_addr = src_vb->vb2_queue->mem_ops->cookie(
-				src_vb->planes[plane].mem_priv);
+				src_vb, src_vb->planes[plane].mem_priv);
 			if (*dma_addr == mem_buff_data->iova) {
 				dbuf = src_vb->planes[plane].dbuf;
 				vcu_buffer->size = src_vb->planes[plane].length;
@@ -127,7 +131,7 @@ void *mtk_vcu_set_buffer(struct mtk_vcu_queue *vcu_queue,
 	if (dbuf == NULL && dst_vb != NULL)
 		for (plane = 0; plane < dst_vb->num_planes; plane++) {
 			dma_addr = dst_vb->vb2_queue->mem_ops->cookie(
-				dst_vb->planes[plane].mem_priv);
+				dst_vb, dst_vb->planes[plane].mem_priv);
 			if (*dma_addr == mem_buff_data->iova) {
 				dbuf = dst_vb->planes[plane].dbuf;
 				vcu_buffer->size = dst_vb->planes[plane].length;
@@ -177,8 +181,9 @@ void *mtk_vcu_get_buffer(struct mtk_vcu_queue *vcu_queue,
 
 	mutex_lock(&vcu_queue->mmap_lock);
 	vcu_buffer = &vcu_queue->bufs[buffers];
-	vcu_buffer->mem_priv = vcu_queue->mem_ops->alloc(vcu_queue->dev, 0,
-		mem_buff_data->len, 0, 0);
+	vcu_buffer->vb.vb2_queue = &vcu_queue->vb_queue;
+	vcu_buffer->mem_priv = vcu_queue->mem_ops->alloc(&vcu_buffer->vb,
+		vcu_queue->dev, mem_buff_data->len);
 	vcu_buffer->size = mem_buff_data->len;
 	vcu_buffer->dbuf = NULL;
 	if (IS_ERR_OR_NULL(vcu_buffer->mem_priv)) {
@@ -186,8 +191,9 @@ void *mtk_vcu_get_buffer(struct mtk_vcu_queue *vcu_queue,
 		return ERR_PTR(-ENOMEM);
 	}
 
-	cook = vcu_queue->mem_ops->vaddr(vcu_buffer->mem_priv);
-	dma_addr = vcu_queue->mem_ops->cookie(vcu_buffer->mem_priv);
+	cook = vcu_queue->mem_ops->vaddr(&vcu_buffer->vb, vcu_buffer->mem_priv);
+	dma_addr = vcu_queue->mem_ops->cookie(&vcu_buffer->vb,
+		vcu_buffer->mem_priv);
 
 	mem_buff_data->iova = *(dma_addr_t *)dma_addr;
 	vcu_buffer->iova = *(dma_addr_t *)dma_addr;
@@ -246,10 +252,11 @@ int mtk_vcu_free_buffer(struct mtk_vcu_queue *vcu_queue,
 			vcu_buffer = &vcu_queue->bufs[buffer];
 			if (vcu_buffer->dbuf != NULL)
 				continue;
-			cook = vcu_queue->mem_ops->vaddr(vcu_buffer->mem_priv);
+			cook = vcu_queue->mem_ops->vaddr(&vcu_buffer->vb,
+							vcu_buffer->mem_priv);
 			dma_addr =
-				vcu_queue->mem_ops->cookie(
-				    vcu_buffer->mem_priv);
+				vcu_queue->mem_ops->cookie(&vcu_buffer->vb,
+							   vcu_buffer->mem_priv);
 
 			if (mem_buff_data->va == CODEC_MSK((unsigned long)cook) &&
 			mem_buff_data->iova == *(dma_addr_t *)dma_addr &&
@@ -398,7 +405,8 @@ int vcu_buffer_flush_all(struct device *dev, struct mtk_vcu_queue *vcu_queue)
 			(unsigned int)vcu_buffer->size, num_buffers);
 
 		if (vcu_buffer->dbuf == NULL)
-			dbuf = vcu_queue->mem_ops->get_dmabuf(vcu_buffer->mem_priv, flags);
+			dbuf = vcu_queue->mem_ops->get_dmabuf(&vcu_buffer->vb,
+							      vcu_buffer->mem_priv, flags);
 		else
 			dbuf = vcu_buffer->dbuf;
 
@@ -443,7 +451,8 @@ int vcu_buffer_cache_sync(struct device *dev, struct mtk_vcu_queue *vcu_queue,
 				(unsigned int)vcu_buffer->size);
 
 			if (vcu_buffer->dbuf == NULL)
-				dbuf = vcu_queue->mem_ops->get_dmabuf(vcu_buffer->mem_priv, flags);
+				dbuf = vcu_queue->mem_ops->get_dmabuf(&vcu_buffer->vb,
+							      vcu_buffer->mem_priv, flags);
 			else
 				dbuf = vcu_buffer->dbuf;
 

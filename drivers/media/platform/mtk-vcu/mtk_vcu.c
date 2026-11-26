@@ -1546,7 +1546,7 @@ static int vcu_init_ipi_handler(void *data, unsigned int len, void *priv)
 	}
 
 	vcu->run.signaled = run->signaled;
-	strncpy(vcu->run.fw_ver, run->fw_ver, VCU_FW_VER_LEN);
+	strscpy(vcu->run.fw_ver, run->fw_ver, VCU_FW_VER_LEN);
 	vcu->run.dec_capability = run->dec_capability;
 	vcu->run.enc_capability = run->enc_capability;
 
@@ -2400,9 +2400,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 			devm_kzalloc(&pdev->dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
 	if (pdev->dev.dma_parms) {
-		ret = dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
-		if (ret)
-			dev_info(&pdev->dev, "Failed to set DMA segment size\n");
+		dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
 	}
 #endif
 
@@ -2711,9 +2709,7 @@ static int mtk_vcu_io_probe(struct platform_device *pdev)
 			devm_kzalloc(&pdev->dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
 	if (pdev->dev.dma_parms) {
-		ret = dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
-		if (ret)
-			dev_info(&pdev->dev, "Failed to set DMA segment size\n");
+		dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
 	}
 #endif
 
@@ -2780,3 +2776,4 @@ module_exit(mtk_vcu_driver_exit);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("Mediatek Video Communication And Controller Unit driver");
+MODULE_IMPORT_NS("DMA_BUF");

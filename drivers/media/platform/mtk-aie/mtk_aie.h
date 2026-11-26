@@ -1077,6 +1077,7 @@ struct aie_fd_dma_para {
 
 struct imem_buf_info {
 	void *va;
+	struct iosys_map map;
 	dma_addr_t pa;
 	unsigned int size;
 	struct dma_buf *dmabuf;
@@ -1244,6 +1245,7 @@ struct mtk_aie_dev {
 	/*DMA Buffer*/
 	struct dma_buf *dmabuf;
 	unsigned long long kva;
+	struct iosys_map map;
 	int map_count;
 
 	struct aie_para *base_para;
@@ -1294,6 +1296,7 @@ void aie_get_fld_result(struct mtk_aie_dev *fd, struct aie_enq_info *aie_cfg);
 struct dma_buf *aie_imem_sec_alloc(struct mtk_aie_dev *fd, u32 size, bool IsSecure);
 unsigned long long aie_get_sec_iova(struct mtk_aie_dev *fd, struct dma_buf *my_dma_buf,
 					struct imem_buf_info *bufinfo);
-void *aie_get_va(struct mtk_aie_dev *fd, struct dma_buf *my_dma_buf);
+void *aie_get_va(struct mtk_aie_dev *fd, struct dma_buf *my_dma_buf,
+		  struct imem_buf_info *bufinfo);
 
 #endif /*__MTK_AIE_H__*/

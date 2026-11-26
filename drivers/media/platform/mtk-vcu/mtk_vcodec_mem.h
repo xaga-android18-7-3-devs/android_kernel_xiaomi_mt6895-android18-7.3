@@ -45,6 +45,7 @@
  */
 struct mtk_vcu_mem {
 	void *mem_priv;
+	struct vb2_buffer vb;
 	size_t size;
 	struct dma_buf *dbuf;
 	dma_addr_t iova;
@@ -76,6 +77,7 @@ struct mtk_vcu_queue {
 	struct device *cmdq_dev;
 	unsigned int num_buffers;
 	const struct vb2_mem_ops *mem_ops;
+	struct vb2_queue vb_queue;
 	struct mtk_vcu_mem bufs[CODEC_MAX_BUFFER];
 	uint64_t map_buf_pa;
 	struct vcu_pa_pages pa_pages;

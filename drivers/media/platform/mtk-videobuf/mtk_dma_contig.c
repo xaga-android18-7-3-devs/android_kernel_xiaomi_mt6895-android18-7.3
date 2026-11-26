@@ -54,19 +54,23 @@ static unsigned long vb2_dc_get_contiguous_size(struct sg_table *sgt)
 /*         callbacks for all buffers         */
 /*********************************************/
 
-static void *vb2_dc_cookie(void *buf_priv)
+static void *vb2_dc_cookie(struct vb2_buffer *vb, void *buf_priv)
 {
 	struct vb2_dc_buf *buf = buf_priv;
 
 	return &buf->dma_addr;
 }
 
-static void *vb2_dc_vaddr(void *buf_priv)
+static void *vb2_dc_vaddr(struct vb2_buffer *vb, void *buf_priv)
 {
 	struct vb2_dc_buf *buf = buf_priv;
 
-	if (!buf->vaddr && buf->db_attach)
-		buf->vaddr = dma_buf_vmap(buf->db_attach->dmabuf);
+	if (!buf->vaddr && buf->db_attach) {
+		struct iosys_map map;
+
+		if (!dma_buf_vmap_unlocked(buf->db_attach->dmabuf, &map))
+			buf->vaddr = map.vaddr;
+	}
 
 	return buf->vaddr;
 }
@@ -124,7 +128,7 @@ static int vb2_dc_map_dmabuf(void *mem_priv)
 	}
 
 	/* get the associated scatterlist for this buffer */
-	sgt = dma_buf_map_attachment(buf->db_attach, buf->dma_dir);
+	sgt = dma_buf_map_attachment_unlocked(buf->db_attach, buf->dma_dir);
 	if (IS_ERR(sgt)) {
 		dprintk(CRITICAL, "Error getting dmabuf scatterlist\n");
 		return -EINVAL;
@@ -138,7 +142,7 @@ static int vb2_dc_map_dmabuf(void *mem_priv)
 			"contiguous chunk is too small %lu/%lu b\n",
 			contig_size, buf->size);
 #endif
-		dma_buf_unmap_attachment(buf->db_attach,
+		dma_buf_unmap_attachment_unlocked(buf->db_attach,
 			sgt, buf->dma_dir);
 #if IS_ENABLED(CONFIG_MTK_IOMMU)
 		return -EFAULT;
@@ -156,6 +160,7 @@ static void vb2_dc_unmap_dmabuf(void *mem_priv)
 {
 	struct vb2_dc_buf *buf = mem_priv;
 	struct sg_table *sgt = buf->dma_sgt;
+	struct iosys_map map = IOSYS_MAP_INIT_VADDR(buf->vaddr);
 
 	if (WARN_ON(!buf->db_attach)) {
 		dprintk(CRITICAL, "trying to unpin a not attached buffer\n");
@@ -169,10 +174,11 @@ static void vb2_dc_unmap_dmabuf(void *mem_priv)
 		}
 
 		if (buf->vaddr) {
-			dma_buf_vunmap(buf->db_attach->dmabuf, buf->vaddr);
+			dma_buf_vunmap_unlocked(buf->db_attach->dmabuf, &map);
 			buf->vaddr = NULL;
 		}
-		dma_buf_unmap_attachment(buf->db_attach, sgt, buf->dma_dir);
+		dma_buf_unmap_attachment_unlocked(buf->db_attach, sgt,
+						  buf->dma_dir);
 
 	buf->dma_addr = 0;
 	buf->dma_sgt = NULL;
@@ -192,8 +198,8 @@ static void vb2_dc_detach_dmabuf(void *mem_priv)
 	kfree(buf);
 }
 
-static void *vb2_dc_attach_dmabuf(struct device *dev, struct dma_buf *dbuf,
-	unsigned long size, enum dma_data_direction dma_dir)
+static void *vb2_dc_attach_dmabuf(struct vb2_buffer *vb, struct device *dev,
+	struct dma_buf *dbuf, unsigned long size)
 {
 	struct vb2_dc_buf *buf;
 	struct dma_buf_attachment *dba;
@@ -217,7 +223,7 @@ static void *vb2_dc_attach_dmabuf(struct device *dev, struct dma_buf *dbuf,
 		return dba;
 	}
 
-	buf->dma_dir = dma_dir;
+	buf->dma_dir = vb->vb2_queue->dma_dir;
 	buf->size = size;
 	buf->db_attach = dba;
 
@@ -273,7 +279,7 @@ int mtk_dma_contig_set_max_seg_size(struct device *dev, unsigned int size)
 			return -ENOMEM;
 	}
 	if (dma_get_max_seg_size(dev) < size)
-		return dma_set_max_seg_size(dev, size);
+		dma_set_max_seg_size(dev, size);
 
 	return 0;
 }
@@ -309,3 +315,4 @@ EXPORT_SYMBOL_GPL(mtk_dma_contig_set_secure_mode);
 
 MODULE_DESCRIPTION("DMA-contig memory handling routines for videobuf2");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("DMA_BUF");

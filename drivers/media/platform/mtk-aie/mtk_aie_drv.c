@@ -396,7 +396,7 @@ static void aie_free_iova(struct mtk_aie_dev *fd, struct imem_buf_info *bufinfo)
 static void aie_free_va(struct mtk_aie_dev *fd, struct imem_buf_info *bufinfo)
 {
 	if (bufinfo->va) {
-		dma_buf_vunmap(bufinfo->dmabuf, bufinfo->va);
+		dma_buf_vunmap_unlocked(bufinfo->dmabuf, &bufinfo->map);
 		bufinfo->va = NULL;
 	}
 }
@@ -454,10 +454,19 @@ unsigned long long aie_get_sec_iova(struct mtk_aie_dev *fd, struct dma_buf *my_d
 	return iova;
 }
 
-void *aie_get_va(struct mtk_aie_dev *fd, struct dma_buf *my_dma_buf)
+void *aie_get_va(struct mtk_aie_dev *fd, struct dma_buf *my_dma_buf,
+		  struct imem_buf_info *bufinfo)
 {
-	void *buf_ptr = dma_buf_vmap(my_dma_buf);
+	void *buf_ptr;
+	int ret;
 
+	ret = dma_buf_vmap_unlocked(my_dma_buf, &bufinfo->map);
+	if (ret) {
+		dev_info(fd->dev, "map failed\n");
+		return NULL;
+	}
+
+	buf_ptr = bufinfo->map.vaddr;
 	if (!buf_ptr) {
 		dev_info(fd->dev, "map failed\n");
 		return NULL;
@@ -810,7 +819,7 @@ static int aie_alloc_dram_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->rs_cfg_data.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->rs_cfg_data);
 	if (!va)
 		return -1;
 
@@ -840,7 +849,7 @@ static int aie_alloc_dram_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fd_cfg_data.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fd_cfg_data);
 	if (!va)
 		return -1;
 
@@ -884,7 +893,7 @@ static int aie_alloc_dram_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->yuv2rgb_cfg_data.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->yuv2rgb_cfg_data);
 	if (!va)
 		return -1;
 
@@ -954,7 +963,7 @@ static int aie_alloc_output_buf(struct mtk_aie_dev *fd)
 			return -1;
 
 		fd->rs_output_hw.pa = iova;
-		va = aie_get_va(fd, ret_buf);
+		va = aie_get_va(fd, ret_buf, &fd->rs_output_hw);
 		if (!va)
 			return -1;
 
@@ -1023,7 +1032,7 @@ static int aie_alloc_fddma_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fd_dma_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fd_dma_hw);
 	if (!va)
 		return -1;
 
@@ -1043,7 +1052,7 @@ static int aie_alloc_fddma_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fd_kernel_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fd_kernel_hw);
 	if (!va)
 		return -1;
 
@@ -1063,7 +1072,7 @@ static int aie_alloc_fddma_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fd_attr_dma_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fd_attr_dma_hw);
 	if (!va)
 		return -1;
 
@@ -1082,7 +1091,7 @@ static int aie_alloc_fddma_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fd_dma_result_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fd_dma_result_hw);
 	if (!va)
 		return -1;
 
@@ -1114,7 +1123,7 @@ static int aie_alloc_fld_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fld_blink_weight_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fld_blink_weight_hw);
 	if (!va)
 		return -1;
 
@@ -1138,7 +1147,7 @@ static int aie_alloc_fld_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fld_fp_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fld_fp_hw);
 	if (!va)
 		return -1;
 
@@ -1157,7 +1166,7 @@ static int aie_alloc_fld_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fld_cv_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fld_cv_hw);
 	if (!va)
 		return -1;
 
@@ -1177,7 +1186,7 @@ static int aie_alloc_fld_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fld_leafnode_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fld_leafnode_hw);
 	if (!va)
 		return -1;
 
@@ -1197,7 +1206,7 @@ static int aie_alloc_fld_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fld_tree_02_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fld_tree_02_hw);
 	if (!va)
 		return -1;
 
@@ -1215,7 +1224,7 @@ static int aie_alloc_fld_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fld_tree_13_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fld_tree_13_hw);
 	if (!va)
 		return -1;
 
@@ -1234,7 +1243,7 @@ static int aie_alloc_fld_buf(struct mtk_aie_dev *fd)
 		return -1;
 
 	fd->fld_output_hw.pa = iova;
-	va = aie_get_va(fd, ret_buf);
+	va = aie_get_va(fd, ret_buf, &fd->fld_output_hw);
 	if (!va)
 		return -1;
 
