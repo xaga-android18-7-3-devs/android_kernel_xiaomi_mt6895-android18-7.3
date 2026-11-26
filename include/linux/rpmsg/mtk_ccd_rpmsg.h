@@ -57,7 +57,7 @@ struct mtk_ccd_channel_info {
 struct mtk_ccd_rpmsg_ops {
 	int (*ccd_send)(struct mtk_rpmsg_rproc_subdev *mtk_subdev,
 			struct mtk_ccd_rpmsg_endpoint *mept,
-			void *buf, unsigned int len, unsigned int wait);
+			const void *buf, unsigned int len, unsigned int wait);
 };
 
 struct mtk_rpmsg_device *mtk_create_client_msgdevice(
@@ -68,10 +68,10 @@ int mtk_destroy_client_msgdevice(struct rproc_subdev *subdev,
 			     struct rpmsg_channel_info *info);
 
 struct rproc_subdev *
-mtk_rpmsg_create_rproc_subdev(struct platform_device *pdev,
+mtk_ccd_rpmsg_create_rproc_subdev(struct platform_device *pdev,
 			      struct mtk_ccd_rpmsg_ops *ops);
 
-void mtk_rpmsg_destroy_rproc_subdev(struct rproc_subdev *subdev);
+void mtk_ccd_rpmsg_destroy_rproc_subdev(struct rproc_subdev *subdev);
 
 int mtk_rpmsg_subdev_probe(struct rproc_subdev *subdev);
 void mtk_rpmsg_subdev_remove(struct rproc_subdev *subdev);

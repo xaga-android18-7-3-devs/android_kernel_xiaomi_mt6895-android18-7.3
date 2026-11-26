@@ -117,7 +117,7 @@ void ccd_ipi_unregister(struct platform_device *pdev, enum ccd_ipi_id id);
  **/
 int rpmsg_ccd_ipi_send(struct mtk_rpmsg_rproc_subdev *mtk_subdev,
 		       struct mtk_ccd_rpmsg_endpoint *mept,
-		       void *buf, unsigned int len, unsigned int wait);
+		       const void *buf, unsigned int len, unsigned int wait);
 
 void ccd_master_listen(struct mtk_ccd *ccd,
 			      struct ccd_master_listen_item *listen_obj);

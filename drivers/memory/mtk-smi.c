@@ -230,6 +230,21 @@ void mtk_smi_init_power_off(void)
 }
 EXPORT_SYMBOL_GPL(mtk_smi_init_power_off);
 
+/* Vendor consumers (e.g. the CCU remoteproc) create an explicit PM-runtime
+ * device link to their LARB instead of going through the component framework.
+ */
+void mtk_smi_add_device_link(struct device *dev, struct device *larbdev)
+{
+	if (!larbdev)
+		return;
+
+	if (!device_link_add(dev, larbdev,
+			     DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS))
+		dev_notice(dev, "Unable to link SMI LARB %s\n",
+			   dev_name(larbdev));
+}
+EXPORT_SYMBOL_GPL(mtk_smi_add_device_link);
+
 static int mtk_smi_larb_config_port_gen1(struct device *dev)
 {
 	struct mtk_smi_larb *larb = dev_get_drvdata(dev);

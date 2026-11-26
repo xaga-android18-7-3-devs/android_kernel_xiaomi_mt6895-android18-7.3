@@ -56,8 +56,8 @@ static void mtk_ccu_put_power(struct device *dev);
 static int
 mtk_ccu_allocate_mem(struct device *dev, struct mtk_ccu_mem_handle *memHandle)
 {
-	if (memHandle->meminfo.size <= 0)
-		return;
+	if (!memHandle->meminfo.size)
+		return -EINVAL;
 
 	/* get buffer virtual address */
 	memHandle->meminfo.va = dma_alloc_attrs(dev, memHandle->meminfo.size,
@@ -66,13 +66,13 @@ mtk_ccu_allocate_mem(struct device *dev, struct mtk_ccu_mem_handle *memHandle)
 
 	if (memHandle->meminfo.va == NULL) {
 		dev_err(dev, "fail to get buffer kernel virtual address");
-		return;
+		return -ENOMEM;
 	}
 
 	dev_info(dev, "success: size(%x), va(%lx), mva(%lx)\n",
 	memHandle->meminfo.size, memHandle->meminfo.va, memHandle->meminfo.mva);
 
-	return;
+	return 0;
 }
 
 static int
@@ -615,7 +615,7 @@ static int mtk_ccu_load(struct rproc *rproc, const struct firmware *fw)
 	ret = ccu_elf_load_segments(rproc, fw);
 	if (ret) {
 		mtk_ccu_deallocate_mem(ccu->dev, &ccu->buffer_handle[MTK_CCU_DDR]);
-		got ccu_load_err;
+		goto ccu_load_err;
 	}
 #endif
 	return ret;
