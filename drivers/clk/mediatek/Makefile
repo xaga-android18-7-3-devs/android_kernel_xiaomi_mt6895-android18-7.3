@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0
 obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-mtk.o clk-pll.o clk-gate.o clk-apmixed.o clk-cpumux.o reset.o clk-mux.o clk-fmeter.o clkchk.o mtk-pd-chk.o clkdbg.o
-obj-$(CONFIG_COMMON_CLK_MEDIATEK_FHCTL) += clk-fhctl.o clk-pllfh.o
+# clk-fhctl.c and clk-pllfh.c belong to the ACK's own fhctl core, which is not
+# used here: this tree carries the vendor 5.10 stack, where clk-fhctl.c is the
+# body of fhctl.ko (see the fhctl-* lines below).  Building it from both places
+# links a module body into vmlinux, and clk-pllfh.c does not even compile
+# against the vendor clk-fhctl.h.
 obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-disable-unused.o
 # The vendor clock/power-domain debug helpers are part of the same built-in
 # object as the rest of the framework (5.10 had them on this line), and the
