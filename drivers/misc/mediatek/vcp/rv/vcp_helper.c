@@ -543,7 +543,7 @@ static void vcp_A_set_ready(void)
 {
 	pr_debug("[VCP] %s()\n", __func__);
 #if VCP_BOOT_TIME_OUT_MONITOR
-	del_timer(&vcp_ready_timer[VCP_A_ID].tl);
+	timer_delete(&vcp_ready_timer[VCP_A_ID].tl);
 #endif
 	vcp_A_notify_work.flags = 1;
 	vcp_schedule_work(&vcp_A_notify_work);
@@ -775,7 +775,7 @@ void vcp_disable_pm_clk(enum feature_id id)
 		flush_workqueue(vcp_logger_workqueue);
 #endif
 #if VCP_BOOT_TIME_OUT_MONITOR
-		del_timer(&vcp_ready_timer[VCP_A_ID].tl);
+		timer_delete(&vcp_ready_timer[VCP_A_ID].tl);
 #endif
 		vcp_wait_core_stop_timeout(1);
 		pr_info("[VCP][Debug] bus_dbg_out[0x%x]: 0x%x, waitCnt=%u\n", VCP_BUS_DEBUG_OUT,
@@ -838,7 +838,7 @@ static int vcp_pm_event(struct notifier_block *notifier
 			flush_workqueue(vcp_logger_workqueue);
 #endif
 #if VCP_BOOT_TIME_OUT_MONITOR
-			del_timer(&vcp_ready_timer[VCP_A_ID].tl);
+			timer_delete(&vcp_ready_timer[VCP_A_ID].tl);
 #endif
 			vcp_wait_core_stop_timeout(1);
 			vcp_disable_dapc();
@@ -1463,8 +1463,24 @@ int vcp_reserve_mem_of_init(struct reserved_mem *rmem)
 	return 0;
 }
 
+/*
+ * This tree's reserved-memory framework takes a struct reserved_mem_ops in
+ * RESERVEDMEM_OF_DECLARE (its custom node_init/node_fixup/device_init
+ * extension), not the upstream init-function convention the vendor code was
+ * written for. Wrap the init so the table entry points at an ops struct.
+ */
+static int __init vcp_reserve_mem_node_init(unsigned long fdt_node,
+					    struct reserved_mem *rmem)
+{
+	return vcp_reserve_mem_of_init(rmem);
+}
+
+static const struct reserved_mem_ops vcp_reserve_mem_ops = {
+	.node_init = vcp_reserve_mem_node_init,
+};
+
 RESERVEDMEM_OF_DECLARE(vcp_reserve_mem_init
-			, VCP_MEM_RESERVED_KEY, vcp_reserve_mem_of_init);
+			, VCP_MEM_RESERVED_KEY, &vcp_reserve_mem_ops);
 #endif  // VCP_RESERVED_MEM && defined(CONFIG_OF_RESERVED_MEM)
 
 phys_addr_t vcp_get_reserve_mem_phys(enum vcp_reserve_mem_id_t id)
@@ -1620,11 +1636,8 @@ static int vcp_reserve_memory_ioremap(struct platform_device *pdev)
 		pdev->dev.dma_parms =
 			devm_kzalloc(&pdev->dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
-	if (pdev->dev.dma_parms) {
-		ret = dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(64));
-		if (ret)
-			dev_info(&pdev->dev, "Failed to set DMA segment size\n");
-	}
+	if (pdev->dev.dma_parms)
+		dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(64));
 
 	for (id = 0; id < NUMS_MEM_ID; id++) {
 		vcp_reserve_mblock[id].start_virt =
@@ -2199,11 +2212,8 @@ static int vcp_io_device_probe(struct platform_device *pdev)
 		pdev->dev.dma_parms =
 			devm_kzalloc(&pdev->dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
-	if (pdev->dev.dma_parms) {
-		ret = dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(64));
-		if (ret)
-			dev_info(&pdev->dev, "Failed to set DMA segment size\n");
-	}
+	if (pdev->dev.dma_parms)
+		dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(64));
 
 	// VCP iommu devices
 	vcp_io_devs[vcp_support-1] = dev;
@@ -2802,7 +2812,7 @@ static void __exit vcp_exit(void)
 
 #if VCP_BOOT_TIME_OUT_MONITOR
 	for (i = 0; i < VCP_CORE_TOTAL ; i++)
-		del_timer(&vcp_ready_timer[i].tl);
+		timer_delete(&vcp_ready_timer[i].tl);
 #endif
 	platform_driver_unregister(&mtk_vcp_io_work);
 	platform_driver_unregister(&mtk_vcp_io_venc);
