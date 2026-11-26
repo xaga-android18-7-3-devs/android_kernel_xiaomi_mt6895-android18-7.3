@@ -161,14 +161,18 @@ struct notifier_block lpm_idle_save_sleep_info_nb = {
 	.notifier_call = lpm_idle_save_sleep_info_nb_func,
 };
 
-static void lpm_suspend_save_sleep_info_func(void)
+static void lpm_suspend_save_sleep_info_func(void *data)
 {
 	if (_lpm_dbg_plat_ops.lpm_save_sleep_info)
 		_lpm_dbg_plat_ops.lpm_save_sleep_info();
 }
 
-static struct syscore_ops lpm_suspend_save_sleep_info_syscore_ops = {
+static const struct syscore_ops lpm_suspend_save_sleep_info_syscore_ops = {
 	.resume = lpm_suspend_save_sleep_info_func,
+};
+
+static struct syscore lpm_suspend_save_sleep_info_syscore = {
+	.ops = &lpm_suspend_save_sleep_info_syscore_ops,
 };
 
 static int lpm_log_timer_func(unsigned long long dur, void *priv)
@@ -387,7 +391,7 @@ int lpm_logger_init(void)
 		pr_info("[%s:%d] - spm_cond_init failed\n",
 			__func__, __LINE__);
 
-	register_syscore_ops(&lpm_suspend_save_sleep_info_syscore_ops);
+	register_syscore(&lpm_suspend_save_sleep_info_syscore);
 
 	return 0;
 }

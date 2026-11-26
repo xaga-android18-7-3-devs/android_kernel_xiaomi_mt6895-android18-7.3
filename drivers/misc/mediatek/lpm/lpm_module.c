@@ -18,6 +18,7 @@
 #include <linux/syscalls.h>
 #include <linux/suspend.h>
 #include <linux/syscore_ops.h>
+#include <linux/context_tracking.h>
 
 #include <lpm.h>
 #include <lpm_internal.h>
@@ -322,7 +323,7 @@ static int lpm_cpuidle_prepare(struct cpuidle_driver *drv, int index)
 	nb_data.model = lpm;
 	nb_data.issuer = lpm_system.issuer;
 
-	rcu_idle_exit();
+	ct_idle_exit();
 
 	spin_lock_irqsave(&lpm_mod_locker, flags);
 
@@ -341,7 +342,7 @@ static int lpm_cpuidle_prepare(struct cpuidle_driver *drv, int index)
 
 	lpm_pm_notify(LPM_NB_PREPARE, &nb_data);
 
-	rcu_idle_enter();
+	ct_idle_enter();
 
 	return 0;
 }
@@ -371,7 +372,7 @@ static void lpm_cpuidle_resume(struct cpuidle_driver *drv, int index, int ret)
 
 	model_flags = (lpm) ? lpm->flag : 0;
 
-	rcu_idle_exit();
+	ct_idle_exit();
 
 	lpm_pm_notify(LPM_NB_RESUME, &nb_data);
 
@@ -388,7 +389,7 @@ static void lpm_cpuidle_resume(struct cpuidle_driver *drv, int index, int ret)
 
 	spin_unlock_irqrestore(&lpm_mod_locker, flags);
 
-	rcu_idle_enter();
+	ct_idle_enter();
 }
 
 static int lpm_state_enter(int type, struct cpuidle_device *dev,
@@ -408,7 +409,7 @@ static int lpm_state_enter(int type, struct cpuidle_device *dev,
 	return ret;
 }
 
-static int lpm_suspend_enter(void)
+static int lpm_suspend_enter(void *data)
 {
 	int ret = 0;
 	unsigned long flags;
@@ -425,7 +426,7 @@ static int lpm_suspend_enter(void)
 	return ret;
 }
 
-static void lpm_suspend_resume(void)
+static void lpm_suspend_resume(void *data)
 {
 	unsigned long flags;
 	const int cpuid = smp_processor_id();
@@ -436,9 +437,13 @@ static void lpm_suspend_resume(void)
 	spin_unlock_irqrestore(&lpm_mod_locker, flags);
 }
 
-struct syscore_ops lpm_suspend = {
+static const struct syscore_ops lpm_suspend_ops = {
 	.suspend = lpm_suspend_enter,
 	.resume = lpm_suspend_resume,
+};
+
+static struct syscore lpm_suspend = {
+	.ops = &lpm_suspend_ops,
 };
 
 int lpm_suspend_registry(const char *name, struct lpm_model *suspend)
@@ -651,7 +656,7 @@ static int __init lpm_init(void)
 
 	if (!(lpm_system.suspend.flag &
 		LPM_REQ_NOSYSCORE_CB))
-		register_syscore_ops(&lpm_suspend);
+		register_syscore(&lpm_suspend);
 
 	sys_sync_ongoing = SYS_SYNC_DONE;
 	ret = register_pm_notifier(&lpm_pm_early_notifier_func);

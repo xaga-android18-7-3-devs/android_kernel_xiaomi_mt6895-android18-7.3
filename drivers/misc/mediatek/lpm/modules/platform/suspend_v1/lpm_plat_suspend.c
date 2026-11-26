@@ -12,6 +12,7 @@
 #include <linux/slab.h>
 #include <linux/cpu_pm.h>
 #include <linux/cpu.h>
+#include <linux/cpuhplock.h>
 #include <linux/syscore_ops.h>
 #include <linux/suspend.h>
 #include <linux/interrupt.h>
@@ -357,7 +358,7 @@ static int lpm_spm_suspend_pm_event(struct notifier_block *notifier,
 		suspend_online_cpus = num_online_cpus();
 		cpumask_clear(&abort_cpumask);
 		mtk_lpm_in_suspend = 1;
-		get_online_cpus();
+		cpus_read_lock();
 		for_each_online_cpu(cpu) {
 			mtk_lpm_ac[cpu].ts = kthread_create(mtk_lpm_monitor_thread,
 					&mtk_lpm_ac[cpu], "LPM-%d", cpu);
@@ -378,12 +379,12 @@ static int lpm_spm_suspend_pm_event(struct notifier_block *notifier,
 					}
 				}
 				spin_unlock(&lpm_abort_locker);
-				put_online_cpus();
+				cpus_read_unlock();
 				return NOTIFY_BAD;
 			}
 
 		}
-		put_online_cpus();
+		cpus_read_unlock();
 		return NOTIFY_DONE;
 	case PM_POST_SUSPEND:
 		cpu_hotplug_enable();
@@ -538,8 +539,8 @@ int __init lpm_model_suspend_init(void)
 	}
 
 	for (i = 0; i < CPU_NUMBER; i++) {
-		hrtimer_init(&lpm_hrtimer[i], CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-		lpm_hrtimer[i].function = lpm_hrtimer_timeout;
+		hrtimer_setup(&lpm_hrtimer[i], lpm_hrtimer_timeout,
+			      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	}
 #endif /* CONFIG_PM */
 
