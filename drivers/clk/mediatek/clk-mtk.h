@@ -20,9 +20,41 @@
 
 #define MHZ (1000 * 1000)
 
+/*
+ * Clock event reporting.  The vendor tree passes HWV (hardware voter) timeouts
+ * and long bus latencies from the gate/PLL paths to clkchk; only the plumbing
+ * is ported so far -- see the note in clk-mtk.c.
+ */
+enum clk_evt_type {
+	CLK_EVT_HWV_CG_TIMEOUT = 0,
+	CLK_EVT_HWV_CG_CHK_PWR = 1,
+	CLK_EVT_LONG_BUS_LATENCY = 2,
+	CLK_EVT_HWV_PLL_TIMEOUT = 3,
+	CLK_EVT_NUM,
+};
+
+struct clk_event_data {
+	struct regmap *regmap;
+	struct regmap *hwv_regmap;
+	int event_type;
+	const char *name;
+	u32 ofs;
+	u32 id;
+	u32 shift;
+};
+
+struct notifier_block;
+
+extern int register_mtk_clk_notifier(struct notifier_block *nb);
+extern int unregister_mtk_clk_notifier(struct notifier_block *nb);
+extern int mtk_clk_notify(struct regmap *regmap, struct regmap *hwv_regmap,
+			  const char *name, u32 ofs, u32 id, u32 shift,
+			  int event_type);
+
 #define MTK_WAIT_HWV_DONE_US	30
 
 struct platform_device;
+struct regmap;
 
 /*
  * We need the clock IDs to start from zero but to maintain devicetree

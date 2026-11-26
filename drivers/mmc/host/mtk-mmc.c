@@ -2845,7 +2845,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	ret = mmc_dbg_register(mmc);
 #endif
 
-#if IS_ENABLED(CONFIG_RPMB)
+#if IS_ENABLED(CONFIG_MTK_EMMC_RPMB)
 	ret = mmc_rpmb_register(mmc);
 #endif
 

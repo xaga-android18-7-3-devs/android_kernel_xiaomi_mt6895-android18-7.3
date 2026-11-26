@@ -28,7 +28,7 @@
 #include <public/trusted_mem_api.h>
 #include "mtk_heap_priv.h"
 #include "mtk_heap.h"
-#include <mtk_iommu_mt6895.h>
+#include "mtk_iommu.h"
 
 enum sec_heap_region_type {
 	/* MM heap */
@@ -1470,3 +1470,5 @@ static void __exit mtk_sec_heap_exit(void)
 module_init(mtk_sec_heap_init);
 module_exit(mtk_sec_heap_exit);
 MODULE_LICENSE("GPL v2");
+MODULE_IMPORT_NS("DMA_BUF");
+MODULE_IMPORT_NS("DMA_BUF_HEAP");

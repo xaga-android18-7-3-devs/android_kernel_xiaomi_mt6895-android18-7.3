@@ -16,6 +16,7 @@
 #include <linux/device.h>
 #include <linux/ctype.h>
 #include <linux/etherdevice.h>
+#include <linux/hex.h>
 #include <linux/ethtool.h>
 #include <linux/if_vlan.h>
 #include <net/sch_generic.h>
@@ -528,7 +529,7 @@ static void process_rx_w(struct work_struct *work)
 #endif
 
 		rndis_test_rx_net_out++;
-		status = netif_rx_ni(skb);
+		status = netif_rx(skb);
 	}
 
     /* move to another workthread */
@@ -1258,9 +1259,15 @@ struct eth_dev *mtk_gether_setup_name(struct usb_gadget *g,
 	if (get_ether_addr(host_addr, dev->host_mac))
 		dev_info(&g->dev, "using random %s ethernet address\n", "host");
 #else
-	if (get_ether_addr(dev_addr, net->dev_addr))
-		dev_info(&g->dev,
-			"using random %s ethernet address\n", "self");
+	{
+		u8 addr[ETH_ALEN];
+
+		/* net->dev_addr is const, so fill a scratch buffer first */
+		if (get_ether_addr(dev_addr, addr))
+			dev_info(&g->dev,
+				"using random %s ethernet address\n", "self");
+		eth_hw_addr_set(net, addr);
+	}
 
 	ether_addr_copy(dev->host_mac, a);
 	pr_debug("%s, rndis: %x:%x:%x:%x:%x:%x\n", __func__,
@@ -1357,7 +1364,7 @@ int mtk_gether_register_netdev(struct net_device *net)
 {
 	struct eth_dev *dev;
 	struct usb_gadget *g;
-	struct sockaddr sa;
+	struct sockaddr_storage sa;
 	int status;
 
 	if (!net->dev.parent)
@@ -1377,8 +1384,9 @@ int mtk_gether_register_netdev(struct net_device *net)
 		 */
 		netif_carrier_off(net);
 	}
-	sa.sa_family = net->type;
-	memcpy(sa.sa_data, dev->dev_mac, ETH_ALEN);
+	memset(&sa, 0, sizeof(sa));
+	sa.ss_family = net->type;
+	memcpy(sa.__data, dev->dev_mac, ETH_ALEN);
 	rtnl_lock();
 	status = dev_set_mac_address(net, &sa, NULL);
 	rtnl_unlock();

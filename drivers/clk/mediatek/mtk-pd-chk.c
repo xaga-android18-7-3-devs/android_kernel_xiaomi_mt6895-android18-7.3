@@ -475,3 +475,6 @@ void pdchk_common_init(const struct pdchk_ops *ops)
 	set_genpd_notify();
 }
 EXPORT_SYMBOL(pdchk_common_init);
+
+MODULE_DESCRIPTION("MediaTek power domain check");
+MODULE_LICENSE("GPL");

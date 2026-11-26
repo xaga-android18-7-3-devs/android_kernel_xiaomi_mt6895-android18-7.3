@@ -67,29 +67,27 @@ endif
 obj-$(CONFIG_MTK_MDP) += cmdq_helper_inf.o
 obj-$(CONFIG_MTK_MDP_MT6873) += mdp_drv_mt6873.o
 obj-$(CONFIG_MTK_MDP_MT6853) += mdp_drv_mt6853.o
-ifneq ($(wildcard $(src)/mdp_mt6893.c),)
+
+# The variants without a Kconfig symbol are selected by platform; this tree
+# carries sources for several SoCs, and picking every one whose .c exists both
+# builds modules for unrelated SoCs and, because they share mdp_drv.o, asks
+# kbuild for a nested composite object, which it cannot build (nested -objs
+# lists are only expanded for objects that appear in obj-y/obj-m).
+ifneq ($(filter $(MTK_PLATFORM),mt6893),)
 obj-$(CONFIG_MTK_MDP) += mdp_drv_mt6893.o
 endif
-ifneq ($(wildcard $(src)/mdp_mt6983.c),)
+ifneq ($(filter $(MTK_PLATFORM),mt6983),)
 obj-$(CONFIG_MTK_MDP) += mdp_drv_mt6983.o
 endif
-
-ifneq ($(wildcard $(src)/mdp_mt6879.c),)
+ifneq ($(filter $(MTK_PLATFORM),mt6879),)
 obj-$(CONFIG_MTK_MDP) += mdp_drv_mt6879.o
 endif
-
-ifneq ($(wildcard $(src)/mdp_mt6895.c),)
+ifneq ($(filter $(MTK_PLATFORM),mt6895),)
 obj-$(CONFIG_MTK_MDP) += mdp_drv_mt6895.o
 endif
 
-mdp_drv_mt6873-objs := mdp_drv.o mdp_mt6873.o
-mdp_drv_mt6853-objs := mdp_drv.o mdp_mt6853.o
-mdp_drv_mt6893-objs := mdp_drv.o mdp_mt6893.o
-mdp_drv_mt6983-objs := mdp_drv.o mdp_mt6983.o
-mdp_drv_mt6879-objs := mdp_drv.o mdp_mt6879.o
-mdp_drv_mt6895-objs := mdp_drv.o mdp_mt6895.o
-
-
+# mdp_drv.o is a plain variable holding the shared objects, not a target: see
+# above, kbuild would have to link it before it can link any variant.
 mdp_drv-objs := mdp_driver.o \
 	mdp_ioctl_ex.o \
 	mdp_common.o \
@@ -101,6 +99,13 @@ mdp_drv-objs := mdp_driver.o \
 	cmdq_helper_ext.o \
 	cmdq_mmp.o \
 	mdp_fence.o
+
+mdp_drv_mt6873-objs := $(mdp_drv-objs) mdp_mt6873.o
+mdp_drv_mt6853-objs := $(mdp_drv-objs) mdp_mt6853.o
+mdp_drv_mt6893-objs := $(mdp_drv-objs) mdp_mt6893.o
+mdp_drv_mt6983-objs := $(mdp_drv-objs) mdp_mt6983.o
+mdp_drv_mt6879-objs := $(mdp_drv-objs) mdp_mt6879.o
+mdp_drv_mt6895-objs := $(mdp_drv-objs) mdp_mt6895.o
 
 #obj-y += cmdq_prof.o
 #obj-y += cmdq_test.o

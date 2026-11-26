@@ -1054,3 +1054,4 @@ module_exit(jpeg_exit);
 MODULE_AUTHOR("Jason Hsu <yeong-cherng.hsu@mediatek.com>");
 MODULE_DESCRIPTION("JPEG Dec Codec Driver");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("DMA_BUF");

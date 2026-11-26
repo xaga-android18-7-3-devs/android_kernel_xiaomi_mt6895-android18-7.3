@@ -646,3 +646,6 @@ int set_clkchk_notify(void)
 	return r;
 }
 EXPORT_SYMBOL(set_clkchk_notify);
+
+MODULE_DESCRIPTION("MediaTek clock check");
+MODULE_LICENSE("GPL");

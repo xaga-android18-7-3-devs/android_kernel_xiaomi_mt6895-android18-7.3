@@ -4,8 +4,8 @@
  * Author: Honghui Zhang <honghui.zhang@mediatek.com>
  */
 
-#ifndef _MTK_IOMMU_MT6895_H_
-#define _MTK_IOMMU_MT6895_H_
+#ifndef _MTK_IOMMU_H_
+#define _MTK_IOMMU_H_
 
 #include <linux/clk.h>
 #include <linux/component.h>
@@ -18,10 +18,6 @@
 #include <linux/dma-mapping.h>
 #include <soc/mediatek/smi.h>
 #include <dt-bindings/memory/mtk-memory-port.h>
-
-#ifndef MTK_M4U_DOM_NR_MAX
-#define MTK_M4U_DOM_NR_MAX		16
-#endif
 
 #define MTK_LARB_COM_MAX	16
 #define MTK_LARB_SUBCOM_MAX	4
@@ -167,6 +163,8 @@ struct mtk_iommu_data {
 	const struct mtk_iommu_plat_data *plat_data;
 	struct device			*smicomm_dev;
 
+	struct dma_iommu_mapping	*mapping; /* For mtk_iommu_v1.c */
+
 	int				isr_cnt;
 	unsigned long			first_jiffies;
 	struct timer_list		iommu_isr_pause_timer;
@@ -212,12 +210,20 @@ uint64_t mtee_iova_to_phys(unsigned long iova, u32 tab_id, u32 *sr_info,
 
 #else
 
-int dev_is_normal_region(struct device *dev);
+int dev_is_normal_region(struct device *dev)
+{
+	return 0;
+}
 
-void mtk_iommu_dbg_hang_detect(enum mtk_iommu_type type, int id);
+void mtk_iommu_dbg_hang_detect(enum mtk_iommu_type type, int id)
+{
+}
 
 uint64_t mtee_iova_to_phys(unsigned long iova, u32 tab_id, u32 *sr_info,
-			u64 *pa, u32 *type, u32 *lvl);
+			u64 *pa, u32 *type, u32 *lvl)
+{
+	return 0;
+}
 
 #endif
 

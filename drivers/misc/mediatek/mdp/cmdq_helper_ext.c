@@ -3,6 +3,7 @@
  * Copyright (c) 2015 MediaTek Inc.
  */
 
+#include <linux/hex.h>
 #include <linux/kernel.h>
 #include <linux/memblock.h>
 #include <linux/memory.h>

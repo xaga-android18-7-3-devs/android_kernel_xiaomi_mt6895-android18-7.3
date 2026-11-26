@@ -306,6 +306,12 @@ struct kernfs_node *kernfs_get_parent(struct kernfs_node *kn)
 
 	return parent;
 }
+/*
+ * Exported for vendor modules that walk sysfs by hand to find a class (the
+ * MediaTek thermal interface digs out /sys/class/thermal this way); 7.3 made
+ * kernfs_node opaque, so the accessor is the only way to reach the parent.
+ */
+EXPORT_SYMBOL_GPL(kernfs_get_parent);
 
 /*
  * kernfs_ns_id - return the namespace id for a given namespace

@@ -21,7 +21,7 @@
 #endif
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <linux/arm-smccc.h>
-#include "mtk_iommu_mt6895.h"
+#include "mtk_iommu.h"
 #include "iommu_secure.h"
 
 /*

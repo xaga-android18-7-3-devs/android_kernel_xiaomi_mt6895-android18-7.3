@@ -2643,3 +2643,4 @@ module_exit(camera_pda_exit);
 MODULE_DESCRIPTION("Camera PDA driver");
 MODULE_AUTHOR("MM6SW3");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("DMA_BUF");

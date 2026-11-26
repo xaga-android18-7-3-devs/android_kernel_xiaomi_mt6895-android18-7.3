@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * MediaTek bootloader "devinfo" NVMEM provider.
- *
- * The bootloader hands the kernel an efuse shadow table in the /chosen
- * "atag,devinfo" property: a word count followed by that many 32-bit words,
- * indexed by the byte offset declared in the provider's child nodes.
- *
- * This is the authoritative source for the LVTS thermal sensor calibration on
- * MT6895: the raw efuse window at the same offsets returns different data, and
- * zeroes where the per-sensor counts should be.
- *
  * Copyright (c) 2020 MediaTek Inc.
  * Author: Mac Lu <mac.lu@mediatek.com>
  */
@@ -17,131 +7,147 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/device.h>
-#include <linux/mod_devicetable.h>
+#include <linux/io.h>
 #include <linux/module.h>
+#include <linux/mod_devicetable.h>
 #include <linux/nvmem-provider.h>
 #include <linux/of.h>
+#include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 
-/* Enough for every efuse word the bootloader has ever been seen to pass. */
-#define MTK_DEVINFO_MAX_WORDS	400
-
-/*
- * setup_arch() replaces LK's FDT with the embedded xaga DTB, which drops
- * /chosen/atag,devinfo. It saves the property in these globals first, so the
- * provider can still bring up on xaga.
- */
-#ifdef CONFIG_ARM64
-extern u32 xaga_devinfo_blob[];
-extern u32 xaga_devinfo_words;
-#define XAGA_DEVINFO_FALLBACK	1
-#endif
-
-/* atag,devinfo payload: a word count followed by that many 32-bit words. */
-struct mtk_devinfo_tag {
-	u32 size;
-	u32 data[];
+struct mtk_devinfo_priv {
+	unsigned int *devinfo_data;
 };
 
-struct mtk_devinfo {
-	u32 size;
-	u32 data[];
+struct devinfo_tag {
+	unsigned int data_size;
+	unsigned int data[0];
 };
 
-static int mtk_devinfo_read(void *context, unsigned int offset, void *val,
-			    size_t bytes)
+static int devinfo_parse_dt(struct mtk_devinfo_priv *priv, struct device *dev)
 {
-	struct mtk_devinfo *priv = context;
-	unsigned int index = offset / sizeof(u32);
-	unsigned int words = bytes / sizeof(u32);
-	u32 *out = val;
-	unsigned int i;
+	struct device_node *chosen_node;
+	struct devinfo_tag *tags;
+	unsigned int size = 0;
 
-	if (offset % sizeof(u32) || bytes % sizeof(u32))
-		return -EINVAL;
-	if (index > priv->size || words > priv->size - index)
-		return -EINVAL;
+	chosen_node = of_find_node_by_path("/chosen");
+	if (!chosen_node) {
+		chosen_node = of_find_node_by_path("/chosen@0");
+		if (!chosen_node) {
+			pr_warn("chosen node is not found!!\n");
+			return -ENXIO;
+		}
+	}
 
-	for (i = 0; i < words; i++)
-		out[i] = priv->data[index + i];
+	tags = (struct devinfo_tag *) of_get_property(chosen_node,
+						"atag,devinfo",	NULL);
 
+	if (tags) {
+		size = tags->data_size;
+
+		priv->devinfo_data = devm_kzalloc(dev,
+		    sizeof(struct devinfo_tag) + (size * sizeof(unsigned int)),
+		    GFP_KERNEL);
+		if (!priv->devinfo_data)
+			return -ENOMEM;
+
+		WARN_ON(size > 400); /* for size integer too big protection */
+
+		memcpy(priv->devinfo_data, tags->data,
+				(size * sizeof(unsigned int)));
+
+	} else {
+		pr_warn("atag,devinfo is not found\n");
+		return -ENXIO;
+	}
+	return (size * sizeof(unsigned int));
+}
+
+static int mtk_reg_read(void *context,
+			unsigned int reg, void *_val, size_t bytes)
+{
+	struct mtk_devinfo_priv *priv = context;
+	unsigned int *val = _val;
+	int i = 0, words = bytes / 4;
+
+	while (words--) {
+		*val++ = priv->devinfo_data[i + (reg / 4)];
+		i++;
+	}
 	return 0;
 }
 
 static int mtk_devinfo_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct device_node *chosen;
-	struct mtk_devinfo_tag *tag;
-	struct nvmem_config config = {};
-	struct mtk_devinfo *priv;
-	int len;
-	u32 size;
+	struct nvmem_device *nvmem;
+	struct nvmem_config econfig = {};
+	struct mtk_devinfo_priv *priv;
+	int ret_size = 0;
 
-	chosen = of_find_node_by_path("/chosen");
-	if (!chosen)
-		chosen = of_find_node_by_path("/chosen@0");
-	if (!chosen)
-		return dev_err_probe(dev, -ENXIO, "no /chosen node\n");
-
-	tag = (struct mtk_devinfo_tag *)of_get_property(chosen, "atag,devinfo",
-							&len);
-	of_node_put(chosen);
-#ifdef XAGA_DEVINFO_FALLBACK
-	if (!tag && xaga_devinfo_words) {
-		tag = (struct mtk_devinfo_tag *)xaga_devinfo_blob;
-		len = (1 + xaga_devinfo_words) * sizeof(u32);
-		dev_info(dev, "using captured LK atag,devinfo (%u words)\n",
-			 xaga_devinfo_words);
-	}
-#endif
-	if (!tag)
-		return dev_err_probe(dev, -ENXIO, "no atag,devinfo property\n");
-
-	size = tag->size;
-	if (!size || size > MTK_DEVINFO_MAX_WORDS ||
-	    len < (int)(sizeof(*tag) + size * sizeof(u32)))
-		return dev_err_probe(dev, -EINVAL,
-				     "bad atag,devinfo size %u (len %d)\n",
-				     size, len);
-
-	priv = devm_kzalloc(dev, sizeof(*priv) + size * sizeof(u32),
-			    GFP_KERNEL);
+	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
 
-	priv->size = size;
-	memcpy(priv->data, tag->data, size * sizeof(u32));
+	ret_size = devinfo_parse_dt(priv, dev);
+	if (ret_size <= 0) {
+		pr_warn("parse devinfo failed\n");
+		return ret_size;
+	}
 
-	config.dev = dev;
-	config.name = "mtk-devinfo";
-	config.read_only = true;
-	config.add_legacy_fixed_of_cells = true;
-	config.reg_read = mtk_devinfo_read;
-	config.size = size * sizeof(u32);
-	config.word_size = sizeof(u32);
-	config.stride = sizeof(u32);
-	config.priv = priv;
+	econfig.size = ret_size;
+	econfig.stride = 4;
+	econfig.word_size = 4;
+	econfig.name = "mtk-devinfo";
+	econfig.read_only = true;
+	econfig.reg_read = mtk_reg_read;
+	econfig.priv = priv;
+	econfig.dev = dev;
+	nvmem = devm_nvmem_register(dev, &econfig);
 
-	return PTR_ERR_OR_ZERO(devm_nvmem_register(dev, &config));
+	return PTR_ERR_OR_ZERO(nvmem);
 }
 
 static const struct of_device_id mtk_devinfo_of_match[] = {
-	{ .compatible = "mediatek,devinfo" },
-	{ /* sentinel */ }
+	{ .compatible = "mediatek,devinfo",},
+	{/* sentinel */},
 };
 MODULE_DEVICE_TABLE(of, mtk_devinfo_of_match);
 
 static struct platform_driver mtk_devinfo_driver = {
 	.probe = mtk_devinfo_probe,
 	.driver = {
-		.name = "mtk-devinfo",
+		.name = "mediatek,devinfo",
 		.of_match_table = mtk_devinfo_of_match,
 	},
 };
-module_platform_driver(mtk_devinfo_driver);
+
+static int __init mtk_devinfo_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&mtk_devinfo_driver);
+	if (ret) {
+		pr_err("Failed to register devinfo driver\n");
+		return ret;
+	}
+
+	return 0;
+}
+
+static void __exit mtk_devinfo_exit(void)
+{
+	return platform_driver_unregister(&mtk_devinfo_driver);
+}
+
+#ifdef MODULE
+module_init(mtk_devinfo_init);
+#else
+subsys_initcall(mtk_devinfo_init);
+#endif
+module_exit(mtk_devinfo_exit);
 
 MODULE_AUTHOR("Mac Lu <mac.lu@mediatek.com>");
-MODULE_DESCRIPTION("MediaTek bootloader devinfo NVMEM provider");
+MODULE_DESCRIPTION("Mediatek device information driver");
 MODULE_LICENSE("GPL v2");

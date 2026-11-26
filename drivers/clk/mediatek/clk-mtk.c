@@ -18,6 +18,46 @@
 
 #include "clk-mtk.h"
 #include "clk-gate.h"
+
+/*
+ * The vendor tree reports clock events (HWV timeouts, long bus latency) from
+ * clk-gate.c/clk-pll.c to clkchk.c through this chain.  Those emit sites are
+ * not ported yet, so the chain is currently registered but never called; it is
+ * kept so clkchk.ko, clk-chk-mt6895.ko and device-apc-mt6895.ko link.
+ */
+static ATOMIC_NOTIFIER_HEAD(mtk_clk_notifier_list);
+
+int register_mtk_clk_notifier(struct notifier_block *nb)
+{
+	return atomic_notifier_chain_register(&mtk_clk_notifier_list, nb);
+}
+EXPORT_SYMBOL_GPL(register_mtk_clk_notifier);
+
+int unregister_mtk_clk_notifier(struct notifier_block *nb)
+{
+	return atomic_notifier_chain_unregister(&mtk_clk_notifier_list, nb);
+}
+EXPORT_SYMBOL_GPL(unregister_mtk_clk_notifier);
+
+int mtk_clk_notify(struct regmap *regmap, struct regmap *hwv_regmap,
+		   const char *name, u32 ofs, u32 id, u32 shift,
+		   int event_type)
+{
+	struct clk_event_data clke;
+
+	clke.event_type = event_type;
+	clke.regmap = regmap;
+	clke.hwv_regmap = hwv_regmap;
+	clke.name = name;
+	clke.ofs = ofs;
+	clke.id = id;
+	clke.shift = shift;
+
+	atomic_notifier_call_chain(&mtk_clk_notifier_list, 0, &clke);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mtk_clk_notify);
 #include "clk-mux.h"
 
 const struct mtk_gate_regs cg_regs_dummy = { 0, 0, 0 };

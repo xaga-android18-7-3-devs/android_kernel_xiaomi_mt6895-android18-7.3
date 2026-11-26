@@ -1406,6 +1406,9 @@ void imgsys_cmdq_setevent(u64 u_id)
 	}
 }
 
+/* camsys is a separate module and signals the DIP through this helper */
+EXPORT_SYMBOL_GPL(imgsys_cmdq_setevent);
+
 void imgsys_cmdq_clearevent(int event_id)
 {
 	if ((event_id >= IMGSYS_CMDQ_SYNC_TOKEN_IMGSYS_POOL_START) &&

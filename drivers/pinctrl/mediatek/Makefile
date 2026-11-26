@@ -1,11 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
 # Core
-obj-$(CONFIG_EINT_MTK)			+= mtk-eint.o
 obj-$(CONFIG_PINCTRL_MTK)		+= pinctrl-mtk-common.o
-obj-$(CONFIG_PINCTRL_MTK_V2)		+= pinctrl-mtk-common-v2.o
 obj-$(CONFIG_PINCTRL_MTK_MTMIPS)	+= pinctrl-mtmips.o
 obj-$(CONFIG_PINCTRL_MTK_MOORE)		+= pinctrl-moore.o
-obj-$(CONFIG_PINCTRL_MTK_PARIS)		+= pinctrl-paris.o
 
 # SoC Drivers
 obj-$(CONFIG_PINCTRL_MT7620)		+= pinctrl-mt7620.o
@@ -43,10 +40,16 @@ obj-$(CONFIG_PINCTRL_MT8196)		+= pinctrl-mt8196.o
 obj-$(CONFIG_PINCTRL_MT8365)		+= pinctrl-mt8365.o
 obj-$(CONFIG_PINCTRL_MT8516)		+= pinctrl-mt8516.o
 obj-$(CONFIG_PINCTRL_MT6397)		+= pinctrl-mt6397.o
+# The MTK v2 core is one module: eint, the common helpers and paris are all
+# linked into pinctrl-mtk-v2.ko, so they must not be listed individually as
+# obj-m (that is what produced pinctrl-mtk-common-v2.ko and mtk-eint.ko, which
+# exported the same debounce tables twice).
 ifeq ($(CONFIG_EINT_MTK),m)
 obj-m += pinctrl-mtk-v2.o
 else ifeq ($(CONFIG_PINCTRL_MTK_V2),m)
+obj-m += pinctrl-mtk-v2.o
 else ifeq ($(CONFIG_PINCTRL_MTK_PARIS),m)
+obj-m += pinctrl-mtk-v2.o
 endif
 
 ifeq ($(CONFIG_EINT_MTK),y)

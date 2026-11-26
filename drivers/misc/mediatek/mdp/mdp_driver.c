@@ -4,6 +4,7 @@
  */
 
 #include "mdp_ioctl_ex.h"
+#include <linux/vmalloc.h>
 #include "mdp_driver.h"
 #include "cmdq_struct.h"
 #include "cmdq_virtual.h"
@@ -1362,3 +1363,4 @@ module_exit(cmdq_exit);
 MODULE_DESCRIPTION("MTK CMDQ driver");
 MODULE_AUTHOR("Pablo<pablo.sun@mediatek.com>");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("DMA_BUF");

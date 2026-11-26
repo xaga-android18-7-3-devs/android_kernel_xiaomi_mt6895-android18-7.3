@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0
-obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-mtk.o clk-pll.o clk-gate.o clk-apmixed.o clk-cpumux.o reset.o clk-mux.o clk-fmeter.o
+obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-mtk.o clk-pll.o clk-gate.o clk-apmixed.o clk-cpumux.o reset.o clk-mux.o clk-fmeter.o clkchk.o mtk-pd-chk.o clkdbg.o
 obj-$(CONFIG_COMMON_CLK_MEDIATEK_FHCTL) += clk-fhctl.o clk-pllfh.o
 obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-disable-unused.o
-# XAGA-TODO: clkchk.o / clkdbg.o / mtk-pd-chk.o (vendor 5.10 debug helpers) are
-# not ported to 7.3 yet; they are not needed for bring-up.
+# The vendor clock/power-domain debug helpers are part of the same built-in
+# object as the rest of the framework (5.10 had them on this line), and the
+# per-SoC clk-chk/clk-dbg/pd-chk modules depend on their exports.
 
 obj-$(CONFIG_COMMON_CLK_MT6735) += clk-mt6735-apmixedsys.o clk-mt6735-infracfg.o clk-mt6735-pericfg.o clk-mt6735-topckgen.o
 obj-$(CONFIG_COMMON_CLK_MT6735_IMGSYS) += clk-mt6735-imgsys.o

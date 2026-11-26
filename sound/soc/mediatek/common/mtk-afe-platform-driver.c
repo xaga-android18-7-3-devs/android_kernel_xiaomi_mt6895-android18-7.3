@@ -259,4 +259,5 @@ EXPORT_SYMBOL_GPL(mtk_afe_pcm_platform);
 MODULE_DESCRIPTION("Mediatek simple platform driver");
 MODULE_AUTHOR("Garlic Tseng <garlic.tseng@mediatek.com>");
 MODULE_LICENSE("GPL v2");
+MODULE_IMPORT_NS("DMA_BUF");
 
