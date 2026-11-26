@@ -1343,9 +1343,6 @@ static ssize_t gf_debug_store(struct device *dev,
 	unsigned char rx_test[10] = { 0 };
 
 	u8 flag = 0;
-	struct mt_spi_t *ms = NULL;
-
-	ms = spi_master_get_devdata(gf_dev->spi->master);
 
 	if (!strncmp(buf, "-8", 2)) {
 		gf_debug(INFO_LOG,
@@ -1609,7 +1606,8 @@ int gf_spi_read_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 	*(tmp_buf + 2) = (u8) (addr & 0xFF);
 	xfer[0].tx_buf = tmp_buf;
 	xfer[0].len = 3;
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1625,7 +1623,8 @@ int gf_spi_read_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 	else
 		xfer[1].len = data_len + 1;
 
-	xfer[1].delay_usecs = 5;
+	xfer[1].delay.value = 5;
+	xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[1], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1645,7 +1644,8 @@ int gf_spi_read_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		*(tmp_buf + 2) = (u8) (addr & 0xFF);
 		xfer[2].tx_buf = tmp_buf;
 		xfer[2].len = 3;
-		xfer[2].delay_usecs = 5;
+		xfer[2].delay.value = 5;
+		xfer[2].delay.unit = SPI_DELAY_UNIT_USECS;
 		spi_message_add_tail(&xfer[2], &msg);
 		spi_sync(gf_dev->spi, &msg);
 
@@ -1654,7 +1654,8 @@ int gf_spi_read_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		xfer[3].tx_buf = tmp_buf + 4;
 		xfer[3].rx_buf = tmp_buf + 4;
 		xfer[3].len = reminder + 1;
-		xfer[3].delay_usecs = 5;
+		xfer[3].delay.value = 5;
+		xfer[3].delay.unit = SPI_DELAY_UNIT_USECS;
 		spi_message_add_tail(&xfer[3], &msg);
 		spi_sync(gf_dev->spi, &msg);
 
@@ -1721,7 +1722,8 @@ int gf_spi_write_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 #ifdef CONFIG_SPI_MT65XX_MODULE
 	xfer[0].speed_hz = gf_spi_speed;
 #endif
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1734,7 +1736,8 @@ int gf_spi_write_bytes_ree(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		memcpy(tmp_buf + 3, (tx_buf + package * 1024 - 3), reminder);
 		xfer[1].tx_buf = tmp_buf;
 		xfer[1].len = reminder + 3;
-		xfer[1].delay_usecs = 5;
+		xfer[1].delay.value = 5;
+		xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
 #ifdef CONFIG_SPI_MT65XX_MODULE
 		xfer[1].speed_hz = gf_spi_speed;
 #endif
@@ -1778,7 +1781,8 @@ int gf_spi_read_byte_ree(struct gf_device *gf_dev, u16 addr, u8 * value)
 #ifdef CONFIG_SPI_MT65XX_MODULE
 	xfer[0].speed_hz = gf_spi_speed;
 #endif
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1791,7 +1795,8 @@ int gf_spi_read_byte_ree(struct gf_device *gf_dev, u16 addr, u8 * value)
 #ifdef CONFIG_SPI_MT65XX_MODULE
 	xfer[1].speed_hz = gf_spi_speed;
 #endif
-	xfer[1].delay_usecs = 5;
+	xfer[1].delay.value = 5;
+	xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[1], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -1826,7 +1831,8 @@ int gf_spi_write_byte_ree(struct gf_device *gf_dev, u16 addr, u8 value)
 #ifdef CONFIG_SPI_MT65XX_MODULE
 	xfer[0].speed_hz = gf_spi_speed;
 #endif
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -2022,7 +2028,8 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 		 __func__, __LINE__, xfer[0].speed_hz);
 #endif
 
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[0], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -2041,7 +2048,8 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 #ifdef CONFIG_SPI_MT65XX_MODULE
 	xfer[1].speed_hz = gf_spi_speed;
 #endif
-	xfer[1].delay_usecs = 5;
+	xfer[1].delay.value = 5;
+	xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
 	spi_message_add_tail(&xfer[1], &msg);
 	spi_sync(gf_dev->spi, &msg);
 
@@ -2064,7 +2072,8 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 #ifdef CONFIG_SPI_MT65XX_MODULE
 		xfer[2].speed_hz = gf_spi_speed;
 #endif
-		xfer[2].delay_usecs = 5;
+		xfer[2].delay.value = 5;
+		xfer[2].delay.unit = SPI_DELAY_UNIT_USECS;
 		spi_message_add_tail(&xfer[2], &msg);
 		spi_sync(gf_dev->spi, &msg);
 
@@ -2076,7 +2085,8 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len,
 #ifdef CONFIG_SPI_MT65XX_MODULE
 		xfer[2].speed_hz = gf_spi_speed;
 #endif
-		xfer[3].delay_usecs = 5;
+		xfer[3].delay.value = 5;
+		xfer[3].delay.unit = SPI_DELAY_UNIT_USECS;
 		spi_message_add_tail(&xfer[3], &msg);
 		spi_sync(gf_dev->spi, &msg);
 

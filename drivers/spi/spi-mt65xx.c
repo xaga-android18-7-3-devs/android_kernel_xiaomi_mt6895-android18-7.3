@@ -1491,6 +1491,31 @@ static const struct dev_pm_ops mtk_spi_pm = {
 	RUNTIME_PM_OPS(mtk_spi_runtime_suspend, mtk_spi_runtime_resume, NULL)
 };
 
+/*
+ * XIAOMI ADD: let a client gate the controller clock from outside a transfer.
+ * The fingerprint, ST54 (NFC) and P73 drivers call these through a local
+ * extern, so the symbols have to be exported from the controller driver.
+ */
+void mt_spi_disable_master_clk(struct spi_device *spidev)
+{
+	struct mtk_spi *ms;
+
+	ms = spi_controller_get_devdata(spidev->controller);
+
+	clk_disable_unprepare(ms->spi_clk);
+}
+EXPORT_SYMBOL(mt_spi_disable_master_clk);
+
+void mt_spi_enable_master_clk(struct spi_device *spidev)
+{
+	struct mtk_spi *ms;
+
+	ms = spi_controller_get_devdata(spidev->controller);
+
+	clk_prepare_enable(ms->spi_clk);
+}
+EXPORT_SYMBOL(mt_spi_enable_master_clk);
+
 static struct platform_driver mtk_spi_driver = {
 	.driver = {
 		.name = "mtk-spi",

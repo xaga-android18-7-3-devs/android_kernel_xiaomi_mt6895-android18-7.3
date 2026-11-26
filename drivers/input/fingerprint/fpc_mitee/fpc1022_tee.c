@@ -82,7 +82,7 @@
 #define FPC1540A_CHIP 0x1800
 #define FPC1542_CHIP_MASK_SENSOR_TYPE 0xff00
 
-#define GPIO_GET(pin) __gpio_get_value(pin)	//get input pin value
+#define GPIO_GET(pin) gpio_get_value(pin)	//get input pin value
 
 #define GPIOIRQ 2		//XPT
 //void mt_spi_enable_clk(struct mt_spi_t *ms);
@@ -412,7 +412,7 @@ static ssize_t irq_get(struct device *device,
 		       struct device_attribute *attribute, char *buffer)
 {
 	struct fpc1022_data *fpc1022 = dev_get_drvdata(device);
-	int irq = __gpio_get_value(fpc1022->irq_gpio);
+	int irq = gpio_get_value(fpc1022->irq_gpio);
 	return scnprintf(buffer, PAGE_SIZE, "%i\n", irq);
 }
 
@@ -843,7 +843,8 @@ static int spi_read_hwid(struct spi_device *spi, u8 * rx_buf)
 	tmp_buf[0] = addr;
 	xfer[0].tx_buf = tmp_buf;
 	xfer[0].len = 1;
-	xfer[0].delay_usecs = 5;
+	xfer[0].delay.value = 5;
+	xfer[0].delay.unit = SPI_DELAY_UNIT_USECS;
 
 #ifdef CONFIG_SPI_MT65XX
 	xfer[0].speed_hz = spi_speed;
@@ -856,7 +857,8 @@ static int spi_read_hwid(struct spi_device *spi, u8 * rx_buf)
 	xfer[1].tx_buf = tmp_buf + 2;
 	xfer[1].rx_buf = tmp_buf + 4;
 	xfer[1].len = 2;
-	xfer[1].delay_usecs = 5;
+	xfer[1].delay.value = 5;
+	xfer[1].delay.unit = SPI_DELAY_UNIT_USECS;
 
 #ifdef CONFIG_SPI_MT65XX
 	xfer[1].speed_hz = spi_speed;
