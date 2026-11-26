@@ -262,6 +262,8 @@ struct mtk_clk_desc {
 	bool need_runtime_pm;
 };
 
+extern bool (*mtk_fh_set_rate)(const char *name, unsigned long dds, int postdiv);
+
 int mtk_clk_pdev_probe(struct platform_device *pdev);
 void mtk_clk_pdev_remove(struct platform_device *pdev);
 int mtk_clk_simple_probe(struct platform_device *pdev);

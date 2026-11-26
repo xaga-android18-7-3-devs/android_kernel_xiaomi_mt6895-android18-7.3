@@ -339,7 +339,6 @@ ifneq ($(wildcard $(src)/clk-mt6833.c),)
 obj-$(CONFIG_COMMON_CLK_MT6833) += clk-chk-mt6833.o
 # XAGA-STALE clk-chk-mt6833-$(CONFIG_COMMON_CLK_MT6833) += clkchk-mt6833.o
 obj-$(CONFIG_COMMON_CLK_MT6833) += clk-fmeter-mt6833.o
-clk-fmeter-mt6833-$(CONFIG_COMMON_CLK_MT6833) += clk-fmeter-mt6833.o
 obj-$(CONFIG_COMMON_CLK_MT6833) += pd-chk-mt6833.o
 # XAGA-STALE pd-chk-mt6833-$(CONFIG_COMMON_CLK_MT6833) += mtk-pd-chk-mt6833.o
 ifeq ($(CONFIG_DEBUG_FS), y)
@@ -361,7 +360,6 @@ ifneq ($(wildcard $(src)/clk-mt6879.c),)
 obj-$(CONFIG_COMMON_CLK_MT6879) += clk-chk-mt6879.o
 # XAGA-STALE clk-chk-mt6879-$(CONFIG_COMMON_CLK_MT6879) += clkchk-mt6879.o
 obj-$(CONFIG_COMMON_CLK_MT6879) += clk-fmeter-mt6879.o
-clk-fmeter-mt6879-$(CONFIG_COMMON_CLK_MT6879) += clk-fmeter-mt6879.o
 obj-$(CONFIG_COMMON_CLK_MT6879) += pd-chk-mt6879.o
 # XAGA-STALE pd-chk-mt6879-$(CONFIG_COMMON_CLK_MT6879) += mtk-pd-chk-mt6879.o
 ifeq ($(CONFIG_DEBUG_FS), y)
@@ -374,7 +372,6 @@ ifneq ($(wildcard $(src)/clk-mt6893.c),)
 obj-$(CONFIG_COMMON_CLK_MT6893) += clk-chk-mt6893.o
 # XAGA-STALE clk-chk-mt6893-$(CONFIG_COMMON_CLK_MT6893) += clkchk-mt6893.o
 obj-$(CONFIG_COMMON_CLK_MT6893) += clk-fmeter-mt6893.o
-clk-fmeter-mt6893-$(CONFIG_COMMON_CLK_MT6893) += clk-fmeter-mt6893.o
 obj-$(CONFIG_COMMON_CLK_MT6893) += pd-chk-mt6893.o
 # XAGA-STALE pd-chk-mt6893-$(CONFIG_COMMON_CLK_MT6893) += mtk-pd-chk-mt6893.o
 ifeq ($(CONFIG_DEBUG_FS), y)
@@ -387,7 +384,6 @@ ifneq ($(wildcard $(src)/clk-mt6895.c),)
 obj-$(CONFIG_COMMON_CLK_MT6895) += clk-chk-mt6895.o
 clk-chk-mt6895-$(CONFIG_COMMON_CLK_MT6895) += clkchk-mt6895.o
 obj-$(CONFIG_COMMON_CLK_MT6895) += clk-fmeter-mt6895.o
-clk-fmeter-mt6895-$(CONFIG_COMMON_CLK_MT6895) += clk-fmeter-mt6895.o
 obj-$(CONFIG_COMMON_CLK_MT6895) += pd-chk-mt6895.o
 pd-chk-mt6895-$(CONFIG_COMMON_CLK_MT6895) += mtk-pd-chk-mt6895.o
 ifeq ($(CONFIG_DEBUG_FS), y)
@@ -400,7 +396,6 @@ ifneq ($(wildcard $(src)/clk-mt6983.c),)
 obj-$(CONFIG_COMMON_CLK_MT6983) += clk-chk-mt6983.o
 clk-chk-mt6983-$(CONFIG_COMMON_CLK_MT6983) += clkchk-mt6983.o
 obj-$(CONFIG_COMMON_CLK_MT6983) += clk-fmeter-mt6983.o
-clk-fmeter-mt6983-$(CONFIG_COMMON_CLK_MT6983) += clk-fmeter-mt6983.o
 obj-$(CONFIG_COMMON_CLK_MT6983) += pd-chk-mt6983.o
 pd-chk-mt6983-$(CONFIG_COMMON_CLK_MT6983) += mtk-pd-chk-mt6983.o
 ifeq ($(CONFIG_DEBUG_FS), y)

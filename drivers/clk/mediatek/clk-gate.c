@@ -172,6 +172,13 @@ const struct clk_ops mtk_clk_gate_ops_setclr_dummys = {
 };
 EXPORT_SYMBOL(mtk_clk_gate_ops_setclr_dummys);
 
+const struct clk_ops mtk_clk_gate_ops_setclr_dummy = {
+	.is_enabled	= mtk_cg_bit_is_cleared,
+	.enable		= mtk_cg_enable,
+	.disable_unused	= mtk_cg_disable_unused,
+};
+EXPORT_SYMBOL(mtk_clk_gate_ops_setclr_dummy);
+
 const struct clk_ops mtk_clk_gate_ops_setclr = {
 	.is_enabled	= mtk_cg_bit_is_cleared,
 	.enable		= mtk_cg_enable,
