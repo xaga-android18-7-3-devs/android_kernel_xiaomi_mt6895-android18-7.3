@@ -33,19 +33,18 @@
 /*****************************************************************************
  * GLOBAL VARIABLE
  *****************************************************************************/
-DEFINE_SEMAPHORE(hacc_sem);
-DEFINE_SEMAPHORE(mtd_sem);
-DEFINE_SEMAPHORE(rid_sem);
-DEFINE_SEMAPHORE(sec_mm_sem);
-DEFINE_SEMAPHORE(osal_fp_sem);
-DEFINE_SEMAPHORE(osal_verify_sem);
-DEFINE_SEMAPHORE(osal_secro_sem);
-DEFINE_SEMAPHORE(osal_secro_v5_sem);
+DEFINE_SEMAPHORE(hacc_sem, 1);
+DEFINE_SEMAPHORE(mtd_sem, 1);
+DEFINE_SEMAPHORE(rid_sem, 1);
+DEFINE_SEMAPHORE(sec_mm_sem, 1);
+DEFINE_SEMAPHORE(osal_fp_sem, 1);
+DEFINE_SEMAPHORE(osal_verify_sem, 1);
+DEFINE_SEMAPHORE(osal_secro_sem, 1);
+DEFINE_SEMAPHORE(osal_secro_v5_sem, 1);
 
 /*****************************************************************************
  * LOCAL VARIABLE
  *****************************************************************************/
-static mm_segment_t curr_fs;
 #define OSAL_MAX_FP_COUNT           4096
 #define OSAL_FP_OVERFLOW            OSAL_MAX_FP_COUNT
 /* The array 0 will be not be used, and fp_id=0 will be though as NULL file */
@@ -168,16 +167,18 @@ int osal_set_kernel_fs(void)
 {
 	int val = 0;
 
+	/*
+	 * This used to save the address limit and switch to KERNEL_DS around
+	 * the file accesses of the HACC/secure-boot callers. set_fs() and the
+	 * address limit are gone, so all that is left is serialising them.
+	 */
 	val = down_interruptible(&sec_mm_sem);
-	curr_fs = get_fs();
-	set_fs(KERNEL_DS);
 	return val;
 }
 EXPORT_SYMBOL(osal_set_kernel_fs);
 
 void osal_restore_fs(void)
 {
-	set_fs(curr_fs);
 	up(&sec_mm_sem);
 }
 EXPORT_SYMBOL(osal_restore_fs);
