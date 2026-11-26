@@ -434,10 +434,9 @@ static int mmdvfs_probe(struct platform_device *pdev)
 	u32 num_mux = 0, num_hopping = 0;
 	u32 num_clksrc, hopping_rate, num_hopping_rate;
 	struct property *mux_prop, *clksrc_prop;
-	struct property *hopping_prop, *hopping_rate_prop;
+	struct property *hopping_prop;
 	const char *mux_name, *clksrc_name, *hopping_name;
 	char prop_name[32];
-	const __be32 *p;
 	s32 ret;
 	unsigned long freq;
 	struct dev_pm_opp *opp;
@@ -495,7 +494,7 @@ static int mmdvfs_probe(struct platform_device *pdev)
 			 "mediatek,hopping_%s", hopping_name);
 		num_hopping_rate = 0;
 		of_property_for_each_u32(dev->of_node, prop_name,
-					 hopping_rate_prop, p, hopping_rate) {
+					 hopping_rate) {
 			if (num_hopping_rate >= MAX_OPP_NUM) {
 				pr_notice("Too many items in %s\n", prop_name);
 				return -EINVAL;

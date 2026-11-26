@@ -5,13 +5,8 @@
  */
 #include <linux/module.h>
 #include "mmqos-mtk.h"
+#include "mtk-mmdvfs-debug.h"
 
-/*
- * Mainline-only gate: the mainline tree has no MTK MMDVFS debug framework, so
- * the downstream mmdvfs debug step-release hook (which unblocked one step of
- * the vendor debugfs state machine) has nothing to call.  Default off.
- */
-static bool mmqos_mmdvfs_debug;
 #define MULTIPLY_W_DRAM_WEIGHT(value) ((value)*6/5)
 #define MULTIPLY_RATIO(value) ((value)*1000)
 #define DIVIDE_RATIO(value) ((value)/1000)
@@ -104,8 +99,7 @@ s32 mtk_mmqos_set_hrt_bw(enum hrt_type type, u32 bw)
 	}
 	if (unlikely(!disp_report_bw) && type == HRT_DISP) {
 		disp_report_bw = true;
-		if (mmqos_mmdvfs_debug)
-			pr_info("%s: no mmdvfs debug step to release\n", __func__);
+		mtk_mmdvfs_debug_release_step0();
 	}
 
 	return 0;
@@ -283,9 +277,5 @@ EXPORT_SYMBOL_GPL(mtk_mmqos_unregister_hrt_sysfs);
 
 module_param(mmqos_log_hrt_level, uint, 0644);
 MODULE_PARM_DESC(mmqos_log_hrt_level, "mmqos hrt log level");
-
-module_param(mmqos_mmdvfs_debug, bool, 0644);
-MODULE_PARM_DESC(mmqos_mmdvfs_debug,
-	"mainline-only: report the missing MMDVFS debug release hook");
 
 MODULE_LICENSE("GPL v2");

@@ -14,18 +14,13 @@
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
+#include <linux/soc/mediatek/mtk_mmdvfs.h>
 #include <soc/mediatek/smi.h>
 #include <soc/mediatek/dramc.h>
 #include "mmqos-mtk.h"
+#include "mtk_qos_bound.h"
 #include <dt-bindings/memory/mtk-memory-port.h>
 
-/*
- * Mainline has no mtk_qos_bound provider.  The downstream driver only used
- * QOS_BOUND_BW_FREE as the threshold for mtk_mmqos_system_qos_update(), which
- * nothing in this tree calls, so keep the threshold private here instead of
- * pulling in the vendor qos-bound framework.
- */
-#define QOS_BOUND_BW_FREE	0
 #define SHIFT_ROUND(a, b)	((((a) - 1) >> (b)) + 1)
 #define icc_to_MBps(x)	((x) / 1000)
 #define MASK_8(a) ((a) & 0xff)
@@ -39,14 +34,6 @@ enum mmqos_state_level {
 	MMQOS_ENABLE = BIT(0) | BIT(1) | BIT(2),
 };
 static u32 mmqos_state = MMQOS_ENABLE;
-
-/*
- * Mainline-only gate: the mainline tree has no MTK MMDVFS framework, so the
- * downstream notifier that refreshed the SMI/BWL settings on MM clock changes
- * has no producer.  Per-request updates in mtk_mmqos_set() still program the
- * hardware; this parameter stays off and only documents the missing hook.
- */
-static bool mmqos_mmdvfs_notify;
 
 struct common_port_node {
 	struct mmqos_base_node *base;
@@ -628,29 +615,14 @@ int mtk_mmqos_probe(struct platform_device *pdev)
 			else
 				pr_notice("comm(%d) pdev is null\n",
 					  MASK_8(node->id));
-			/*
-			 * XAGA: never devm_regulator_get() on
-			 * comm_node->comm_dev.
-			 *
-			 * That device is the mediatek,smi-common platform
-			 * device (1e801000.smi_common / 1e80f000.smi_mdp_comm).
-			 * A devres allocation on it makes the driver core
-			 * refuse to ever probe it:
-			 *
-			 *   platform 1e801000.smi_common: Resources present
-			 *   before probing           (drivers/base/dd.c)
-			 *
-			 * With no drvdata on the SMI common every smi_larb
-			 * linking to it defers forever - 1a006000 ->
-			 * 1a008000.smi_larb16 -> power domain CAM_SUBA never
-			 * attaches -> the cam_raw_a register window is dead
-			 * (reads 0, writes dropped), so reset() times out and
-			 * no SOF is ever produced.
-			 *
-			 * There is no dvfsrc-vcore provider on mainline anyway;
-			 * the only consumer checks IS_ERR_OR_NULL() first.
-			 */
-			comm_node->comm_reg = NULL;
+			comm_node->comm_reg =
+				devm_regulator_get(comm_node->comm_dev,
+						   "dvfsrc-vcore");
+			if (IS_ERR_OR_NULL(comm_node->comm_reg)) {
+				pr_notice("get common(%d) reg fail\n",
+				  MASK_8(node->id));
+				break;
+			}
 			dev_pm_opp_of_add_table(comm_node->comm_dev);
 			comm_node->base = base_node;
 			node->data = (void *)comm_node;
@@ -759,12 +731,7 @@ int mtk_mmqos_probe(struct platform_device *pdev)
 
 	mtk_mmqos_init_hrt(hrt);
 	mmqos->nb.notifier_call = update_mm_clk;
-	/*
-	 * Mainline-only gate: no mmdvfs producer exists, see mmqos_mmdvfs_notify.
-	 */
-	if (mmqos_mmdvfs_notify)
-		dev_warn(&pdev->dev,
-			 "mmdvfs notifier requested but mainline has no mmdvfs support\n");
+	register_mmdvfs_notifier(&mmqos->nb);
 	ret = mtk_mmqos_register_hrt_sysfs(&pdev->dev);
 	if (ret)
 		dev_notice(&pdev->dev, "sysfs create fail\n");
@@ -799,11 +766,6 @@ MODULE_PARM_DESC(log_level, "mmqos log level");
 
 module_param(mmqos_state, uint, 0644);
 MODULE_PARM_DESC(mmqos_state, "mmqos_state");
-
-module_param(mmqos_mmdvfs_notify, bool, 0644);
-MODULE_PARM_DESC(mmqos_mmdvfs_notify,
-	"mainline-only: no-op, documents the missing MMDVFS notifier hook");
-
 
 EXPORT_SYMBOL_GPL(mtk_mmqos_remove);
 MODULE_LICENSE("GPL v2");

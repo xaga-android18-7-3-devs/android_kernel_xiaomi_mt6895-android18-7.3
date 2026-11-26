@@ -1,28 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2020 MediaTek Inc.
- *
- * MediaTek DVFSRC EMI interconnect provider.
- *
- * Mainline port of the downstream drivers/interconnect/mediatek/mtk-emi.c.
- * The provider is instantiated as a child platform device of the DVFSRC
- * ("mediatek-emi-icc", registered by mtk-dvfsrc.c), so provider->dev
- * deliberately points at the parent DVFSRC device: the mmqos consumer node
- * references it as <&dvfsrc ...> with #interconnect-cells = <1>.
- *
- * The MediaTek MT8183 node table was dropped: mainline keeps that SoC in the
- * dedicated drivers/interconnect/mediatek/mt8183.c provider using the split
- * icc-emi.c helper, and this file only needs the MT6873/MT6895 layout.
  */
 
 #include <linux/device.h>
 #include <linux/interconnect-provider.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_device.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
-#include <linux/soc/mediatek/dvfsrc.h>
+#include <linux/soc/mediatek/mtk_dvfsrc.h>
+#include <dt-bindings/interconnect/mtk,mt8183-emi.h>
 #include <dt-bindings/interconnect/mtk,mt6873-emi.h>
+
+#if IS_ENABLED(CONFIG_MTK_DVFSRC_HELPER)
+#define CREATE_TRACE_POINTS
+#include "../internal.h"
+#include "mtk-dvfsrc-icc-trace.h"
+#endif
 
 enum mtk_icc_name {
 	SLAVE_DDR_EMI,
@@ -60,7 +56,7 @@ enum mtk_icc_name {
 	MASTER_HRT_DBGIF,
 };
 
-#define MTK_MAX_LINKS	1
+#define MT8183_MAX_LINKS	1
 
 /**
  * struct mtk_icc_node - Mediatek specific interconnect nodes
@@ -69,14 +65,15 @@ enum mtk_icc_name {
  * @id: a unique node identifier
  * @links: an array of nodes where we can go next while traversing
  * @num_links: the total number of @links
- * @sum_avg: current sum aggregate value of all avg bw requests
- * @max_peak: current max aggregate value of all peak bw requests
+ * @buswidth: width of the interconnect between a node and the bus
+ * @sum_avg: current sum aggregate value of all avg bw kBps requests
+ * @max_peak: current max aggregate value of all peak bw kBps requests
  */
 struct mtk_icc_node {
 	unsigned char *name;
 	int ep;
 	u16 id;
-	u16 links[MTK_MAX_LINKS];
+	u16 links[MT8183_MAX_LINKS];
 	u16 num_links;
 	u64 sum_avg;
 	u64 max_peak;
@@ -130,6 +127,25 @@ DEFINE_MNODE(hrt_mm_img, MASTER_HRT_MM_IMG, 0, MASTER_HRT_MMSYS);
 DEFINE_MNODE(hrt_mm_mdp, MASTER_HRT_MM_MDP, 0, MASTER_HRT_MMSYS);
 DEFINE_MNODE(hrt_dbgif, MASTER_HRT_DBGIF, 0, SLAVE_HRT_DDR_EMI);
 
+static struct mtk_icc_node *mt8183_icc_nodes[] = {
+	[MT8183_SLAVE_DDR_EMI] = &ddr_emi,
+	[MT8183_MASTER_MCUSYS] = &mcusys,
+	[MT8183_MASTER_GPU] = &gpu,
+	[MT8183_MASTER_MMSYS] = &mmsys,
+	[MT8183_MASTER_MM_VPU] = &mm_vpu,
+	[MT8183_MASTER_MM_DISP] = &mm_disp,
+	[MT8183_MASTER_MM_VDEC] = &mm_vdec,
+	[MT8183_MASTER_MM_VENC] = &mm_venc,
+	[MT8183_MASTER_MM_CAM] = &mm_cam,
+	[MT8183_MASTER_MM_IMG] = &mm_img,
+	[MT8183_MASTER_MM_MDP] = &mm_mdp,
+};
+
+static struct mtk_icc_desc mt8183_icc = {
+	.nodes = mt8183_icc_nodes,
+	.num_nodes = ARRAY_SIZE(mt8183_icc_nodes),
+};
+
 static struct mtk_icc_node *mt6873_icc_nodes[] = {
 	[MT6873_SLAVE_DDR_EMI] = &ddr_emi,
 	[MT6873_MASTER_MCUSYS] = &mcusys,
@@ -172,6 +188,7 @@ static struct mtk_icc_desc mt6873_icc = {
 };
 
 static const struct of_device_id emi_icc_of_match[] = {
+	{ .compatible = "mediatek,mt8183-dvfsrc", .data = &mt8183_icc },
 	{ .compatible = "mediatek,mt6873-dvfsrc", .data = &mt6873_icc },
 	{ .compatible = "mediatek,mt6853-dvfsrc", .data = &mt6873_icc },
 	{ .compatible = "mediatek,mt6885-dvfsrc", .data = &mt6873_icc },
@@ -185,6 +202,24 @@ static const struct of_device_id emi_icc_of_match[] = {
 	{ },
 };
 MODULE_DEVICE_TABLE(of, emi_icc_of_match);
+
+#if IS_ENABLED(CONFIG_MTK_DVFSRC_HELPER)
+static void emi_icc_trace_bw_consumers(struct icc_node *n, bool is_hrt)
+{
+	struct icc_req *r;
+
+	hlist_for_each_entry(r, &n->req_list, req_node) {
+		if (!r->dev)
+			continue;
+		if (is_hrt)
+			trace_mtk_pm_qos_update_request(150, r->avg_bw / 1000, dev_name(r->dev));
+		else {
+			trace_mtk_pm_qos_update_request(130, r->avg_bw / 1000, dev_name(r->dev));
+			trace_mtk_pm_qos_update_request(140, r->peak_bw / 1000, dev_name(r->dev));
+		}
+	}
+}
+#endif
 
 static int emi_icc_aggregate(struct icc_node *node, u32 tag, u32 avg_bw,
 			     u32 peak_bw, u32 *agg_avg, u32 *agg_peak)
@@ -204,24 +239,36 @@ static int emi_icc_aggregate(struct icc_node *node, u32 tag, u32 avg_bw,
 
 static int emi_icc_set(struct icc_node *src, struct icc_node *dst)
 {
+	int ret = 0;
 	struct mtk_icc_node *node;
 
 	node = dst->data;
 
 	if (node->ep == 1) {
 		mtk_dvfsrc_send_request(src->provider->dev,
-					MTK_DVFSRC_CMD_PEAK_BW,
+					MTK_DVFSRC_CMD_PEAK_BW_REQUEST,
 					node->max_peak);
 		mtk_dvfsrc_send_request(src->provider->dev,
-					MTK_DVFSRC_CMD_BW,
+					MTK_DVFSRC_CMD_BW_REQUEST,
 					node->sum_avg);
+#if IS_ENABLED(CONFIG_MTK_DVFSRC_HELPER)
+		trace_mtk_pm_qos_update_request(30, src->avg_bw / 1000, src->name);
+		trace_mtk_pm_qos_update_request(40, src->peak_bw / 1000, src->name);
+		if (strcmp(src->name, "dbgif") == 0)
+			emi_icc_trace_bw_consumers(dst, false);
+#endif
 	} else if (node->ep == 2) {
 		mtk_dvfsrc_send_request(src->provider->dev,
-					MTK_DVFSRC_CMD_HRT_BW,
+					MTK_DVFSRC_CMD_HRTBW_REQUEST,
 					node->sum_avg);
+#if IS_ENABLED(CONFIG_MTK_DVFSRC_HELPER)
+		trace_mtk_pm_qos_update_request(50, src->avg_bw / 1000, src->name);
+		if (strcmp(src->name, "hrt_dbgif") == 0)
+			emi_icc_trace_bw_consumers(dst, true);
+#endif
 	}
 
-	return 0;
+	return ret;
 }
 
 static int emi_icc_get_bw(struct icc_node *node, u32 *avg, u32 *peak)
@@ -231,6 +278,7 @@ static int emi_icc_get_bw(struct icc_node *node, u32 *avg, u32 *peak)
 	return 0;
 }
 
+static void emi_icc_remove(struct platform_device *pdev);
 static int emi_icc_probe(struct platform_device *pdev)
 {
 	const struct of_device_id *match;
@@ -240,15 +288,12 @@ static int emi_icc_probe(struct platform_device *pdev)
 	struct icc_onecell_data *data;
 	struct icc_provider *provider;
 	struct mtk_icc_node **mnodes;
+	struct icc_node *tmp;
 	size_t num_nodes, i, j;
 	int ret;
 
-	/*
-	 * The device is a DVFSRC child created by name, so pick the descriptor
-	 * from the parent's compatible and register the provider against the
-	 * parent device node: the mmqos consumer references <&dvfsrc ...>.
-	 */
 	match = of_match_node(emi_icc_of_match, dev->parent->of_node);
+
 	if (!match) {
 		dev_err(dev, "invalid compatible string\n");
 		return -ENODEV;
@@ -275,10 +320,13 @@ static int emi_icc_probe(struct platform_device *pdev)
 	provider->data = data;
 	provider->get_bw = emi_icc_get_bw;
 
-	for (i = 0; i < num_nodes; i++) {
-		if (!mnodes[i])
-			continue;
+	ret = icc_provider_register(provider);
+	if (ret) {
+		dev_err(dev, "error adding interconnect provider\n");
+		return ret;
+	}
 
+	for (i = 0; i < num_nodes; i++) {
 		node = icc_node_create(mnodes[i]->id);
 		if (IS_ERR(node)) {
 			ret = PTR_ERR(node);
@@ -297,24 +345,30 @@ static int emi_icc_probe(struct platform_device *pdev)
 	}
 	data->num_nodes = num_nodes;
 
-	ret = icc_provider_register(provider);
-	if (ret)
-		goto err;
-
 	platform_set_drvdata(pdev, provider);
 
 	return 0;
 err:
-	icc_nodes_remove(provider);
+	list_for_each_entry_safe(node, tmp, &provider->nodes, node_list) {
+		icc_node_del(node);
+		icc_node_destroy(node->id);
+	}
+
+	icc_provider_deregister(provider);
 	return ret;
 }
 
 static void emi_icc_remove(struct platform_device *pdev)
 {
 	struct icc_provider *provider = platform_get_drvdata(pdev);
+	struct icc_node *n, *tmp;
+
+	list_for_each_entry_safe(n, tmp, &provider->nodes, node_list) {
+		icc_node_del(n);
+		icc_node_destroy(n->id);
+	}
 
 	icc_provider_deregister(provider);
-	icc_nodes_remove(provider);
 }
 
 static struct platform_driver emi_icc_driver = {
