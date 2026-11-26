@@ -28,7 +28,7 @@
 #include <drm/drm_crtc.h>
 #include <drm/drm_crtc_helper.h>
 #include <drm/drm_edid.h>
-#include <drm/drm_dp_helper.h>
+#include <drm/display/drm_dp_helper.h>
 #include <drm/mediatek_drm.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_modes.h>
@@ -1711,7 +1711,7 @@ int mdrv_DPTx_TrainingFlow(struct mtk_dp *mtk_dp, u8 ubLaneRate, u8 ubLaneCount)
 			drm_dp_dpcd_write(&mtk_dp->aux, DPCD_00103,
 				ubDPCP_Buffer1, ubTargetLaneCount);
 
-			drm_dp_link_train_clock_recovery_delay(mtk_dp->rx_cap);
+			drm_dp_link_train_clock_recovery_delay(&mtk_dp->aux, mtk_dp->rx_cap);
 			drm_dp_dpcd_read(&mtk_dp->aux, DPCD_00202,
 				ubTempValue, 0x6);
 
@@ -1786,7 +1786,7 @@ int mdrv_DPTx_TrainingFlow(struct mtk_dp *mtk_dp, u8 ubLaneRate, u8 ubLaneCount)
 
 			drm_dp_dpcd_write(&mtk_dp->aux, DPCD_00103,
 				ubDPCP_Buffer1, ubTargetLaneCount);
-			drm_dp_link_train_channel_eq_delay(mtk_dp->rx_cap);
+			drm_dp_link_train_channel_eq_delay(&mtk_dp->aux, mtk_dp->rx_cap);
 
 			drm_dp_dpcd_read(&mtk_dp->aux, DPCD_00202,
 				ubTempValue, 0x6);
@@ -3326,7 +3326,7 @@ static int mtk_dp_conn_get_modes(struct drm_connector *conn)
 
 		/* driver figures it out in this case */
 		conn->display_info.bpc = 8;
-		conn->display_info.color_formats = DRM_COLOR_FORMAT_RGB444;
+		conn->display_info.color_formats = BIT(DRM_OUTPUT_COLOR_FORMAT_RGB444);
 		conn->display_info.cea_rev = 0;
 		conn->display_info.max_tmds_clock = 0;
 		conn->display_info.dvi_dual = false;
@@ -3404,13 +3404,18 @@ void mtk_dp_enable_4k60(int enable)
 }
 
 static enum drm_mode_status mtk_dp_conn_mode_valid(struct drm_connector *conn,
-		struct drm_display_mode *mode)
+		const struct drm_display_mode *mode)
 {
 	int plat_limit_array = ARRAY_SIZE(dp_plat_limit);
 	int i;
 	struct mtk_dp *mtk_dp = mtk_dp_ctx_from_conn(conn);
 	int bandwidth = mtk_dp->training_info.ubLinkLaneCount *
 		mtk_dp->training_info.ubLinkRate * 27000 * 8 / 24;
+	/* 7.3 passes a const mode: some modes come in with clock == 0 */
+	int clock = mode->clock;
+
+	if (clock == 0)
+		clock = mode->htotal * mode->vtotal * drm_mode_vrefresh(mode);
 
 	if (mode->hdisplay == 3840 && mode->vdisplay == 2160 &&
 		drm_mode_vrefresh(mode) == 60 && mtk_dp->has_dsc)
@@ -3420,22 +3425,18 @@ static enum drm_mode_status mtk_dp_conn_mode_valid(struct drm_connector *conn,
 		bandwidth = dp_plat_limit[0].clock;
 
 	DPTXDBG("Hde:%d,Vde:%d,fps:%d,clk:%d,bandwidth:%d,4k60:%d\n",
-		mode->hdisplay, mode->vdisplay, drm_mode_vrefresh(mode), mode->clock,
+		mode->hdisplay, mode->vdisplay, drm_mode_vrefresh(mode), clock,
 		bandwidth, dp_plat_limit[0].valid);
 
 
-	if (mode->clock > (dp_plat_limit[0].clock + 50000))
+	if (clock > (dp_plat_limit[0].clock + 50000))
 		return MODE_CLOCK_HIGH;
-	if (mode->clock < (dp_plat_limit[plat_limit_array-1].clock - 5000))
+	if (clock < (dp_plat_limit[plat_limit_array-1].clock - 5000))
 		return MODE_CLOCK_LOW;
 
 	for (i = 0; i < plat_limit_array; i++) {
 		if (mode->hdisplay == 640 && mode->vdisplay == 480)
 			break;
-
-		if (mode->clock == 0)
-			mode->clock
-			= mode->htotal * mode->vtotal * drm_mode_vrefresh(mode);
 
 		if ((abs(dp_plat_limit[i].vrefresh - drm_mode_vrefresh(mode)) <= 1)
 			&& (mode->vdisplay == dp_plat_limit[i].vdisplay)
@@ -3455,7 +3456,7 @@ static enum drm_mode_status mtk_dp_conn_mode_valid(struct drm_connector *conn,
 	DPTXMSG("%s xres=%d, yres=%d, refresh=%d, clock=%d\n",
 			__func__, mode->hdisplay, mode->vdisplay,
 			drm_mode_vrefresh(mode),
-			mode->clock);
+			clock);
 	if (0x1fff > 0 && mode->hdisplay > 0x1fff)
 		return MODE_VIRTUAL_X;
 	if (0x1fff > 0 && mode->vdisplay > 0x1fff)

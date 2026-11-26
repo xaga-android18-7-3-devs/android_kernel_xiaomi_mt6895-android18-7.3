@@ -28,6 +28,9 @@
 #include "../mml/mtk-mml-driver.h"
 #include <linux/of_platform.h>
 
+/* dma-buf exports live in the DMA_BUF namespace since 6.14 */
+MODULE_IMPORT_NS("DMA_BUF");
+
 extern bool g_mml_debug;
 
 static int mtk_drm_gem_object_mmap(struct drm_gem_object *obj,

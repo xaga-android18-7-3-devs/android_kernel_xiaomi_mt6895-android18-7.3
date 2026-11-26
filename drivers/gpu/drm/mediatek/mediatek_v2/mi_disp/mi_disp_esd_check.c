@@ -31,6 +31,8 @@
 #include "mi_disp_feature.h"
 #include "mtk_disp_recovery.h"
 #include "linux/delay.h"
+#include <linux/gpio.h>			/* gpio_is_valid/gpio_to_irq/... */
+#include <linux/pinctrl/consumer.h>	/* pinctrl_lookup_state/select_state */
 #include "mi_disp_esd_check.h"
 
 #define ESD_CHECK_IRQ_PERIOD 10 /* ms */

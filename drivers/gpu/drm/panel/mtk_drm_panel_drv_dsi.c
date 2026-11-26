@@ -4,6 +4,7 @@
  */
 
 #include "mtk_drm_panel_drv.h"
+#include <linux/fb.h>		/* FB_BLANK_* for backlight props.power */
 
 #ifdef CONFIG_MTK_ROUND_CORNER_SUPPORT
 #include "../mediatek/mediatek_v2/mtk_corner_pattern/mtk_data_hw_roundedpattern.h"
@@ -1391,8 +1392,13 @@ static int mtk_drm_lcm_probe(struct mipi_dsi_device *dsi)
 	ctx_dsi->current_mode = dsi_params->default_mode;
 	spin_lock_init(&ctx_dsi->lock);
 
-	drm_panel_init(&ctx_dsi->panel, dev,
-			&lcm_drm_funcs, DRM_MODE_CONNECTOR_DSI);
+	INIT_LIST_HEAD(&ctx_dsi->panel.list);
+	INIT_LIST_HEAD(&ctx_dsi->panel.followers);
+	mutex_init(&ctx_dsi->panel.follower_lock);
+	kref_init(&ctx_dsi->panel.refcount);	/* drm_panel_add() takes a reference */
+	ctx_dsi->panel.connector_type = DRM_MODE_CONNECTOR_DSI;
+	ctx_dsi->panel.dev = dev;
+	ctx_dsi->panel.funcs = &lcm_drm_funcs;
 	drm_panel_add(&ctx_dsi->panel);
 
 	ret = mipi_dsi_attach(dsi);
@@ -1417,7 +1423,7 @@ static int mtk_drm_lcm_probe(struct mipi_dsi_device *dsi)
 	return ret;
 }
 
-static int mtk_drm_lcm_remove(struct mipi_dsi_device *dsi)
+static void mtk_drm_lcm_remove(struct mipi_dsi_device *dsi)
 {
 	//struct mtk_panel_context *ctx_dsi = mipi_dsi_get_drvdata(dsi);
 
@@ -1425,7 +1431,7 @@ static int mtk_drm_lcm_remove(struct mipi_dsi_device *dsi)
 	mipi_dsi_detach(dsi);
 
 	if (IS_ERR_OR_NULL(ctx_dsi))
-		return 0;
+		return;
 
 	drm_panel_remove(&ctx_dsi->panel);
 
@@ -1443,7 +1449,6 @@ static int mtk_drm_lcm_remove(struct mipi_dsi_device *dsi)
 	}
 
 	DDPMSG("%s-\n", __func__);
-	return 0;
 }
 
 static const struct of_device_id mtk_panel_dsi_of_match[] = {

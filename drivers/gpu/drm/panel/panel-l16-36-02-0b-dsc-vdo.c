@@ -1393,7 +1393,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	dsi->lanes = 4;
 	dsi->format = MIPI_DSI_FMT_RGB888;
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE
-			 |MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_EOT_PACKET;
+			 |MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_NO_EOT_PACKET;
 	backlight = of_parse_phandle(dev->of_node, "backlight", 0);
 	if (backlight) {
 		ctx->backlight = of_find_backlight_by_node(backlight);
@@ -1427,9 +1427,18 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		lcm_panel_vddi_enable(dev);
 	else
 		pr_err("%s init vrf18_aif regulator error\n", __func__);
-	ext_params.err_flag_irq_gpio = of_get_named_gpio_flags(
-		dev->of_node, "mi,esd-err-irq-gpio",
-		0, (enum of_gpio_flags *)&(ext_params.err_flag_irq_flags));
+	{
+		u32 esd_irq[3];
+
+		if (!of_property_read_u32_array(dev->of_node,
+				"mi,esd-err-irq-gpio", esd_irq,
+				ARRAY_SIZE(esd_irq))) {
+			ext_params.err_flag_irq_gpio =
+				of_get_named_gpio(dev->of_node,
+						  "mi,esd-err-irq-gpio", 0);
+			ext_params.err_flag_irq_flags = esd_irq[2];
+		}
+	}
 	ext_params_30hz.err_flag_irq_gpio = ext_params.err_flag_irq_gpio;
 	ext_params_30hz.err_flag_irq_flags = ext_params.err_flag_irq_flags;
 	ext_params_48hz.err_flag_irq_gpio = ext_params.err_flag_irq_gpio;
@@ -1448,7 +1457,11 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ctx->panel_info = panel_name;
 	ctx->dynamic_fps = 60;
 	ctx->max_brightness_clone = MAX_BRIGHTNESS_CLONE;
-	drm_panel_init(&ctx->panel, dev, &lcm_drm_funcs, DRM_MODE_CONNECTOR_DSI);
+	INIT_LIST_HEAD(&ctx->panel.list);
+	INIT_LIST_HEAD(&ctx->panel.followers);
+	mutex_init(&ctx->panel.follower_lock);
+	kref_init(&ctx->panel.refcount);	/* drm_panel_add() takes a reference */
+	ctx->panel.connector_type = DRM_MODE_CONNECTOR_DSI;
 	ctx->panel.dev = dev;
 	ctx->panel.funcs = &lcm_drm_funcs;
 	drm_panel_add(&ctx->panel);
@@ -1464,7 +1477,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	pr_debug("l16_36_02_0b_dsc_vdo %s-\n", __func__);
 	return ret;
 }
-static int lcm_remove(struct mipi_dsi_device *dsi)
+static void lcm_remove(struct mipi_dsi_device *dsi)
 {
 	struct lcm *ctx = mipi_dsi_get_drvdata(dsi);
 #if defined(CONFIG_MTK_PANEL_EXT)
@@ -1476,7 +1489,7 @@ static int lcm_remove(struct mipi_dsi_device *dsi)
 	mtk_panel_detach(ext_ctx);
 	mtk_panel_remove(ext_ctx);
 #endif
-	return 0;
+	return;
 }
 static const struct of_device_id lcm_of_match[] = {
 	{ .compatible = "l16_36_02_0b_dsc_vdo,lcm", },
