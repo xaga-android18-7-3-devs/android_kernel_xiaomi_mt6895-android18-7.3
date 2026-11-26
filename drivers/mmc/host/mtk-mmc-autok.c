@@ -659,11 +659,11 @@ static int autok_simple_score(char *res_str, unsigned int result)
 
 	if (result == 0) {
 		/* maybe result is 0 */
-		strncpy(res_str, "OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO", 33);
+		strscpy(res_str, "OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO", 33);
 		return 32;
 	}
 	if (result == 0xFFFFFFFF) {
-		strncpy(res_str, "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", 33);
+		strscpy(res_str, "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", 33);
 		return 0;
 	}
 
@@ -696,13 +696,13 @@ static int autok_simple_score64(char *res_str64, u64 result64)
 
 	if (result64 == 0) {
 		/* maybe result is 0 */
-		strncpy(res_str64,
+		strscpy(res_str64,
 	"OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
 			65);
 		return 64;
 	}
 	if (result64 == 0xFFFFFFFFFFFFFFFF) {
-		strncpy(res_str64,
+		strscpy(res_str64,
 	"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
 			65);
 		return 0;

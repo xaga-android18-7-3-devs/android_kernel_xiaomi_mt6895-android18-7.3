@@ -359,7 +359,7 @@ static int init_md_cooling_device(struct device *dev, struct device_node *np, in
 	if (!md_cdev)
 		return -ENOMEM;
 
-	strncpy(md_cdev->name, np->name, strlen(np->name));
+	strscpy(md_cdev->name, np->name, sizeof(md_cdev->name));
 	md_cdev->pa_id = id;
 	md_cdev->target_state = MD_COOLING_UNLIMITED_STATE;
 	md_cdev->dev = dev;

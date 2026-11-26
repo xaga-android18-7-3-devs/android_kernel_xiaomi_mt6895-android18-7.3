@@ -76,7 +76,7 @@ static ssize_t emiisu_ctrl_store
 	if (!command)
 		return count;
 	backup_command = command;
-	strncpy(command, buf, (size_t)MTK_EMI_MAX_CMD_LEN);
+	strscpy(command, buf, (size_t)MTK_EMI_MAX_CMD_LEN);
 
 	for (i = 0; i < MTK_EMI_MAX_TOKEN; i++) {
 		ptr = strsep(&command, " ");

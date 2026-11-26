@@ -1343,7 +1343,7 @@ static int bq25980_probe(struct i2c_client *client,
 	bq->dev = dev;
 	mutex_init(&bq->state_lock);
 	mutex_init(&bq->i2c_rw_lock);
-	strncpy(bq->model_name, id->name, I2C_NAME_SIZE);
+	strscpy(bq->model_name, id->name, I2C_NAME_SIZE);
 
 	if (product_name == PISSARROPRO) {
 		if (client->addr == 0x65 || client->addr == 0x67) {

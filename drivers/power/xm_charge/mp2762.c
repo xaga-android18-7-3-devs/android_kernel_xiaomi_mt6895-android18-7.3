@@ -1183,7 +1183,7 @@ static int mp2762_charger_probe(struct i2c_client *client, const struct i2c_devi
 
 	chip->dev = &client->dev;
 	chip->client = client;
-	strncpy(chip->model_name, id->name, I2C_NAME_SIZE);
+	strscpy(chip->model_name, id->name, I2C_NAME_SIZE);
         i2c_set_clientdata(client, chip);
 
 	chip->regmap = devm_regmap_init_i2c(client, &mp2762_regmap_config);

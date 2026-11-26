@@ -298,7 +298,7 @@ int bus_tracer_dump_min_len(void)
 
 int mt_bus_tracer_dump(char *buf)
 {
-	strncpy(buf, bus_tracer_dump_buf, strlen(bus_tracer_dump_buf)+1);
+	strscpy(buf, bus_tracer_dump_buf, strlen(bus_tracer_dump_buf)+1);
 	return 0;
 }
 

@@ -494,8 +494,8 @@ static ssize_t gt1x_tool_read(struct file *filp, char __user *buffer,
 			ret = -1;
 			goto out;
 		}
-		strncpy(drv_ver, GTP_DRIVER_VERSION,
-			strlen(GTP_DRIVER_VERSION));
+		strscpy(drv_ver, GTP_DRIVER_VERSION,
+			strlen(GTP_DRIVER_VERSION) + 1);
 		drv_ver[strlen(GTP_DRIVER_VERSION)] = 0;
 		if (copy_to_user(buffer, drv_ver, tmp_len)) {
 			GTP_ERROR("[READ]copy_to_user failed");

@@ -2293,7 +2293,7 @@ static ssize_t BAT_EC_store(
 		cmd_buf[3] = '\0';
 
 		if ((size - 4) > 0) {
-			strncpy(param_buf, buf + 4, size - 4);
+			strscpy(param_buf, buf + 4, size - 4);
 			param_buf[size - 4 - 1] = '\0';
 			bm_err("[FG_IT]cmd_buf %s, param_buf %s\n",
 				cmd_buf, param_buf);

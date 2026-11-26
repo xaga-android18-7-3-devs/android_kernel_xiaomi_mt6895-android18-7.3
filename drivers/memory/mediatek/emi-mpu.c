@@ -149,7 +149,7 @@ static irqreturn_t emimpu_violation_irq(int irq, void *dev_id)
 		 * purpose.
 		 */
 		if (mpu->md_handler) {
-			strncpy(md_str, "emi-mpu.c", 10);
+			strscpy(md_str, "emi-mpu.c", 10);
 			strncat(md_str, mpu->vio_msg, sizeof(md_str) - strlen(md_str) - 1);
 			mpu->md_handler(md_str);
 		}

@@ -185,7 +185,7 @@ static int32_t swpm_ddr_freq_data_ip_stats(int32_t data_ip_num,
 	if (p && data_ip_num == NR_DDR_BC_IP && freq_num == NR_DDR_FREQ) {
 		spin_lock_irqsave(&swpm_sp_spinlock, flags);
 		for (i = 0; i < NR_DDR_BC_IP && p[i].bc_stats; i++) {
-			strncpy(p[i].ip_name,
+			strscpy(p[i].ip_name,
 				ddr_ip_stats[i].ip_name,
 				MAX_IP_NAME_LENGTH - 1);
 			memcpy(p[i].bc_stats,
@@ -207,7 +207,7 @@ static int32_t swpm_vcore_ip_vol_stats(int32_t ip_num,
 	if (p && ip_num == NR_CORE_IP && vol_num == NR_CORE_VOLT) {
 		spin_lock_irqsave(&swpm_sp_spinlock, flags);
 		for (i = 0; i < NR_CORE_IP && p[i].vol_times; i++) {
-			strncpy(p[i].ip_name,
+			strscpy(p[i].ip_name,
 				core_ip_stats[i].ip_name,
 				MAX_IP_NAME_LENGTH - 1);
 			memcpy(p[i].vol_times,
@@ -275,7 +275,7 @@ void swpm_v6895_ext_init(void)
 
 	/* core_ip_stats initialize */
 	for (i = 0; i < NR_CORE_IP; i++) {
-		strncpy(core_ip_stats[i].ip_name,
+		strscpy(core_ip_stats[i].ip_name,
 			core_ip_str[i], MAX_IP_NAME_LENGTH - 1);
 		core_ip_stats[i].vol_times =
 		kmalloc(sizeof(struct ip_vol_times) * NR_CORE_VOLT, GFP_KERNEL);
@@ -308,7 +308,7 @@ void swpm_v6895_ext_init(void)
 
 	/* ddr bc ip initialize */
 	for (i = 0; i < NR_DDR_BC_IP; i++) {
-		strncpy(ddr_ip_stats[i].ip_name,
+		strscpy(ddr_ip_stats[i].ip_name,
 			ddr_bc_ip_str[i], MAX_IP_NAME_LENGTH - 1);
 		ddr_ip_stats[i].bc_stats =
 		kmalloc(sizeof(struct ddr_bc_stats) * NR_DDR_FREQ, GFP_KERNEL);

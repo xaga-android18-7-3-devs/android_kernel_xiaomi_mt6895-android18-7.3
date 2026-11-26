@@ -287,14 +287,14 @@ static void mm2nd_vio_handler(void __iomem *infracfg,
 		vio_sta_num = INFRACFG_MDP_VIO_STA_NUM;
 		vio0_offset = INFRACFG_MDP_SEC_VIO0_OFFSET;
 
-		strncpy(mm_str, "INFRACFG_MDP_SEC_VIO",
+		strscpy(mm_str, "INFRACFG_MDP_SEC_VIO",
 				sizeof("INFRACFG_MDP_SEC_VIO"));
 
 	} else if (mmsys_vio) {
 		vio_sta_num = INFRACFG_MM_VIO_STA_NUM;
 		vio0_offset = INFRACFG_MM_SEC_VIO0_OFFSET;
 
-		strncpy(mm_str, "INFRACFG_MM_SEC_VIO",
+		strscpy(mm_str, "INFRACFG_MM_SEC_VIO",
 				sizeof("INFRACFG_MM_SEC_VIO"));
 
 	} else {

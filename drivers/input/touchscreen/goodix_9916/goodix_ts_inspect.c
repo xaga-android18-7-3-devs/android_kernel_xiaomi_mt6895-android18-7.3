@@ -2783,7 +2783,7 @@ static void goodix_put_test_result(struct goodix_ts_test *ts_test,
 		TS_RAWDATA_RESULT_MAX);
 	goodix_strncat(ts_test->test_info, "\n",
 		TS_RAWDATA_RESULT_MAX);
-	strncpy(info->result, ts_test->test_info, TS_RAWDATA_RESULT_MAX - 1);
+	strscpy(info->result, ts_test->test_info, TS_RAWDATA_RESULT_MAX - 1);
 
 #ifdef SAVE_IN_CSV
 	/* save result to file */
@@ -2811,7 +2811,7 @@ static int goodix_do_inspect(struct goodix_ts_core *cd, struct ts_rawdata_info *
 	ret = goodix_tptest_prepare(ts_test);
 	if (ret < 0) {
 		ts_err("Failed to prepare TP test, exit");
-		strncpy(info->result, "[FAIL]-0F-software reason\n",
+		strscpy(info->result, "[FAIL]-0F-software reason\n",
 				TS_RAWDATA_RESULT_MAX - 1);
 		goto exit_finish;
 	}
@@ -2908,7 +2908,7 @@ int goodix_get_rawdata(struct device *dev, struct ts_rawdata_info *info)
 	ret = goodix_tptest_prepare(ts_test);
 	if (ret < 0) {
 		ts_err("Failed to prepare TP test, exit");
-		strncpy(info->result, "[FAIL]-0F-software reason\n",
+		strscpy(info->result, "[FAIL]-0F-software reason\n",
 				TS_RAWDATA_RESULT_MAX - 1);
 		goto exit_finish;
 	}

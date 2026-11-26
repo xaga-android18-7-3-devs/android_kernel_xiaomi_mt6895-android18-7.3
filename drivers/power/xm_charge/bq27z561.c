@@ -1118,7 +1118,7 @@ ssize_t fg_verify_digest_store(struct device *dev, struct device_attribute *attr
 	}
 
 	memset(kbuf, 0, sizeof(kbuf));
-	strncpy(kbuf, buf, count - 1);
+	strscpy(kbuf, buf, min_t(size_t, count, sizeof(kbuf)));
 	fg_stringtohex(kbuf, random, &i);
 	if (chip->device_name == FG_BQ27Z561 || chip->device_name == FG_NFG1000A || chip->device_name == FG_NFG1000B)
 		fg_sha256_auth(chip, random, RANDOM_CHALLENGE_LEN_BQ27Z561);

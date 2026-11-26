@@ -361,7 +361,7 @@ static struct device_attribute *gt9xx_attrs[] = {
 static int tpd_i2c_detect(struct i2c_client *client,
 				struct i2c_board_info *info)
 {
-	strncpy(info->type, "mtk-tpd", sizeof(info->type));
+	strscpy(info->type, "mtk-tpd", sizeof(info->type));
 	return 0;
 }
 

@@ -270,7 +270,7 @@ static inline void __gpufreq_dump_exception(enum gpufreq_exception except_type,
 		 * log need aee dump and trigger the AEE dump.
 		 */
 		g_pending_aee.exception_type = except_type;
-		strncpy(g_pending_aee.exception_string, exception_string, 1023);
+		strscpy(g_pending_aee.exception_string, exception_string, 1023);
 		g_have_pending_aee = true;
 	}
 #else

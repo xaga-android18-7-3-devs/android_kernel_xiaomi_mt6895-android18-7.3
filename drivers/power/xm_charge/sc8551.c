@@ -824,7 +824,7 @@ static int sc8551_probe(struct i2c_client *client, const struct i2c_device_id *i
 
 	chip->irq_handle_wakelock = wakeup_source_register(chip->dev, "sc8551_irq_handle_wakelock");
 	INIT_DELAYED_WORK(&chip->irq_handle_work, sc8551_irq_handler);
-	strncpy(chip->model_name, id->name, I2C_NAME_SIZE);
+	strscpy(chip->model_name, id->name, I2C_NAME_SIZE);
 	chip->regmap = devm_regmap_init_i2c(client, &sc8551_regmap_config);
 	if (IS_ERR(chip->regmap)) {
 		sc_err("failed to allocate regmap\n");

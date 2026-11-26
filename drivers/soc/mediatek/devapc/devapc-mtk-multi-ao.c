@@ -841,11 +841,11 @@ static void devapc_extra_handler(int slave_type, const char *vio_master,
 		!strncmp(vio_master, "PCIE", 4) ||
 		!strncmp(vio_master, "others", 6) ||
 		!strncasecmp(vio_master, "UNKNOWN_MASTER", 14))
-		strncpy(dispatch_key, mtk_devapc_ctx->soc->subsys_get(
+		strscpy(dispatch_key, mtk_devapc_ctx->soc->subsys_get(
 				slave_type, vio_index, vio_addr),
 				sizeof(dispatch_key) - 1);
 	else
-		strncpy(dispatch_key, vio_master, sizeof(dispatch_key) - 1);
+		strscpy(dispatch_key, vio_master, sizeof(dispatch_key) - 1);
 
 	dispatch_key[sizeof(dispatch_key) - 1] = '\0';
 

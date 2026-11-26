@@ -100,7 +100,7 @@ static ssize_t gz_test_store(struct device *dev,
 		return n;
 	}
 
-	strncpy(tmp, buf, 1);
+	strscpy(tmp, buf, 2);
 	tmp[n - 1] = '\0';
 	c = tmp[0];
 

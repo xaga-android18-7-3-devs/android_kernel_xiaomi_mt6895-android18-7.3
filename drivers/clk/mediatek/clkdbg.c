@@ -485,7 +485,7 @@ static int clkdbg_clkop_int_ckname(int (*clkop)(struct clk *clk),
 	char *clk_name;
 	int r = 0;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -540,7 +540,7 @@ static int clkdbg_clkop_void_ckname(void (*clkop)(struct clk *clk),
 	char *ign;
 	char *clk_name;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -640,7 +640,7 @@ static void clkpvdop(void (*pvdop)(const char *), const char *clkpvdop_name,
 	char *ign;
 	char *pvd_name;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -676,7 +676,7 @@ static int clkdbg_set_parent(struct seq_file *s, void *v)
 	struct clk *parent;
 	int r;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -725,7 +725,7 @@ static int clkdbg_set_rate(struct seq_file *s, void *v)
 	unsigned long rate = 0;
 	int r;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -814,7 +814,7 @@ static int parse_reg_val_from_cmd(void __iomem **preg, unsigned long *pval)
 	char *val_str;
 	int r = 0;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -908,7 +908,7 @@ static int parse_val_from_cmd(unsigned long *pval)
 	char *val_str;
 	int r = 0;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -1256,7 +1256,7 @@ static int clkdbg_pm_runtime_enable(struct seq_file *s, void *v)
 	char *dev_name;
 	struct platform_device *pdev;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -1286,7 +1286,7 @@ static int clkdbg_pm_runtime_disable(struct seq_file *s, void *v)
 	char *dev_name;
 	struct platform_device *pdev;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -1316,7 +1316,7 @@ static int clkdbg_pm_runtime_get_sync(struct seq_file *s, void *v)
 	char *dev_name;
 	struct platform_device *pdev;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -1347,7 +1347,7 @@ static int clkdbg_pm_runtime_put_sync(struct seq_file *s, void *v)
 	char *dev_name;
 	struct platform_device *pdev;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -1381,7 +1381,7 @@ static int genpd_op(const char *gpd_op_name, struct seq_file *s)
 	int (*gpd_op)(struct generic_pm_domain *genpd);
 	int r = 0;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -1625,7 +1625,7 @@ static int clkdbg_reg_pdrv(struct seq_file *s, void *v)
 	char *ign;
 	char *pd_name;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -1646,7 +1646,7 @@ static int clkdbg_unreg_pdrv(struct seq_file *s, void *v)
 	char *ign;
 	char *pd_name;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -1710,7 +1710,7 @@ static int clkdbg_dump_power_domain_status(struct seq_file *s, void *v)
 	char *dev_name;
 	struct platform_device *pdev;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -2099,7 +2099,7 @@ static int clkdbg_show(struct seq_file *s, void *v)
 	const struct cmd_fn *cf;
 	char cmd[sizeof(last_cmd)];
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	for (cf = custom_cmds; cf != NULL && cf->cmd != NULL; cf++) {
