@@ -26,6 +26,7 @@
 #include "timesync.h"
 #include "debug.h"
 #include "custom_cmd.h"
+#include "hf_manager.h"
 
 struct transceiver_config {
 	uint8_t length;

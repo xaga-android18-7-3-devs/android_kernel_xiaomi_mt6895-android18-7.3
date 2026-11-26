@@ -87,6 +87,36 @@ static int share_mem_notify(struct share_mem *shm,
 	return ret;
 }
 
+static void share_mem_buffer_full_detect(struct share_mem *shm,
+		uint32_t curr_written)
+{
+	int ret = 0;
+	uint32_t rp = 0, wp = 0, buffer_size = 0;
+	struct share_mem_notify notify;
+
+	shm->buffer_full_written += curr_written;
+	if (shm->buffer_full_written < shm->buffer_full_threshold)
+		return;
+
+	rp = shm->base->rp;
+	wp = shm->base->wp;
+	buffer_size = shm->base->buffer_size;
+
+	shm->buffer_full_written = (wp > rp) ?
+		(wp - rp) : (buffer_size - rp + wp);
+	if (shm->buffer_full_written >= shm->buffer_full_threshold) {
+		notify.sequence = 0;
+		notify.sensor_type = SENSOR_TYPE_INVALID;
+		notify.notify_cmd = shm->buffer_full_cmd;
+		ret = share_mem_notify(shm, &notify);
+		if (ret < 0)
+			pr_err("%s buffer full notify fail %d\n",
+				shm->name, ret);
+		else
+			shm->buffer_full_written = 0;
+	}
+}
+
 int share_mem_seek(struct share_mem *shm, uint32_t write_position)
 {
 	if (!shm->base)
@@ -106,6 +136,20 @@ int share_mem_read_reset(struct share_mem *shm)
 	mutex_lock(&shm->lock);
 	shm->base->rp = 0;
 	shm->write_position = 0;
+	mutex_unlock(&shm->lock);
+	return 0;
+}
+
+int share_mem_write_reset(struct share_mem *shm)
+{
+	if (!shm->base)
+		return -EINVAL;
+
+	mutex_lock(&shm->lock);
+	shm->base->wp = 0;
+	shm->write_position = 0;
+	shm->last_write_position = 0;
+	shm->buffer_full_written = 0;
 	mutex_unlock(&shm->lock);
 	return 0;
 }
@@ -175,6 +219,69 @@ int share_mem_read(struct share_mem *shm, void *buf, uint32_t count)
 
 	mutex_lock(&shm->lock);
 	ret = share_mem_read_dram(shm, buf, count);
+	mutex_unlock(&shm->lock);
+	return ret;
+}
+
+static int share_mem_write_dram(struct share_mem *shm,
+		void *buf, uint32_t count)
+{
+	uint32_t rp = 0, wp = 0, buffer_size = 0, item_size = 0, write = 0;
+	uint8_t *src = buf, *dst = NULL;
+
+	if (!shm->item_size || count % shm->item_size)
+		return -EINVAL;
+
+	rp = shm->base->rp;
+	wp = shm->base->wp;
+	buffer_size = shm->base->buffer_size;
+	item_size = shm->base->item_size;
+	dst = (uint8_t *)shm->base + offsetof(struct share_mem_base, data);
+
+	if (item_size != shm->item_size)
+		return -EIO;
+
+	if (buffer_size < item_size)
+		return -EIO;
+
+	/* Bound firmware-supplied positions to the actual ring. */
+	if (rp >= buffer_size || wp >= buffer_size)
+		return -EIO;
+
+	/* remain 1 count */
+	while ((write < count) && ((wp + item_size) % buffer_size != rp)) {
+		memcpy_toio(dst + wp, src + write, item_size);
+		write += item_size;
+		wp += item_size;
+		wp %= buffer_size;
+	}
+
+	if (!write)
+		return 0;
+
+	/*
+	 * make sure that the data is copied before
+	 * incrementing the wp index counter
+	 */
+	smp_wmb();
+	shm->base->wp = wp;
+	shm->write_position = wp;
+
+	if (shm->buffer_full_detect)
+		share_mem_buffer_full_detect(shm, write);
+
+	return write;
+}
+
+int share_mem_write(struct share_mem *shm, void *buf, uint32_t count)
+{
+	int ret = 0;
+
+	if (!shm->base || !buf || !count)
+		return -EINVAL;
+
+	mutex_lock(&shm->lock);
+	ret = share_mem_write_dram(shm, buf, count);
 	mutex_unlock(&shm->lock);
 	return ret;
 }

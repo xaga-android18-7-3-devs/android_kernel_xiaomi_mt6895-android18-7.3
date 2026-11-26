@@ -101,7 +101,9 @@ struct share_mem_config {
 
 int share_mem_seek(struct share_mem *shm, uint32_t write_position);
 int share_mem_read_reset(struct share_mem *shm);
+int share_mem_write_reset(struct share_mem *shm);
 int share_mem_read(struct share_mem *shm, void *buf, uint32_t count);
+int share_mem_write(struct share_mem *shm, void *buf, uint32_t count);
 int share_mem_flush(struct share_mem *shm, struct share_mem_notify *notify);
 int share_mem_init(struct share_mem *shm, struct share_mem_config *cfg);
 int share_mem_config(void);
