@@ -79,7 +79,7 @@ struct sync_timeline {
 
 static inline struct sync_timeline *fence_parent(struct dma_fence *dma_fence)
 {
-	return container_of(dma_fence->lock, struct sync_timeline, lock);
+	return container_of(dma_fence->extern_lock, struct sync_timeline, lock);
 }
 
 /**
@@ -170,12 +170,12 @@ static void timeline_fence_release(struct dma_fence *dma_fence)
 	if (pt != NULL && !list_empty(&pt->link)) {
 		unsigned long flags;
 
-		spin_lock_irqsave(dma_fence->lock, flags);
+		dma_fence_lock_irqsave(dma_fence, flags);
 		if (!list_empty(&pt->link)) {
 			list_del(&pt->link);
 			rb_erase(&pt->node, &parent->pt_tree);
 		}
-		spin_unlock_irqrestore(dma_fence->lock, flags);
+		dma_fence_unlock_irqrestore(dma_fence, flags);
 	}
 
 	sync_timeline_put(parent);
@@ -186,27 +186,12 @@ static bool timeline_fence_signaled(struct dma_fence *dma_fence)
 {
 	struct sync_timeline *parent = fence_parent(dma_fence);
 
-	return !__dma_fence_is_later(dma_fence->seqno,
-		parent->value, dma_fence->ops);
+	return !__dma_fence_is_later(dma_fence, dma_fence->seqno, parent->value);
 }
 
 static bool timeline_fence_enable_signaling(struct dma_fence *dma_fence)
 {
 	return true;
-}
-
-static void timeline_fence_value_str(struct dma_fence *dma_fence,
-				    char *str, int size)
-{
-	snprintf(str, size, "%d", dma_fence->seqno);
-}
-
-static void timeline_fence_timeline_value_str(struct dma_fence *dma_fence,
-					     char *str, int size)
-{
-	struct sync_timeline *parent = fence_parent(dma_fence);
-
-	snprintf(str, size, "%d", parent->value);
 }
 
 static const struct dma_fence_ops timeline_dma_fence_ops = {
@@ -216,8 +201,6 @@ static const struct dma_fence_ops timeline_dma_fence_ops = {
 	.signaled = timeline_fence_signaled,
 	.wait = dma_fence_default_wait,
 	.release = timeline_fence_release,
-	.fence_value_str = timeline_fence_value_str,
-	.timeline_value_str = timeline_fence_timeline_value_str,
 };
 
 /**

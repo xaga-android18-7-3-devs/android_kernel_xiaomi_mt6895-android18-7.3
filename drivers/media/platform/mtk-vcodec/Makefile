@@ -80,6 +80,12 @@ ifeq ($(CONFIG_VIDEO_MEDIATEK_VCODEC_V2),y)
 			$(mtk-vcodec-enc-m) $(mtk-vcodec-enc-y)
 endif
 
+# The vendor code prints dma_addr_t/u64 with %x throughout and was never
+# format-clean; the 5.10 tree suppressed -Wformat for everything with
+# clang (scripts/Makefile.extrawarn), so the same diagnostics were never
+# visible there.  Suppress it here rather than tree-wide; the format
+# strings still want a cleanup of their own.
+subdir-ccflags-y += -Wno-format
 subdir-ccflags-y += -Wno-error
 ccflags-y += -I$(srctree)/drivers/media/platform/mtk-vcu
 ccflags-y += -I$(srctree)/drivers/media/platform/mtk-vcodec
