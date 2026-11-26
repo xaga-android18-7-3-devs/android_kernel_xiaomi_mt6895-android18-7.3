@@ -850,8 +850,7 @@ static int et7480_chg_init_chgdev(struct et7480_priv *ddata)
 }
 #endif
 
-static int et7480_probe(struct i2c_client *i2c,
-			 const struct i2c_device_id *id)
+static int et7480_probe(struct i2c_client *i2c)
 {
 	struct et7480_priv *et_priv;
 	int rc = 0;
@@ -982,13 +981,13 @@ err_data:
 	return rc;
 }
 
-static int et7480_remove(struct i2c_client *i2c)
+static void et7480_remove(struct i2c_client *i2c)
 {
 	struct et7480_priv *et_priv =
 			(struct et7480_priv *)i2c_get_clientdata(i2c);
 
 	if (!et_priv)
-		return -EINVAL;
+		return;
 
 	et7480_usbc_update_settings(et_priv, 0x18, 0x98);
 #if 0
@@ -1002,8 +1001,6 @@ static int et7480_remove(struct i2c_client *i2c)
 #endif
 	mutex_destroy(&et_priv->notification_lock);
 	dev_set_drvdata(&i2c->dev, NULL);
-
-	return 0;
 }
 
 static const struct of_device_id et7480_i2c_dt_match[] = {

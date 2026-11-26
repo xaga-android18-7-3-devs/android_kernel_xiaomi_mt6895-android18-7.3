@@ -128,7 +128,6 @@ struct usb_priv *g_usbc_priv = NULL;
 struct usb_priv {
 	struct device *dev;
 	struct notifier_block psy_nb;
-	struct tcpc_device *tcpc_dev;
 };
 #endif
 
@@ -279,78 +278,13 @@ static void add_headset_event(u32 event_index, u32 event_offset);
 /* global function declaration */
 
 #ifdef USB_3_5_UNSUPPORT
-static int analog_usb_typec_event_changed(struct notifier_block *nb,
-					unsigned long evt, void *ptr)
-{
-	int ret = 0;
-	struct tcp_notify *noti = ptr;
-	struct usb_priv *usbc_priv = container_of(nb, struct usb_priv, psy_nb);
-
-	if (NULL == noti) {
-		pr_err("%s:data is NULL. \n", __func__);
-		return 0;
-	}
-
-	if (!usbc_priv || (usbc_priv != g_usbc_priv))
-		return -EINVAL;
-
-	pr_info("%s:USB change event received, evt %d, expected %d, ole state %d, new state %d\n",
-		__func__, evt, TCP_NOTIFY_TYPEC_STATE, noti->typec_state.old_state, noti->typec_state.new_state);
-	switch (evt) {
-	case TCP_NOTIFY_TYPEC_STATE:
-		if (noti->typec_state.old_state == TYPEC_UNATTACHED &&
-			noti->typec_state.new_state == TYPEC_ATTACHED_AUDIO) {
-			/* Audio Plug in */
-			snd_soc_jack_report(&g_usb_3_5_jack, (SND_JACK_HEADSET | SND_JACK_VIDEOOUT),
-			(SND_JACK_HEADSET | SND_JACK_VIDEOOUT));
-		} else if (noti->typec_state.old_state == TYPEC_ATTACHED_AUDIO &&
-			noti->typec_state.new_state == TYPEC_UNATTACHED) {
-			/* Audio Plug out */
-			snd_soc_jack_report(&g_usb_3_5_jack, 0, (SND_JACK_HEADSET | SND_JACK_VIDEOOUT));
-		}
-		break;
-	}
-
-	return ret;
-}
-
 static int analog_usb_typec_event_setup(struct platform_device *platform_device)
 {
-	int rc = 0;
-
-	if (NULL != g_usbc_priv) {
-		pr_info("%s: had done! \n", __func__);
-		return 0;
-	}
-
-	g_usbc_priv = devm_kzalloc(&platform_device->dev, sizeof(*g_usbc_priv),
-				GFP_KERNEL);
-	if (!g_usbc_priv)
-		return -ENOMEM;
-
-	g_usbc_priv->dev = &platform_device->dev;
-
-	g_usbc_priv->tcpc_dev = tcpc_dev_get_by_name("type_c_port0");
-	if (!g_usbc_priv->tcpc_dev) {
-		rc = -EPROBE_DEFER;
-		pr_err("%s get tcpc device type_c_port0 fail \n", __func__);
-		goto err_data;
-	}
-
-	/* register tcpc_event */
-	g_usbc_priv->psy_nb.notifier_call = analog_usb_typec_event_changed;
-	g_usbc_priv->psy_nb.priority = 0;
-	rc = register_tcp_dev_notifier(g_usbc_priv->tcpc_dev, &g_usbc_priv->psy_nb, TCP_NOTIFY_TYPE_USB);
-	if (rc)
-	{
-		pr_err("%s: register_tcp_dev_notifier failed\n", __func__);
-	}
-
+	/* xaga: the downstream tcpc stack is not ported, so there is no USB-C
+	 * analog-headset notifier to register. The jack itself is still created
+	 * by the card init, it simply never reports a plug event.
+	 */
 	return 0;
-
-err_data:
-	devm_kfree(&platform_device->dev, g_usbc_priv);
-	return rc;
 }
 #endif // USB_3_5_UNSUPPORT
 

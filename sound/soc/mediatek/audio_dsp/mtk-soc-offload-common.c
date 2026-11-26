@@ -18,8 +18,6 @@
 #include <audio_task_manager.h>
 #include <audio_ipi_dma.h>
 
-#include <trace/hooks/vendor_hooks.h>
-#include <trace/hooks/snd_compr.h>
 
 /*
  * Variable Definition
@@ -316,6 +314,11 @@ static int mtk_compr_offload_open(struct snd_soc_component *component,
 			 NULL);
 	offload_stream = stream;
 
+	/* 7.3 dropped the android_vh_snd_compr vendor hook; the upstream
+	 * helper does the same thing for this one offload substream.
+	 */
+	snd_compr_use_pause_in_draining(stream);
+
 	if (dsp == NULL) {
 		dsp = (struct mtk_base_dsp *)get_dsp_base();
 		pr_debug("get_dsp_base again\n");
@@ -356,29 +359,15 @@ static int mtk_compr_offload_open(struct snd_soc_component *component,
 	return 0;
 }
 
-static void mtk_compr_use_pause_in_drain(void *ignore, bool *use_pause_in_drain,
-					 bool *leave_draining_state)
-{
-	*use_pause_in_drain = true;
-	*leave_draining_state = true;
-	pr_info("%s\n", __func__);
-}
-
 static int mtk_afe_dloffload_probe(struct snd_soc_component *component)
 {
 	int ret = 0;
-	int ret_vh = 0;
 
 	ret = snd_soc_add_component_controls(component,
 					     Audio_snd_dloffload_controls,
 					     ARRAY_SIZE(Audio_snd_dloffload_controls));
 	if (ret)
 		pr_info("%s add_component err ret = %d\n", __func__, ret);
-
-	ret_vh = register_trace_android_vh_snd_compr_use_pause_in_drain(
-				mtk_compr_use_pause_in_drain, NULL);
-	if (ret_vh)
-		pr_info("%s register vh err %d\n", __func__, ret_vh);
 
 	return ret;
 }
@@ -769,7 +758,7 @@ static int mtk_compr_send_query_tstamp(void)
 
 static int mtk_compr_offload_pointer(struct snd_soc_component *component,
 				     struct snd_compr_stream *stream,
-				     struct snd_compr_tstamp *tstamp)
+				     struct snd_compr_tstamp64 *tstamp)
 {
 	int ret = 0;
 	int data = 0;
@@ -996,7 +985,7 @@ static struct snd_compress_ops mtk_offload_compr_ops = {
 
 static const struct snd_soc_component_driver mtk_dloffload_soc_platform = {
 	.compress_ops        = &mtk_offload_compr_ops,
-	.pcm_construct    = mtk_asoc_dloffload_new,
+	.pcm_new          = mtk_asoc_dloffload_new,
 	.probe      = mtk_afe_dloffload_probe,
 };
 
