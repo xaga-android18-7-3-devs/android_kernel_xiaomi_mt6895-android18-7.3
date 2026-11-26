@@ -18,6 +18,7 @@
 #include <linux/timer.h>
 #include <linux/fs.h>
 #include <linux/netdevice.h>
+#include <net/gro.h>
 #include <linux/ip.h>
 #include <linux/random.h>
 #include <linux/platform_device.h>
@@ -222,9 +223,7 @@ static inline int my_skb_gro_receive(struct sk_buff *p, struct sk_buff *skb)
 
 		pinfo->nr_frags = nr_frags + 1 + skbinfo->nr_frags;
 
-		__skb_frag_set_page(frag, page);
-		skb_frag_off_set(frag, first_offset);
-		skb_frag_size_set(frag, first_size);
+		skb_frag_fill_page_desc(frag, page, first_offset, first_size);
 
 		memcpy(frag + 1, skbinfo->frags, sizeof(*frag) * skbinfo->nr_frags);
 		/* We dont need to clear skbinfo->nr_frags here */
@@ -895,7 +894,7 @@ static void dpmaif_clear_traffic_data(unsigned char hif_id)
 static void dpmaif_traffic_monitor_func(struct timer_list *t)
 {
 	struct hif_dpmaif_ctrl *hif_ctrl =
-			from_timer(hif_ctrl, t, traffic_monitor);
+			timer_container_of(hif_ctrl, t, traffic_monitor);
 
 	struct ccci_hif_traffic *tinfo = &hif_ctrl->traffic_info;
 	unsigned long q_rx_rem_nsec[DPMAIF_RXQ_NUM] = {0};
@@ -2945,8 +2944,8 @@ static int dpmaif_txq_init(struct dpmaif_tx_queue *txq)
 
 	init_waitqueue_head(&txq->tx_done_wait);
 	atomic_set(&txq->txq_done, 0);
-	hrtimer_init(&txq->tx_done_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	txq->tx_done_timer.function = tx_done_action;
+	hrtimer_setup(&txq->tx_done_timer, tx_done_action,
+		CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	txq->tx_done_thread = NULL;
 
 	spin_lock_init(&txq->tx_lock);
@@ -3604,7 +3603,7 @@ static int dpmaif_stop(unsigned char hif_id)
 	/* rx rx clear */
 	dpmaif_stop_rx_sw(hif_id);
 	/* stop debug mechnism */
-	del_timer(&dpmaif_ctrl->traffic_monitor);
+	timer_delete(&dpmaif_ctrl->traffic_monitor);
 
 	/* 3. todo: reset IP */
 	/* CG set */

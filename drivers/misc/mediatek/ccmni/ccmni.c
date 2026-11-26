@@ -28,24 +28,25 @@
 #include <linux/tcp.h>
 #include <linux/ipv6.h>
 #include <net/ipv6.h>
+#include <linux/if_arp.h>
 #include <net/sch_generic.h>
 #include <linux/skbuff.h>
 #include <linux/module.h>
 #include <linux/timer.h>
 #include <linux/version.h>
 #include <linux/sockios.h>
+#include <linux/sysctl.h>
 #include <linux/device.h>
 #include <linux/debugfs.h>
 #include <linux/preempt.h>
 #include <linux/stacktrace.h>
+#include <net/gro.h>
 #include "ccmni.h"
 #include "ccci_debug.h"
 #include "rps_perf.h"
 #if defined(CCMNI_MET_DEBUG)
 #include <mt-plat/met_drv.h>
 #endif
-
-#include <trace/hooks/ipv6.h>
 
 struct ccmni_ctl_block *ccmni_ctl_blk[MAX_MD_NUM];
 
@@ -78,19 +79,10 @@ static struct ctl_table tcp_pacing_table[] = {
 	},
 	{}
 };
-static struct ctl_table tcp_pacing_sysctl_root[] = {
-	{
-		.procname	= "net",
-		.mode		= 0555,
-		.child		= tcp_pacing_table,
-	},
-	{}
-};
-
 static struct ctl_table_header *sysctl_header;
 static int register_tcp_pacing_sysctl(void)
 {
-	sysctl_header = register_sysctl_table(tcp_pacing_sysctl_root);
+	sysctl_header = register_sysctl("net", tcp_pacing_table);
 	if (sysctl_header == NULL) {
 		pr_info("CCCI:CCMNI:register tcp_pacing failed\n");
 		return -1;
@@ -242,10 +234,7 @@ static inline int arp_reply(int md_id, struct net_device *dev,
 	skb_reset_network_header(new_skb);
 	new_skb->protocol = htons(ETH_P_ARP);
 
-	if (!in_interrupt())
-		netif_rx_ni(new_skb);
-	else
-		netif_rx(new_skb);
+	netif_rx(new_skb);
 
 	dev->stats.tx_packets++;
 	dev->stats.tx_bytes += skb->len;
@@ -306,10 +295,10 @@ static inline void napi_gro_list_flush(struct ccmni_instance *ccmni)
 
 	napi = ccmni->napi;
 	napi_gro_flush(napi, false);
-	if (napi->rx_count) {
-		netif_receive_skb_list(&napi->rx_list);
-		INIT_LIST_HEAD(&napi->rx_list);
-		napi->rx_count = 0;
+	if (napi->gro.rx_count) {
+		netif_receive_skb_list(&napi->gro.rx_list);
+		INIT_LIST_HEAD(&napi->gro.rx_list);
+		napi->gro.rx_count = 0;
 	}
 }
 
@@ -425,10 +414,7 @@ static inline int ccmni_forward_rx(struct ccmni_instance *ccmni,
 			skb->ip_summed = CHECKSUM_NONE;
 			skb_set_mac_header(skb, -ETH_HLEN);
 
-			if (!in_interrupt())
-				netif_rx_ni(skb);
-			else
-				netif_rx(skb);
+			netif_rx(skb);
 			return NETDEV_TX_OK;
 		}
 	}
@@ -1147,12 +1133,12 @@ static inline int ccmni_inst_init(int md_id, struct ccmni_instance *ccmni,
 		//ccmni->timer->function = ccmni_napi_poll_timeout;
 		//ccmni->timer->data = (unsigned long)ccmni;
 		timer_setup(ccmni->timer, ccmni_napi_poll_timeout, 0);
-		netif_napi_add(dev, ccmni->napi, ccmni_napi_poll,
+		netif_napi_add_weight(dev, ccmni->napi, ccmni_napi_poll,
 			ctlb->ccci_ops->napi_poll_weigh);
 	}
 #ifdef ENABLE_WQ_GRO
 	if (dev)
-		netif_napi_add(dev, ccmni->napi, ccmni_napi_poll,
+		netif_napi_add_weight(dev, ccmni->napi, ccmni_napi_poll,
 			ctlb->ccci_ops->napi_poll_weigh);
 #endif
 
@@ -1212,7 +1198,7 @@ static inline void ccmni_dev_init(int md_id, struct net_device *dev)
 	dev->addr_len = 0;        /* hasn't ethernet header */
 	dev->priv_destructor = free_netdev;
 	dev->netdev_ops = &ccmni_netdev_ops;
-	random_ether_addr((u8 *) dev->dev_addr);
+	eth_random_addr((u8 *) dev->dev_addr);
 }
 
 #ifdef CCCI_CCMNI_MODULE
@@ -1223,17 +1209,6 @@ const struct header_ops ccmni_eth_header_ops ____cacheline_aligned = {
 	.cache_update	= eth_header_cache_update,
 };
 #endif
-
-/* vendor hook callback function
- * used to disable auto generate ipv6 link-local address for ccmni device
- */
-static void mtk_dis_ipv6_lla(void *ignore, struct net_device *dev, bool *ret)
-{
-	if (!strncmp(dev->name, "ccmni", 5))
-		*ret = true;
-	else
-		*ret = false;
-}
 
 static int ccmni_init(int md_id, struct ccmni_ccci_ops *ccci_info)
 {
@@ -1279,12 +1254,6 @@ static int ccmni_init(int md_id, struct ccmni_ccci_ops *ccci_info)
 	ccmni_ctl_blk[md_id] = ctlb;
 
 	memcpy(ctlb->ccci_ops, ccci_info, sizeof(struct ccmni_ccci_ops));
-
-	ret = register_trace_android_vh_ipv6_gen_linklocal_addr(mtk_dis_ipv6_lla, NULL);
-	if (ret) {
-		pr_debug("register mtk_dis_ipv6_lla failed, ret: %d\n", ret);
-		goto alloc_mem_fail;
-	}
 
 	for (i = 0; i < ctlb->ccci_ops->ccmni_num; i++) {
 		/* allocate netdev */
@@ -1574,13 +1543,10 @@ static int ccmni_rx_callback(int md_id, int ccmni_idx, struct sk_buff *skb,
 			spin_unlock_bh(ccmni->spinlock);
 			preempt_enable();
 		} else {
-			netif_rx_ni(skb);
+			netif_rx(skb);
 		}
 #else
-		if (!in_interrupt())
-			netif_rx_ni(skb);
-		else
-			netif_rx(skb);
+		netif_rx(skb);
 #endif
 	}
 	dev->stats.rx_packets++;
@@ -1834,7 +1800,7 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 		 * packets is count by qdisc in net device layer
 		 */
 		CCMNI_INF_MSG(md_id,
-			"%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%d,%lld), txq_len=(%d,%d), tx_drop=(%ld,%d,%d), rx_drop=(%ld,%ld), tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx,0x%lx)\n",
+			"%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%d,%lld), txq_len=(%d,%d), tx_drop=(%ld,%d,%d), rx_drop=%ld, tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx,0x%lx)\n",
 				  dev->name,
 				  atomic_read(&ccmni->usage),
 				  atomic_read(&ccmni_tmp->usage),
@@ -1848,13 +1814,12 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 			      dev->stats.tx_dropped, qdisc->qstats.drops,
 				  ack_qdisc->qstats.drops,
 			      dev->stats.rx_dropped,
-				  atomic_long_read(&dev->rx_dropped),
 			      ccmni->tx_busy_cnt[0], ccmni->tx_busy_cnt[1],
 			      dev->state, dev->flags, dev_queue->state,
 				  ack_queue->state);
 	} else
 		CCMNI_INF_MSG(md_id,
-			"%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%ld), txq_len=%d, tx_drop=(%ld,%d), rx_drop=(%ld,%ld), tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx)\n",
+			"%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%ld), txq_len=%d, tx_drop=(%ld,%d), rx_drop=%ld, tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx)\n",
 			      dev->name, atomic_read(&ccmni->usage),
 				  atomic_read(&ccmni_tmp->usage),
 						(ccmni->md_id + 1),
@@ -1864,7 +1829,6 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 			      dev->qdisc->q.qlen, dev->stats.tx_dropped,
 				  dev->qdisc->qstats.drops,
 			      dev->stats.rx_dropped,
-				  atomic_long_read(&dev->rx_dropped),
 				  ccmni->tx_busy_cnt[0],
 			      ccmni->tx_busy_cnt[1], dev->state, dev->flags,
 				  dev_queue->state);

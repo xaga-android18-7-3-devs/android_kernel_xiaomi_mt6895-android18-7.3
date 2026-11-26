@@ -491,7 +491,7 @@ void md_cd_traffic_monitor_func(struct timer_list *t)
 {
 	int i;
 	//struct md_cd_ctrl *md_ctrl = (struct md_cd_ctrl *)data;
-	struct md_cd_ctrl *md_ctrl = from_timer(md_ctrl, t, traffic_monitor);
+	struct md_cd_ctrl *md_ctrl = timer_container_of(md_ctrl, t, traffic_monitor);
 
 	struct ccci_hif_traffic *tinfo = &md_ctrl->traffic_info;
 	unsigned long q_rx_rem_nsec[CLDMA_RXQ_NUM] = {0};
@@ -1783,7 +1783,7 @@ static void cldma_irq_work_cb(struct md_cd_ctrl *md_ctrl)
 					md_ctrl->txq[i].timeout_end
 					= local_clock();
 					ret =
-					del_timer(
+					timer_delete(
 					&md_ctrl->txq[i].timeout_timer);
 					CCCI_DEBUG_LOG(md_ctrl->md_id, TAG,
 						"qno%d del_timer %d ptr=0x%p\n",
@@ -1934,7 +1934,7 @@ static int cldma_stop(unsigned char hif_id)
 	/* stop timer */
 #ifdef ENABLE_CLDMA_TIMER
 	for (qno = 0; qno < CLDMA_TXQ_NUM; qno++)
-		del_timer(&md_ctrl->txq[qno].timeout_timer);
+		timer_delete(&md_ctrl->txq[qno].timeout_timer);
 #endif
 
 	spin_unlock_irqrestore(&md_ctrl->cldma_timeout_lock,
@@ -2939,7 +2939,7 @@ static struct ccci_hif_ops ccci_hif_cldma_ops = {
 
 };
 
-static int ccci_cldma_syssuspend(void)
+static int ccci_cldma_syssuspend(void *data)
 {
 	if (cldma_ctrl->cldma_plat_ops.syssuspend)
 		return cldma_ctrl->cldma_plat_ops.syssuspend(0);
@@ -2947,15 +2947,19 @@ static int ccci_cldma_syssuspend(void)
 	return 0;
 }
 
-static void ccci_cldma_sysresume(void)
+static void ccci_cldma_sysresume(void *data)
 {
 	if (cldma_ctrl->cldma_plat_ops.sysresume)
 		cldma_ctrl->cldma_plat_ops.sysresume(0);
 }
 
-static struct syscore_ops ccci_cldma_sysops = {
+static const struct syscore_ops ccci_cldma_sysops = {
 	.suspend = ccci_cldma_syssuspend,
 	.resume = ccci_cldma_sysresume,
+};
+
+static struct syscore ccci_cldma_syscore = {
+	.ops = &ccci_cldma_sysops,
 };
 
 static int ccci_cldma_set_plat_ops(void)
@@ -3108,7 +3112,7 @@ static int ccci_cldma_hif_init(struct platform_device *pdev,
 	md_ctrl->tx_busy_warn_cnt = 0;
 
 	/* register SYS CORE suspend resume call back */
-	register_syscore_ops(&ccci_cldma_sysops);
+	register_syscore(&ccci_cldma_syscore);
 
 	ccci_hif_register(CLDMA_HIF_ID, (void *)cldma_ctrl,
 		&ccci_hif_cldma_ops);

@@ -304,7 +304,7 @@ static void mdee_dumper_info_dump_v1(struct ccci_fsm_ee *mdee)
 		db_opt |= (unsigned int)DB_OPT_FTRACE;
 		break;
 	case MD_EE_CASE_WDT:
-		strncpy(ex_info, "\n[Others] MD watchdog timeout interrupt\n",
+		strscpy(ex_info, "\n[Others] MD watchdog timeout interrupt\n",
 			EE_BUF_LEN);
 		break;
 	default:

@@ -90,10 +90,19 @@ static struct attribute *ccci_default_attrs[] = {
 	NULL
 };
 
+static const struct attribute_group ccci_group = {
+	.attrs = ccci_default_attrs,
+};
+
+static const struct attribute_group *ccci_groups[] = {
+	&ccci_group,
+	NULL
+};
+
 static struct kobj_type fsm_ktype = {
 	.release = fsm_obj_release,
 	.sysfs_ops = &fsm_sysfs_ops,
-	.default_attrs = ccci_default_attrs
+	.default_groups = ccci_groups
 };
 
 int fsm_sys_init(void)

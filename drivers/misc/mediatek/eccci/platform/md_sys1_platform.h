@@ -90,8 +90,8 @@ enum {
 
 
 /* ADD_SYS_CORE */
-int ccci_modem_syssuspend(void);
-void ccci_modem_sysresume(void);
+int ccci_modem_syssuspend(void *data);
+void ccci_modem_sysresume(void *data);
 void md_dump_register_6873(unsigned int md_index);
 
 extern void ccci_mem_dump(int md_id, void *start_addr, int len);

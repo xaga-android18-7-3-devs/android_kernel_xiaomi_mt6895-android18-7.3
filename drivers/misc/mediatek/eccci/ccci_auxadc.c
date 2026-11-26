@@ -15,6 +15,9 @@
 #include "ccci_core.h"
 #include "ccci_debug.h"
 
+/* iio consumer API lives in a symbol namespace since 6.3 */
+MODULE_IMPORT_NS("IIO_CONSUMER");
+
 #define TAG "ccci_adc"
 
 static struct device *md_adc_pdev;

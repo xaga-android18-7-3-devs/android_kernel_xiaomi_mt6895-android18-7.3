@@ -1257,7 +1257,7 @@ static void ccci_modem_restore_reg(struct ccci_modem *md)
 	ccci_hif_resume(md->index, md->hif_flag);
 }
 
-int ccci_modem_syssuspend(void)
+int ccci_modem_syssuspend(void *data)
 {
 	struct ccci_modem *md;
 
@@ -1268,7 +1268,7 @@ int ccci_modem_syssuspend(void)
 	return 0;
 }
 
-void ccci_modem_sysresume(void)
+void ccci_modem_sysresume(void *data)
 {
 	struct ccci_modem *md;
 
@@ -1279,9 +1279,13 @@ void ccci_modem_sysresume(void)
 }
 
 
-static struct syscore_ops ccci_modem_sysops = {
+static const struct syscore_ops ccci_modem_sysops = {
 	.suspend = ccci_modem_syssuspend,
 	.resume = ccci_modem_sysresume,
+};
+
+static struct syscore ccci_modem_syscore = {
+	.ops = &ccci_modem_sysops,
 };
 
 static u64 cldma_dmamask = DMA_BIT_MASK(36);
@@ -1363,7 +1367,7 @@ int ccci_modem_init_common(struct platform_device *plat_dev,
 	//	return ret;
 	//}
 	/* register SYS CORE suspend resume call back */
-	register_syscore_ops(&ccci_modem_sysops);
+	register_syscore(&ccci_modem_syscore);
 
 	/* add sysfs entries */
 	md_cd_sysfs_init(md);
