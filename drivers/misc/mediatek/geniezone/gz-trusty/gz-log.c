@@ -24,6 +24,7 @@
 #include <gz-trusty/smcall.h>
 #include <gz-trusty/trusty.h>
 #include <linux/notifier.h>
+#include <linux/panic_notifier.h>
 #include <linux/slab.h>
 #include <linux/mm.h>
 #include <linux/module.h>

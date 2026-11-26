@@ -807,7 +807,7 @@ static int trusty_nop_thread_create(struct trusty_state *s)
 			ret = PTR_ERR(ts);
 			goto err_thread_create;
 		}
-		set_user_nice(ts, PRIO_TO_NICE(MAX_USER_RT_PRIO) + 1);
+		set_user_nice(ts, PRIO_TO_NICE(MAX_RT_PRIO) + 1);
 		kthread_bind(ts, cpu);
 
 		wake_up_process(ts);

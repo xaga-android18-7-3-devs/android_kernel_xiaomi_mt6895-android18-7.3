@@ -20,6 +20,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/sched/clock.h>
 #include <linux/export.h>
 #include <dt-bindings/memory/mtk-memory-port.h>
@@ -4176,7 +4177,8 @@ static int m4u_debug_init(struct mtk_m4u_data *data)
 	return 0;
 }
 
-static int iova_size_cmp(void *priv, struct list_head *a, struct list_head *b)
+static int iova_size_cmp(void *priv, const struct list_head *a,
+			 const struct list_head *b)
 {
 	struct iova_count_info *ia, *ib;
 
