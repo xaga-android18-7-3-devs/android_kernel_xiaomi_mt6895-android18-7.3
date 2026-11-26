@@ -407,7 +407,7 @@ static struct i2c_driver ak7314_i2c_driver = {
 		.pm = &ak7314_pm_ops,
 		.of_match_table = ak7314_of_table,
 	},
-	.probe_new  = ak7314_probe,
+	.probe      = ak7314_probe,
 	.remove = ak7314_remove,
 	.id_table = ak7314_id_table,
 };

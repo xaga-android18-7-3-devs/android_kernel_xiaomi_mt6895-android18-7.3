@@ -71,8 +71,12 @@ static void *vb2_dc_vaddr(void *buf_priv)
 {
 	struct vb2_dc_buf *buf = buf_priv;
 
-	if (!buf->vaddr && buf->db_attach)
-		buf->vaddr = dma_buf_vmap(buf->db_attach->dmabuf);
+	if (!buf->vaddr && buf->db_attach) {
+		struct iosys_map map;
+
+		if (!dma_buf_vmap_unlocked(buf->db_attach->dmabuf, &map))
+			buf->vaddr = map.vaddr;
+	}
 
 	return buf->vaddr;
 }
@@ -195,7 +199,7 @@ static int vb2_dc_mmap(void *buf_priv, struct vm_area_struct *vma)
 		return ret;
 	}
 
-	vma->vm_flags		|= VM_DONTEXPAND | VM_DONTDUMP;
+	vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
 	vma->vm_private_data	= &buf->handler;
 	vma->vm_ops		= &vb2_common_vm_ops;
 
@@ -280,16 +284,11 @@ static struct sg_table *vb2_dc_dmabuf_ops_map(
 	struct dma_buf_attachment *db_attach, enum dma_data_direction dma_dir)
 {
 	struct vb2_dc_attachment *attach = db_attach->priv;
-	/* stealing dmabuf mutex to serialize map/unmap operations */
-	struct mutex *lock = &db_attach->dmabuf->lock;
 	struct sg_table *sgt;
-
-	mutex_lock(lock);
 
 	sgt = &attach->sgt;
 	/* return previously mapped sg table */
 	if (attach->dma_dir == dma_dir) {
-		mutex_unlock(lock);
 		return sgt;
 	}
 
@@ -305,13 +304,10 @@ static struct sg_table *vb2_dc_dmabuf_ops_map(
 				dma_dir);
 	if (!sgt->nents) {
 		pr_info("failed to map scatterlist\n");
-		mutex_unlock(lock);
 		return ERR_PTR(-EIO);
 	}
 
 	attach->dma_dir = dma_dir;
-
-	mutex_unlock(lock);
 
 	return sgt;
 }
@@ -328,12 +324,13 @@ static void vb2_dc_dmabuf_ops_release(struct dma_buf *dbuf)
 	vb2_dc_put(dbuf->priv);
 }
 
-
-static void *vb2_dc_dmabuf_ops_vmap(struct dma_buf *dbuf)
+static int vb2_dc_dmabuf_ops_vmap(struct dma_buf *dbuf, struct iosys_map *map)
 {
 	struct vb2_dc_buf *buf = dbuf->priv;
 
-	return buf->vaddr;
+	iosys_map_set_vaddr(map, buf->vaddr);
+
+	return 0;
 }
 
 static int vb2_dc_dmabuf_ops_mmap(struct dma_buf *dbuf,
@@ -654,7 +651,9 @@ void vb2_dc_unmap_dmabuf(void *mem_priv)
 	}
 
 	if (buf->vaddr) {
-		dma_buf_vunmap(buf->db_attach->dmabuf, buf->vaddr);
+		struct iosys_map map = IOSYS_MAP_INIT_VADDR(buf->vaddr);
+
+		dma_buf_vunmap_unlocked(buf->db_attach->dmabuf, &map);
 		buf->vaddr = NULL;
 	}
 	dma_buf_unmap_attachment(buf->db_attach, sgt, buf->dma_dir);
@@ -712,12 +711,46 @@ void *vb2_dc_attach_dmabuf(struct device *dev, struct dma_buf *dbuf,
 /*       DMA CONTIG exported functions       */
 /*********************************************/
 
+/*
+ * ACK android18-7.3: vb2_mem_ops callbacks now receive the buffer, and
+ * the queue carries the DMA attributes/direction.  Keep the vendor
+ * helpers and adapt them here.
+ */
+static void *vb2_dc_alloc_vb(struct vb2_buffer *vb, struct device *dev,
+		   unsigned long size)
+{
+	return vb2_dc_alloc(dev, vb->vb2_queue->dma_attrs, size,
+		   vb->vb2_queue->dma_dir, vb->vb2_queue->gfp_flags);
+}
+
+static struct dma_buf *vb2_dc_get_dmabuf_vb(struct vb2_buffer *vb, void *buf_priv,
+			      unsigned long flags)
+{
+	return vb2_dc_get_dmabuf(buf_priv, flags);
+}
+
+static void *vb2_dc_cookie_vb(struct vb2_buffer *vb, void *buf_priv)
+{
+	return vb2_dc_cookie(buf_priv);
+}
+
+static void *vb2_dc_vaddr_vb(struct vb2_buffer *vb, void *buf_priv)
+{
+	return vb2_dc_vaddr(buf_priv);
+}
+
+static void *vb2_dc_attach_dmabuf_vb(struct vb2_buffer *vb, struct device *dev,
+		    struct dma_buf *dbuf, unsigned long size)
+{
+	return vb2_dc_attach_dmabuf(dev, dbuf, size, vb->vb2_queue->dma_dir);
+}
+
 const struct vb2_mem_ops vb2_dpe_dma_contig_memops = {
-	.alloc		= vb2_dc_alloc,
+	.alloc		= vb2_dc_alloc_vb,
 	.put		= vb2_dc_put,
-	.get_dmabuf	= vb2_dc_get_dmabuf,
-	.cookie		= vb2_dc_cookie,
-	.vaddr		= vb2_dc_vaddr,
+	.get_dmabuf	= vb2_dc_get_dmabuf_vb,
+	.cookie		= vb2_dc_cookie_vb,
+	.vaddr		= vb2_dc_vaddr_vb,
 	//.mmap		= vb2_dc_mmap,
 	//.get_userptr	= vb2_dc_get_userptr,
 	//.put_userptr	= vb2_dc_put_userptr,
@@ -725,7 +758,7 @@ const struct vb2_mem_ops vb2_dpe_dma_contig_memops = {
 	.finish		= vb2_dc_finish,
 	.map_dmabuf	= vb2_dc_map_dmabuf,
 	.unmap_dmabuf	= vb2_dc_unmap_dmabuf,
-	.attach_dmabuf	= vb2_dc_attach_dmabuf,
+	.attach_dmabuf	= vb2_dc_attach_dmabuf_vb,
 	.detach_dmabuf	= vb2_dc_detach_dmabuf,
 	.num_users	= vb2_dc_num_users,
 };
@@ -763,7 +796,7 @@ int vb2_dpe_dma_contig_set_max_seg_size(struct device *dev, unsigned int size)
 			return -ENOMEM;
 	}
 	if (dma_get_max_seg_size(dev) < size)
-		return dma_set_max_seg_size(dev, size);
+		dma_set_max_seg_size(dev, size);
 
 	return 0;
 }

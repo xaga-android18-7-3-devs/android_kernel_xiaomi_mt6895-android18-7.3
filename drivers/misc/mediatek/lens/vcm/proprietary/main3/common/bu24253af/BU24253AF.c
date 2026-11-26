@@ -221,7 +221,7 @@ int BU24253AF_GetFileName(unsigned char *pFileName)
 	FileString = strrchr(FilePath, '/');
 	*FileString = '\0';
 	FileString = (strrchr(FilePath, '/') + 1);
-	strncpy(pFileName, FileString, AF_MOTOR_NAME);
+	strscpy(pFileName, FileString, AF_MOTOR_NAME);
 	LOG_INF("FileName : %s\n", pFileName);
 	#else
 	pFileName[0] = '\0';

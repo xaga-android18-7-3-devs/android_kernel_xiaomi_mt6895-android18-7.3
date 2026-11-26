@@ -677,7 +677,7 @@ static struct i2c_driver bu24618_i2c_driver = {
 		.pm = &bu24618_pm_ops,
 		.of_match_table = bu24618_of_table,
 	},
-	.probe_new  = bu24618_probe,
+	.probe      = bu24618_probe,
 	.remove = bu24618_remove,
 	.id_table = bu24618_id_table,
 };

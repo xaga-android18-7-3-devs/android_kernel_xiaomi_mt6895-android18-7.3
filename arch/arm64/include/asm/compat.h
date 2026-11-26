@@ -86,6 +86,16 @@ struct compat_statfs {
 #define compat_user_stack_pointer() (user_stack_pointer(task_pt_regs(current)))
 #define COMPAT_MINSIGSTKSZ	2048
 
+/*
+ * Vendor (MediaTek) restore: the vendor 5.10 drivers (cameraisp, jpeg, ccu,
+ * imgsensor, vdec_fmt, vow, mtk-vcu, ...) marshal compat ioctl arguments
+ * through this helper, which upstream removed.  Same semantics as v5.10.
+ */
+static inline void __user *arch_compat_alloc_user_space(long len)
+{
+	return (void __user *)compat_user_stack_pointer() - len;
+}
+
 static inline int is_compat_task(void)
 {
 	return test_thread_flag(TIF_32BIT);

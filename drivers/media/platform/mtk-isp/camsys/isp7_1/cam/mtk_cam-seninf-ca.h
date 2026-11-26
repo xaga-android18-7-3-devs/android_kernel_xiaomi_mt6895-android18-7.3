@@ -15,6 +15,8 @@ extern "C" {
 #include <linux/types.h>
 #include <linux/delay.h>
 #include <linux/limits.h>
+#include <kree/system.h>
+#include <kree/mem.h>
 
 enum SENINF_TEE_CMD {
 
@@ -34,7 +36,7 @@ enum SENINF_CA_RETURN {
 
 struct SENINF_CA {
 
-	void *session;
+	KREE_SESSION_HANDLE session;
 
 };
 

@@ -43,7 +43,7 @@
 static int
 fl_async_bound(struct v4l2_async_notifier *notifier,
 		 struct v4l2_subdev *subdev,
-		 struct v4l2_async_subdev *asd)
+		 struct v4l2_async_connection *asd)
 {
 	struct mtk_composite_v4l2_device *pfdev =
 			container_of(notifier->v4l2_dev,
@@ -57,6 +57,8 @@ fl_async_bound(struct v4l2_async_notifier *notifier,
 	pr_info("%s v4l2 subdev:%s\n", __func__,
 		to_of_node(subdev->fwnode)->name);
 	for (i = 0; i < ARRAY_SIZE(pfdev->asd); i++) {
+		if (!pfdev->asd[i])
+			continue;
 		if (pfdev->asd[i]->match.fwnode ==
 			asd[0].match.fwnode) {
 			pfdev->subdevs[i] = subdev;
@@ -114,7 +116,7 @@ static int fl_async_complete(struct v4l2_async_notifier *notifier)
 	return fl_probe_complete(pfdev);
 }
 
-static struct v4l2_async_subdev *
+static struct v4l2_async_connection *
 mtk_get_pdata(struct platform_device *pdev,
 	struct mtk_composite_v4l2_device *pfdev)
 {
@@ -147,9 +149,9 @@ mtk_get_pdata(struct platform_device *pdev,
 		pr_info("rem name %s, full_name %s\n",
 				rem->name, rem->full_name);
 		pfdev->dnode[i] = rem;
-		pfdev->asd[i] = v4l2_async_notifier_add_fwnode_subdev(notifier,
+		pfdev->asd[i] = v4l2_async_nf_add_fwnode(notifier,
 				of_fwnode_handle(pfdev->dnode[i]),
-				sizeof(struct v4l2_async_subdev));
+				struct v4l2_async_connection);
 	}
 
 	of_node_put(endpoint);
@@ -229,12 +231,12 @@ static int mtk_composite_probe(struct platform_device *dev)
 	}
 	platform_set_drvdata(dev, pfdev);
 
-	v4l2_async_notifier_init(&pfdev->notifier);
+	v4l2_async_nf_init(&pfdev->notifier, &pfdev->v4l2_dev);
 
 	mtk_get_pdata(dev, pfdev);
 	pfdev->notifier.ops = &fl_async_notify_ops;
 
-	rc = v4l2_async_notifier_register(&pfdev->v4l2_dev, &pfdev->notifier);
+	rc = v4l2_async_nf_register(&pfdev->notifier);
 	if (rc) {
 		pr_info("Error registering async notifier\n");
 		rc = -EINVAL;
@@ -256,7 +258,7 @@ static void mtk_composite_remove(struct platform_device *dev)
 {
 	struct mtk_composite_v4l2_device *pfdev = platform_get_drvdata(dev);
 
-	v4l2_async_notifier_unregister(&pfdev->notifier);
+	v4l2_async_nf_unregister(&pfdev->notifier);
 	mtk_composite_unregister_entities(pfdev);
 
 	return;

@@ -23,7 +23,7 @@ else ifneq ($(wildcard $(srctree)/include/dt-bindings/memory/mt6879-larb-port.h)
 endif
 $(info "imgsys, subdir-ccflags-y = $(subdir-ccflags-y)")
 
-mtk-ipesys-me-objs :=\
-mtk-ipesys-me.o
+# 7.3 kbuild: a one-file module must not declare <mod>-objs = <mod>.o,
+# that makes the module target depend on itself and it is never compiled.
 
 obj-${CONFIG_VIDEO_MTK_ISP_IPESYS} += mtk-ipesys-me.o

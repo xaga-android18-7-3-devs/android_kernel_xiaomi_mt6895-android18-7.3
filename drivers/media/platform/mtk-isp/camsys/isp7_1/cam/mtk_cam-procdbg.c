@@ -90,7 +90,7 @@ static int parse_reg_val_from_cmd(void __iomem **preg, unsigned long *pval)
 	char *val_str;
 	int r = 0;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	ign = strsep(&c, " ");
@@ -154,7 +154,7 @@ static int camdbg_show(struct seq_file *s, void *v)
 	const struct cmd_fn *cf;
 	char cmd[sizeof(last_cmd)];
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
+	strscpy(cmd, last_cmd, sizeof(cmd));
 	cmd[sizeof(cmd) - 1UL] = '\0';
 
 	for (cf = common_cmds; cf->cmd != NULL; cf++) {

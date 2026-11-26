@@ -82,7 +82,9 @@ static void *hcp_vb2_vmalloc_get_userptr(struct device *dev,
 	buf->dma_dir = dma_dir;
 	offset = vaddr & ~PAGE_MASK;
 	buf->size = size;
-	vec = vb2_create_framevec(vaddr, size);
+	vec = vb2_create_framevec(vaddr, size,
+				  dma_dir == DMA_FROM_DEVICE ||
+				  dma_dir == DMA_BIDIRECTIONAL);
 	if (IS_ERR(vec)) {
 		ret = PTR_ERR(vec);
 		goto fail_pfnvec_create;
@@ -179,7 +181,7 @@ static int hcp_vb2_vmalloc_mmap(void *buf_priv, struct vm_area_struct *vma)
 	/*
 	 * Make sure that vm_areas for 2 buffers won't be merged together
 	 */
-	vma->vm_flags		|= VM_DONTEXPAND;
+	vm_flags_set(vma, VM_DONTEXPAND);
 
 	/*
 	 * Use common vm_area operations to track buffer refcount.
@@ -264,16 +266,11 @@ static struct sg_table *vb2_vmalloc_dmabuf_ops_map(
 	struct dma_buf_attachment *db_attach, enum dma_data_direction dma_dir)
 {
 	struct vb2_vmalloc_attachment *attach = db_attach->priv;
-	/* stealing dmabuf mutex to serialize map/unmap operations */
-	struct mutex *lock = &db_attach->dmabuf->lock;
 	struct sg_table *sgt;
-
-	mutex_lock(lock);
 
 	sgt = &attach->sgt;
 	/* return previously mapped sg table */
 	if (attach->dma_dir == dma_dir) {
-		mutex_unlock(lock);
 		return sgt;
 	}
 
@@ -286,13 +283,10 @@ static struct sg_table *vb2_vmalloc_dmabuf_ops_map(
 	/* mapping to the client with new direction */
 	if (dma_map_sgtable(db_attach->dev, sgt, dma_dir, 0)) {
 		pr_info("failed to map scatterlist\n");
-		mutex_unlock(lock);
 		return ERR_PTR(-EIO);
 	}
 
 	attach->dma_dir = dma_dir;
-
-	mutex_unlock(lock);
 
 	return sgt;
 }
@@ -309,11 +303,13 @@ static void vb2_vmalloc_dmabuf_ops_release(struct dma_buf *dbuf)
 	hcp_vb2_vmalloc_put(dbuf->priv);
 }
 
-static void *vb2_vmalloc_dmabuf_ops_vmap(struct dma_buf *dbuf)
+static int vb2_vmalloc_dmabuf_ops_vmap(struct dma_buf *dbuf, struct iosys_map *map)
 {
 	struct vb2_vmalloc_buf *buf = dbuf->priv;
 
-	return buf->vaddr;
+	iosys_map_set_vaddr(map, buf->vaddr);
+
+	return 0;
 }
 
 static int vb2_vmalloc_dmabuf_ops_mmap(struct dma_buf *dbuf,
@@ -358,7 +354,6 @@ static struct dma_buf *hcp_vb2_vmalloc_get_dmabuf(void *buf_priv,
 }
 #endif /* CONFIG_HAS_DMA */
 
-
 /*********************************************/
 /*       callbacks for DMABUF buffers        */
 /*********************************************/
@@ -367,7 +362,12 @@ static int hcp_vb2_vmalloc_map_dmabuf(void *mem_priv)
 {
 	struct vb2_vmalloc_buf *buf = mem_priv;
 
-	buf->vaddr = dma_buf_vmap(buf->dbuf);
+	{
+		struct iosys_map map;
+
+		if (!dma_buf_vmap_unlocked(buf->dbuf, &map))
+			buf->vaddr = map.vaddr;
+	}
 
 	return buf->vaddr ? 0 : -EFAULT;
 }
@@ -375,8 +375,9 @@ static int hcp_vb2_vmalloc_map_dmabuf(void *mem_priv)
 static void hcp_vb2_vmalloc_unmap_dmabuf(void *mem_priv)
 {
 	struct vb2_vmalloc_buf *buf = mem_priv;
+	struct iosys_map map = IOSYS_MAP_INIT_VADDR(buf->vaddr);
 
-	dma_buf_vunmap(buf->dbuf, buf->vaddr);
+	dma_buf_vunmap_unlocked(buf->dbuf, &map);
 	buf->vaddr = NULL;
 }
 
@@ -384,8 +385,11 @@ static void hcp_vb2_vmalloc_detach_dmabuf(void *mem_priv)
 {
 	struct vb2_vmalloc_buf *buf = mem_priv;
 
-	if (buf->vaddr)
-		dma_buf_vunmap(buf->dbuf, buf->vaddr);
+	if (buf->vaddr) {
+		struct iosys_map map = IOSYS_MAP_INIT_VADDR(buf->vaddr);
+
+		dma_buf_vunmap_unlocked(buf->dbuf, &map);
+	}
 
 	kfree(buf);
 }
@@ -410,20 +414,54 @@ static void *hcp_vb2_vmalloc_attach_dmabuf(struct device *dev,
 	return buf;
 }
 
+/*
+ * ACK android18-7.3: vb2_mem_ops callbacks now receive the buffer, and
+ * the queue carries the DMA attributes/direction.  Keep the vendor
+ * helpers and adapt them here.
+ */
+static void *hcp_vb2_vmalloc_alloc_vb(struct vb2_buffer *vb, struct device *dev,
+		   unsigned long size)
+{
+	return hcp_vb2_vmalloc_alloc(dev, vb->vb2_queue->dma_attrs, size,
+		   vb->vb2_queue->dma_dir, vb->vb2_queue->gfp_flags);
+}
+
+static void *hcp_vb2_vmalloc_get_userptr_vb(struct vb2_buffer *vb, struct device *dev,
+		    unsigned long vaddr, unsigned long size)
+{
+	return hcp_vb2_vmalloc_get_userptr(dev, vaddr, size, vb->vb2_queue->dma_dir);
+}
+
+static struct dma_buf *hcp_vb2_vmalloc_get_dmabuf_vb(struct vb2_buffer *vb, void *buf_priv,
+			      unsigned long flags)
+{
+	return hcp_vb2_vmalloc_get_dmabuf(buf_priv, flags);
+}
+
+static void *hcp_vb2_vmalloc_attach_dmabuf_vb(struct vb2_buffer *vb, struct device *dev,
+		    struct dma_buf *dbuf, unsigned long size)
+{
+	return hcp_vb2_vmalloc_attach_dmabuf(dev, dbuf, size, vb->vb2_queue->dma_dir);
+}
+
+static void *hcp_vb2_vmalloc_vaddr_vb(struct vb2_buffer *vb, void *buf_priv)
+{
+	return hcp_vb2_vmalloc_vaddr(buf_priv);
+}
 
 const struct vb2_mem_ops hcp_vb2_vmalloc_memops = {
-	.alloc		= hcp_vb2_vmalloc_alloc,
+	.alloc		= hcp_vb2_vmalloc_alloc_vb,
 	.put		= hcp_vb2_vmalloc_put,
-	.get_userptr	= hcp_vb2_vmalloc_get_userptr,
+	.get_userptr	= hcp_vb2_vmalloc_get_userptr_vb,
 	.put_userptr	= hcp_vb2_vmalloc_put_userptr,
 #ifdef CONFIG_HAS_DMA
-	.get_dmabuf	= hcp_vb2_vmalloc_get_dmabuf,
+	.get_dmabuf	= hcp_vb2_vmalloc_get_dmabuf_vb,
 #endif
 	.map_dmabuf	= hcp_vb2_vmalloc_map_dmabuf,
 	.unmap_dmabuf	= hcp_vb2_vmalloc_unmap_dmabuf,
-	.attach_dmabuf	= hcp_vb2_vmalloc_attach_dmabuf,
+	.attach_dmabuf	= hcp_vb2_vmalloc_attach_dmabuf_vb,
 	.detach_dmabuf	= hcp_vb2_vmalloc_detach_dmabuf,
-	.vaddr		= hcp_vb2_vmalloc_vaddr,
+	.vaddr		= hcp_vb2_vmalloc_vaddr_vb,
 	.mmap		= hcp_vb2_vmalloc_mmap,
 	.num_users	= hcp_vb2_vmalloc_num_users,
 };

@@ -16,6 +16,7 @@
 #include <linux/timer.h>
 #include <soc/mediatek/smi.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
 #include <linux/of_device.h>
@@ -920,11 +921,8 @@ static int jpeg_probe(struct platform_device *pdev)
 		pdev->dev.dma_parms =
 		devm_kzalloc(&pdev->dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
-	if (pdev->dev.dma_parms) {
-		ret = dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
-		if (ret)
-			JPEG_LOG(0, "Failed to set DMA segment size\n");
-	}
+	if (pdev->dev.dma_parms)
+		dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
 	pm_runtime_enable(&pdev->dev);
 
 	jpeg_drv_hybrid_dec_prepare_dvfs(node_index);

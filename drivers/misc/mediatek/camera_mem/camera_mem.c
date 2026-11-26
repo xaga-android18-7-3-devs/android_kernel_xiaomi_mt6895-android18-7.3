@@ -537,7 +537,7 @@ static long cam_mem_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Pa
 			else
 				tmp->refCnt = refCnt;
 
-			strncpy(tmp->username, IonNode.username, sizeof(tmp->username));
+			strscpy(tmp->username, IonNode.username, sizeof(tmp->username));
 			tmp->username[sizeof(tmp->username) - 1] = '\0';
 
 			mutex_lock(&cam_mem_ion_mutex[bucketID]);

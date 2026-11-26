@@ -456,7 +456,7 @@ static struct i2c_driver dw9825a_i2c_driver = {
 		.pm = &dw9825a_pm_ops,
 		.of_match_table = dw9825a_of_table,
 	},
-	.probe_new  = dw9825a_probe,
+	.probe      = dw9825a_probe,
 	.remove = dw9825a_remove,
 	.id_table = dw9825a_id_table,
 };

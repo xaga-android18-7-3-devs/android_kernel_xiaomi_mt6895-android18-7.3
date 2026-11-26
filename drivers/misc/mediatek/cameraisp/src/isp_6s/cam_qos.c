@@ -814,12 +814,46 @@ void mtk_pmqos_clr(enum ISP_IRQ_TYPE_ENUM module)
 }
 
 
+/*
+ * 7.3 removed dev_pm_opp_find_freq_ceil_by_volt(); reimplement it locally with
+ * the public OPP API (highest frequency whose voltage is <= u_volt).
+ */
+static struct dev_pm_opp *cam_qos_find_freq_ceil_by_volt(struct device *dev,
+							 unsigned long u_volt)
+{
+	struct dev_pm_opp *opp, *found = ERR_PTR(-ERANGE);
+	unsigned long freq = 0;
+
+	while (!IS_ERR(opp = dev_pm_opp_find_freq_ceil(dev, &freq))) {
+		if (dev_pm_opp_get_voltage(opp) > u_volt) {
+			dev_pm_opp_put(opp);
+			break;
+		}
+		if (!IS_ERR(found))
+			dev_pm_opp_put(found);
+		found = opp;
+
+		freq = dev_pm_opp_get_freq(opp);
+		if (freq == ULONG_MAX)
+			break;
+		freq++;
+	}
+
+	return found;
+}
+
 unsigned int mtk_dfs_get_cur_freq(void)
 {
 	unsigned long freq = 0;
 	int volt = regulator_get_voltage(mmdvfsRegulator);
-	struct dev_pm_opp *opp =
-		dev_pm_opp_find_freq_ceil_by_volt(mmdvfsDev, volt);
+	struct dev_pm_opp *opp;
+
+	if (volt <= 0) {
+		LOG_NOTICE("Error get current volt fail\n");
+		return 0;
+	}
+
+	opp = cam_qos_find_freq_ceil_by_volt(mmdvfsDev, volt);
 
 	if (IS_ERR(opp))
 		LOG_NOTICE("Error get current freq fail\n");

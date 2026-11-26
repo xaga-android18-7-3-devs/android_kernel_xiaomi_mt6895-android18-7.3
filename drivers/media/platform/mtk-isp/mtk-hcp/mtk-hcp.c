@@ -1509,7 +1509,7 @@ int allocate_working_buffer_helper(struct platform_device *pdev)
 					pr_info("pdma_heap find fail\n");
 					return -1;
 				}
-				mblock[id].d_buf = dma_heap_buffer_alloc_dmabuf(
+				mblock[id].d_buf = dma_heap_buffer_alloc(
 					pdma_heap,
 					mblock[id].size, O_RDWR | O_CLOEXEC,
 					DMA_HEAP_VALID_HEAP_FLAGS);
@@ -1565,7 +1565,7 @@ int allocate_working_buffer_helper(struct platform_device *pdev)
 					pr_info("pdma_heap find fail\n");
 					return -1;
 				}
-				mblock[id].d_buf = dma_heap_buffer_alloc_dmabuf(
+				mblock[id].d_buf = dma_heap_buffer_alloc(
 					pdma_heap,
 					mblock[id].size, O_RDWR | O_CLOEXEC,
 					DMA_HEAP_VALID_HEAP_FLAGS);

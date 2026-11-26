@@ -70,20 +70,24 @@ void jpg_dmabuf_put(struct dma_buf *dbuf)
 
 void* jpg_dmabuf_vmap(struct dma_buf *dbuf)
 {
-	void *buf_ptr;
+	/* ACK android18-7.3: dma_buf_vmap() reports the mapping via iosys_map */
+	struct iosys_map map;
+	int ret;
 
-	buf_ptr = dma_buf_vmap(dbuf);
-	if (!buf_ptr) {
+	ret = dma_buf_vmap(dbuf, &map);
+	if (ret) {
 		JPEG_LOG(0, "map failed");
 		return NULL;
 	}
 
-	return buf_ptr;
+	return map.vaddr;
 }
 
 void jpg_dmabuf_vunmap(struct dma_buf *dbuf, void* buf_ptr)
 {
-	dma_buf_vunmap(dbuf, buf_ptr);
+	struct iosys_map map = IOSYS_MAP_INIT_VADDR(buf_ptr);
+
+	dma_buf_vunmap(dbuf, &map);
 }
 
 struct dma_buf *jpg_dmabuf_alloc(size_t size, size_t align, unsigned int flags)

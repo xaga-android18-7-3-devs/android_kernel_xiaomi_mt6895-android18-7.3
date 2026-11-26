@@ -132,7 +132,7 @@ static u32 _step_size;
 #endif
 static int ccu_probe(struct platform_device *dev);
 
-static int ccu_remove(struct platform_device *dev);
+static void ccu_remove(struct platform_device *dev);
 
 static int ccu_suspend(struct platform_device *dev,
 		       pm_message_t mesg);

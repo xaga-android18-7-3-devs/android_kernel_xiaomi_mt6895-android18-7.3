@@ -6634,7 +6634,7 @@ static signed int DIP_open(
 	/*  */
 	for (i = 0; i < IRQ_USER_NUM_MAX; i++) {
 		FirstUnusedIrqUserKey = 1;
-		strncpy((void *)IrqUserKey_UserInfo[i].userName,
+		strscpy((void *)IrqUserKey_UserInfo[i].userName,
 			"DefaultUserNametoAllocMem",
 			USERKEY_STR_LEN);
 		IrqUserKey_UserInfo[i].userKey = -1;
@@ -6863,7 +6863,7 @@ static signed int DIP_release(
 	/*      */
 	for (i = 0; i < IRQ_USER_NUM_MAX; i++) {
 		FirstUnusedIrqUserKey = 1;
-		strncpy((void *)IrqUserKey_UserInfo[i].userName,
+		strscpy((void *)IrqUserKey_UserInfo[i].userName,
 			"DefaultUserNametoAllocMem",
 			USERKEY_STR_LEN);
 		IrqUserKey_UserInfo[i].userKey = -1;

@@ -1665,17 +1665,17 @@ static void ISP_DumpDebugData(enum ISP_IRQ_TYPE_ENUM module, unsigned int debug_
 	case ISP_IRQ_TYPE_INT_CAM_A_ST:
 		innerRegModule = ISP_CAM_A_INNER_IDX;
 		outerRegModule = ISP_CAM_A_IDX;
-		strncpy(cam, "CAM_A", sizeof("CAM_A"));
+		strscpy(cam, "CAM_A", sizeof("CAM_A"));
 		break;
 	case ISP_IRQ_TYPE_INT_CAM_B_ST:
 		innerRegModule = ISP_CAM_B_INNER_IDX;
 		outerRegModule = ISP_CAM_B_IDX;
-		strncpy(cam, "CAM_B", sizeof("CAM_B"));
+		strscpy(cam, "CAM_B", sizeof("CAM_B"));
 		break;
 	case ISP_IRQ_TYPE_INT_CAM_C_ST:
 		innerRegModule = ISP_CAM_C_INNER_IDX;
 		outerRegModule = ISP_CAM_C_IDX;
-		strncpy(cam, "CAM_C", sizeof("CAM_C"));
+		strscpy(cam, "CAM_C", sizeof("CAM_C"));
 		break;
 	default:
 		LOG_NOTICE("unsupported module:0x%x\n", module);
@@ -1910,17 +1910,17 @@ static void ISP_DumpDmaDeepDbg(enum ISP_IRQ_TYPE_ENUM module, unsigned int ErrSt
 	case ISP_IRQ_TYPE_INT_CAM_A_ST:
 		regModule = ISP_CAM_A_IDX;
 		innerRegModule = ISP_CAM_A_INNER_IDX;
-		strncpy(cam, "CAM_A", sizeof("CAM_A"));
+		strscpy(cam, "CAM_A", sizeof("CAM_A"));
 		break;
 	case ISP_IRQ_TYPE_INT_CAM_B_ST:
 		regModule = ISP_CAM_B_IDX;
 		innerRegModule = ISP_CAM_B_INNER_IDX;
-		strncpy(cam, "CAM_B", sizeof("CAM_B"));
+		strscpy(cam, "CAM_B", sizeof("CAM_B"));
 		break;
 	case ISP_IRQ_TYPE_INT_CAM_C_ST:
 		regModule = ISP_CAM_C_IDX;
 		innerRegModule = ISP_CAM_C_INNER_IDX;
-		strncpy(cam, "CAM_C", sizeof("CAM_C"));
+		strscpy(cam, "CAM_C", sizeof("CAM_C"));
 		break;
 	default:
 		LOG_NOTICE("unsupported module:0x%x\n", module);
@@ -3553,7 +3553,7 @@ static int ISP_REGISTER_IRQ_USERKEY(char *userName)
 			memset((void *)IrqUserKey_UserInfo[i].userName, 0,
 			       sizeof(IrqUserKey_UserInfo[i].userName));
 
-			strncpy((void *)IrqUserKey_UserInfo[i].userName,
+			strscpy((void *)IrqUserKey_UserInfo[i].userName,
 				userName, USERKEY_USERNAME_STR_LEN - 1);
 
 			IrqUserKey_UserInfo[i].userKey = FirstUnusedIrqUserKey;
@@ -4039,19 +4039,19 @@ static inline void ISP_StopHW(int module)
 	/* wait TG idle */
 	switch (module) {
 	case ISP_CAM_A_IDX:
-		strncpy(moduleName, "CAMA", 5);
+		strscpy(moduleName, "CAMA", 5);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAM_A_ST;
 		break;
 	case ISP_CAM_B_IDX:
-		strncpy(moduleName, "CAMB", 5);
+		strscpy(moduleName, "CAMB", 5);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAM_B_ST;
 		break;
 	case ISP_CAM_C_IDX:
-		strncpy(moduleName, "CAMC", 5);
+		strscpy(moduleName, "CAMC", 5);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAM_C_ST;
 		break;
 	default:
-		strncpy(moduleName, "CAMC", 5);
+		strscpy(moduleName, "CAMC", 5);
 		goto RESET;
 	}
 	waitirq.EventInfo.Clear = ISP_IRQ_CLEAR_WAIT;
@@ -4204,39 +4204,39 @@ static inline void ISP_StopSVHW(int module)
 	/* wait TG idle */
 	switch (module) {
 	case ISP_CAMSV0_IDX:
-		strncpy(moduleName, "CAMSV0", 7);
+		strscpy(moduleName, "CAMSV0", 7);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAMSV_0_ST;
 		break;
 	case ISP_CAMSV1_IDX:
-		strncpy(moduleName, "CAMSV1", 7);
+		strscpy(moduleName, "CAMSV1", 7);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAMSV_1_ST;
 		break;
 	case ISP_CAMSV2_IDX:
-		strncpy(moduleName, "CAMSV2", 7);
+		strscpy(moduleName, "CAMSV2", 7);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAMSV_2_ST;
 		break;
 	case ISP_CAMSV3_IDX:
-		strncpy(moduleName, "CAMSV3", 7);
+		strscpy(moduleName, "CAMSV3", 7);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAMSV_3_ST;
 		break;
 	case ISP_CAMSV4_IDX:
-		strncpy(moduleName, "CAMSV4", 7);
+		strscpy(moduleName, "CAMSV4", 7);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAMSV_4_ST;
 		break;
 	case ISP_CAMSV5_IDX:
-		strncpy(moduleName, "CAMSV5", 7);
+		strscpy(moduleName, "CAMSV5", 7);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAMSV_5_ST;
 		break;
 	case ISP_CAMSV6_IDX:
-		strncpy(moduleName, "CAMSV6", 7);
+		strscpy(moduleName, "CAMSV6", 7);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAMSV_6_ST;
 		break;
 	case ISP_CAMSV7_IDX:
-		strncpy(moduleName, "CAMSV7", 7);
+		strscpy(moduleName, "CAMSV7", 7);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAMSV_7_ST;
 		break;
 	default:
-		strncpy(moduleName, "CAMSV7", 7);
+		strscpy(moduleName, "CAMSV7", 7);
 		waitirq.Type = ISP_IRQ_TYPE_INT_CAMSV_7_ST;
 		break;
 	}
@@ -6135,7 +6135,7 @@ static int ISP_open(struct inode *pInode, struct file *pFile)
 	for (i = 0; i < IRQ_USER_NUM_MAX; i++) {
 		FirstUnusedIrqUserKey = 1;
 
-		strncpy((void *)IrqUserKey_UserInfo[i].userName,
+		strscpy((void *)IrqUserKey_UserInfo[i].userName,
 			"DefaultUserNametoAllocMem", USERKEY_USERNAME_STR_LEN);
 
 		IrqUserKey_UserInfo[i].userKey = -1;
@@ -6331,7 +6331,7 @@ static int ISP_release(struct inode *pInode, struct file *pFile)
 	for (i = 0; i < IRQ_USER_NUM_MAX; i++) {
 		FirstUnusedIrqUserKey = 1;
 
-		strncpy((void *)IrqUserKey_UserInfo[i].userName,
+		strscpy((void *)IrqUserKey_UserInfo[i].userName,
 			"DefaultUserNametoAllocMem", USERKEY_USERNAME_STR_LEN);
 
 		IrqUserKey_UserInfo[i].userKey = -1;
@@ -7001,7 +7001,7 @@ static int ISP_probe(struct platform_device *pDev)
 		}
 
 		isr_log_wq = alloc_ordered_workqueue("ISP_BH_Workqueue",
-			WQ_UNBOUND | __WQ_ORDERED | __WQ_ORDERED_EXPLICIT);
+			WQ_UNBOUND | __WQ_ORDERED);
 		if (!isr_log_wq)
 			LOG_NOTICE("Error: allocate workqueue failed!\n");
 #endif

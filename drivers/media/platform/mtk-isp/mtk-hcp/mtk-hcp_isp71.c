@@ -522,7 +522,7 @@ static struct dma_buf *xaga_alloc_reserve(unsigned int id, size_t size,
 	if (!h)
 		return ERR_PTR(-ENODEV);
 
-	db = dma_heap_buffer_alloc_dmabuf(h, size, O_RDWR | O_CLOEXEC,
+	db = dma_heap_buffer_alloc(h, size, O_RDWR | O_CLOEXEC,
 					  DMA_HEAP_VALID_HEAP_FLAGS);
 	if (IS_ERR(db)) {
 		pr_info("XAGA-HEAP alloc 0x%zx from %s failed (%ld), retrying system\n",
@@ -530,7 +530,7 @@ static struct dma_buf *xaga_alloc_reserve(unsigned int id, size_t size,
 		h = dma_heap_find("system");
 		if (h) {
 			*used = "system";
-			db = dma_heap_buffer_alloc_dmabuf(h, size,
+			db = dma_heap_buffer_alloc(h, size,
 					O_RDWR | O_CLOEXEC,
 					DMA_HEAP_VALID_HEAP_FLAGS);
 		}
