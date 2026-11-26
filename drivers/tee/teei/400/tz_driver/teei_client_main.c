@@ -19,6 +19,7 @@
 #include <linux/cdev.h>
 #include <linux/delay.h>
 #include <linux/platform_device.h>
+#include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/sched.h>
 
@@ -205,7 +206,7 @@ static struct class *driver_class;
 static dev_t teei_client_device_no;
 static struct cdev teei_client_cdev;
 
-DEFINE_KTHREAD_WORKER(ut_fastcall_worker);
+struct kthread_worker ut_fastcall_worker;
 
 
 static struct tz_driver_state *tz_drv_state;
@@ -1276,6 +1277,8 @@ static int teei_client_init(void)
 		ret_code = -ENOMEM;
 		goto class_destroy;
 	}
+
+	kthread_init_worker(&ut_fastcall_worker);
 
 	cdev_init(&teei_client_cdev, &teei_client_fops);
 	teei_client_cdev.owner = THIS_MODULE;

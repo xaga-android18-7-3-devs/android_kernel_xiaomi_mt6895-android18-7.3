@@ -17,6 +17,8 @@
 #include <imsg_log.h>
 #include "tee_private.h"
 
+MODULE_IMPORT_NS("DMA_BUF");
+
 /* extra references appended to shm object for registered shared memory */
 struct tee_shm_dmabuf_ref {
 	struct tee_shm shm;
