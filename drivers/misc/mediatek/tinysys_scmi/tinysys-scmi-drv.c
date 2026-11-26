@@ -63,17 +63,17 @@ static struct notifier_block tinysys_nb = {
 int scmi_tinysys_event_notify(u32 feature_id, u32 notify_enable)
 {
 	int ret;
-	int f_id = feature_id;
+	u32 f_id = feature_id;
 	const struct scmi_handle *handle = t_info->sdev->handle;
 
 	if(notify_enable) {
-		ret = handle->notify_ops->register_event_notifier(handle, SCMI_PROTOCOL_TINYSYS,
+		ret = handle->notify_ops->event_notifier_register(handle, SCMI_PROTOCOL_TINYSYS,
 			SCMI_EVENT_TINYSYS_NOTIFIER, &f_id, &tinysys_nb);	//fix NULL
 		if(ret)
 			pr_notice("scmi register_event_notifier f_id:%d ret:%d\n",f_id, ret);
 
 	} else {
-		ret = handle->notify_ops->unregister_event_notifier(handle, SCMI_PROTOCOL_TINYSYS,
+		ret = handle->notify_ops->event_notifier_unregister(handle, SCMI_PROTOCOL_TINYSYS,
 			SCMI_EVENT_TINYSYS_NOTIFIER, &f_id, &tinysys_nb);	//fix NULL
 		if(ret)
 			pr_notice("scmi unregister_event_notifier f_id:%d ret:%d\n",f_id, ret);
@@ -166,7 +166,7 @@ static int scmi_tinysys_probe(struct scmi_device *sdev)
 
 	scmi_tinysys_register();
 
-	tinysys_ops = handle->devm_get_protocol(sdev, SCMI_PROTOCOL_TINYSYS, &ph);
+	tinysys_ops = handle->devm_protocol_get(sdev, SCMI_PROTOCOL_TINYSYS, &ph);
 	if (IS_ERR(tinysys_ops))
 		return PTR_ERR(tinysys_ops);
 

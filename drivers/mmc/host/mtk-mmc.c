@@ -1265,7 +1265,7 @@ static irqreturn_t msdc_cmdq_irq(struct msdc_host *host, u32 intsts)
 			cmd_err, dat_err, intsts);
 	}
 
-	return cqhci_irq(mmc, 0, cmd_err, dat_err);
+	return cqhci_irq(mmc, cmd_err, dat_err);
 }
 
 static irqreturn_t msdc_irq(int irq, void *dev_id)
@@ -2082,7 +2082,10 @@ int sdcard_hw_reset(struct mmc_host *mmc)
 		return ret;
 	}
 
-	ret = mmc_hw_reset(mmc);
+	if (!mmc->card)
+		return -EINVAL;
+
+	ret = mmc_hw_reset(mmc->card);
 	if (ret) {
 		if (++host->power_cycle_cnt
 			> MSDC_MAX_POWER_CYCLE_FAIL_CONTINUOUS)
@@ -2422,7 +2425,7 @@ static const struct mmc_host_ops mt_msdc_ops = {
 	.card_busy = msdc_card_busy,
 	.execute_tuning = msdc_execute_tuning,
 	.prepare_hs400_tuning = msdc_prepare_hs400_tuning,
-	.hw_reset = msdc_hw_reset,
+	.card_hw_reset = msdc_hw_reset,
 	.card_event = msdc_ops_card_event,
 };
 
@@ -2745,7 +2748,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 		mmc->f_min = DIV_ROUND_UP(host->src_clk_freq, 4 * 4095);
 
 	if (!(mmc->caps & MMC_CAP_NONREMOVABLE) &&
-	    !mmc_can_gpio_cd(mmc) &&
+	    !mmc_host_can_gpio_cd(mmc) &&
 	    host->dev_comp->use_internal_cd) {
 		/*
 		 * Is removable but no GPIO declared, so

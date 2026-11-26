@@ -45,6 +45,8 @@
 #define PIN_OUT_SIZE_SCP_CONNSYS         3
 #define PIN_OUT_SIZE_SCP_HWVOTER_DEBUG   2
 #define PIN_OUT_SIZE_DEBUG_CMD           2
+#define PIN_IN_SIZE_ELLIPTIC_ULTRA_0     10
+#define PIN_OUT_SIZE_ELLIPTIC_ULTRA_0    10
 
 /* scp Core ID definition */
 enum scp_core_id {
@@ -93,7 +95,13 @@ enum {
 	IPI_IN_AUDIO_ACCDET_1     = 36,
 	IPI_OUT_SCP_AOD           = 37,
 	IPI_IN_SCP_AOD            = 38,
-	/* reserved 39, 40 for AOV */
+	/*
+	 * 39/40 are reserved for AOV on the platforms that have it, but this
+	 * device's DT (send_table/recv_table) maps them to the elliptic
+	 * ultrasound pins, which are mbox 4 with 10 words each.
+	 */
+	IPI_OUT_ELLIPTIC_ULTRA_0  = 39,
+	IPI_IN_ELLIPTIC_ULTRA_0   = 40,
 	IPI_OUT_DEBUG_CMD         = 41,
 	IPI_IN_RV_SPK_PROCESS     = 42,
 	SCP_IPI_COUNT
@@ -137,6 +145,12 @@ enum scp_reserve_mem_id_t {
 	SENS_DEBUG_MEM_ID,
 	SENS_CUSTOM_W_MEM_ID,
 	SENS_CUSTOM_R_MEM_ID,
+	/*
+	 * 13 is what this device's DT `scp_mem_tbl` fills with the 0x8000
+	 * elliptic debug block, and scp_reserve_mblock[] is indexed by this
+	 * enum, so the id and the table entry have to stay here.
+	 */
+	SCP_ELLIPTIC_DEBUG_MEM,
 //#ifdef OPLUS_FEATURE_SENSOR
 	SENS_FB_MEM_ID,
 //#endif

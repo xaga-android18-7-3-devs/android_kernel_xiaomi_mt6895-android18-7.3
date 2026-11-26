@@ -168,32 +168,44 @@ static unsigned long hpf_get_power_md1(void)
 
 static u32 cpu_power_to_freq(struct cpu_pbm_policy *pbm_policy, u32 power)
 {
+	struct em_perf_state *table;
+	u32 freq;
 	int i;
 
 	if (!pbm_policy->em)
 		return 0;
 
+	rcu_read_lock();
+	table = em_perf_state_from_pd(pbm_policy->em);
 	for (i = pbm_policy->max_perf_state - 1; i > 0; i--) {
-		if (power >= pbm_policy->em->table[i].power)
+		if (power >= table[i].power)
 			break;
 	}
+	freq = table[i].frequency;
+	rcu_read_unlock();
 
-	return pbm_policy->em->table[i].frequency;
+	return freq;
 }
 
 static u32 cpu_freq_to_power(struct cpu_pbm_policy *pbm_policy, u32 freq)
 {
+	struct em_perf_state *table;
+	u32 power;
 	int i;
 
 	if (!pbm_policy->em)
 		return 0;
 
+	rcu_read_lock();
+	table = em_perf_state_from_pd(pbm_policy->em);
 	for (i = pbm_policy->max_perf_state - 1; i > 0; i--) {
-		if (freq >= pbm_policy->em->table[i].frequency)
+		if (freq >= table[i].frequency)
 			break;
 	}
+	power = table[i].power;
+	rcu_read_unlock();
 
-	return pbm_policy->em->table[i].power;
+	return power;
 }
 
 static void mtk_cpu_dlpt_set_limit_by_pbm(unsigned int limit_power)

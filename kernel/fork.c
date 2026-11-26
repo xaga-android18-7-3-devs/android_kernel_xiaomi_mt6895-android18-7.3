@@ -1382,6 +1382,13 @@ struct file *get_task_exe_file(struct task_struct *task)
 	task_unlock(task);
 	return exe_file;
 }
+/*
+ * Kept exported for the vendor modules that hash the caller's executable path
+ * (the Trustonic and Microtrust TEE drivers).  The 5.10 tree exported it and it
+ * is still in this platform's GKI ABI list; the ACK base carries the function
+ * without the export only because it has no in-tree module user.
+ */
+EXPORT_SYMBOL(get_task_exe_file);
 
 /**
  * get_task_mm - acquire a reference to the task's mm

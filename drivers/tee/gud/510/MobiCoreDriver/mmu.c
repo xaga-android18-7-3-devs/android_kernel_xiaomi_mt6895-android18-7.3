@@ -24,15 +24,6 @@
 #include <linux/device.h>
 #include <linux/version.h>
 #include <linux/dma-buf.h>
-#ifdef CONFIG_DMA_SHARED_BUFFER
-#if KERNEL_VERSION(5, 4, 0) < LINUX_VERSION_CODE
-#include <linux/ion.h>
-#elif KERNEL_VERSION(4, 11, 12) < LINUX_VERSION_CODE
-#include "../../drivers/staging/android/ion/ion.h"
-#elif KERNEL_VERSION(3, 14, 0) < LINUX_VERSION_CODE
-#include "../../drivers/staging/android/ion/ion_priv.h"
-#endif
-#endif
 
 #ifdef CONFIG_XEN
 /* To get the MFN */
@@ -146,7 +137,7 @@ static inline long gup_local(struct mm_struct *mm, uintptr_t start,
 	if (write)
 		gup_flags |= FOLL_WRITE;
 
-	return get_user_pages(start, nr_pages, gup_flags, pages, NULL);
+	return get_user_pages(start, nr_pages, gup_flags, pages);
 }
 #else
 static inline long gup_local(struct mm_struct *mm, uintptr_t start,
@@ -159,7 +150,7 @@ static inline long gup_local(struct mm_struct *mm, uintptr_t start,
 	if (write)
 		gup_flags |= FOLL_WRITE;
 
-	return pin_user_pages(start, nr_pages, gup_flags, pages, NULL);
+	return pin_user_pages(start, nr_pages, gup_flags, pages);
 }
 #endif
 
@@ -685,18 +676,14 @@ void tee_mmu_buffer(struct tee_mmu *mmu, struct mcp_buffer_map *map)
 	map->type = WSM_L1;
 #ifdef CONFIG_DMA_SHARED_BUFFER
 	if (mmu->dma_buf) {
-		/* ION */
-#if KERNEL_VERSION(3, 14, 0) < LINUX_VERSION_CODE
-		if (!(((struct ion_buffer *)mmu->dma_buf->priv)->flags
-		   & ION_FLAG_CACHED)) {
-			map->type |= WSM_UNCACHED;
-			mc_dev_devel("ION buffer Non cacheable");
-		} else {
-			mc_dev_devel("ION buffer cacheable");
-		}
-#else
+		/*
+		 * Ion is gone, so there is no buffer flags word to inspect any
+		 * more: dma-buf heaps do not expose cacheability through
+		 * dma_buf->priv.  Keep the uncached mapping, which is what this
+		 * file already did on kernels without Ion.
+		 */
 		map->type |= WSM_UNCACHED;
-#endif
+		mc_dev_devel("dma_buf Non cacheable");
 	}
 #endif
 	map->mmu = mmu;

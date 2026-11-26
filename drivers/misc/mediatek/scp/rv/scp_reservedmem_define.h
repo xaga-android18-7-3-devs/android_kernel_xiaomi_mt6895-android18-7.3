@@ -99,7 +99,7 @@ static struct scp_reserve_mblock scp_reserve_mblock[] = {
 		.size = 0x0,
 	},
 	{
-		.num = SCP_SPK_MEM_ID,
+		.num = SCP_ELLIPTIC_DEBUG_MEM,
 		.alignment = 0,
 		.start_phys = 0x0,
 		.start_virt = 0x0,
@@ -107,6 +107,14 @@ static struct scp_reserve_mblock scp_reserve_mblock[] = {
 	},
 	{
 		.num = SENS_FB_MEM_ID,
+		.alignment = 0,
+		.start_phys = 0x0,
+		.start_virt = 0x0,
+		.size = 0x0,
+	},
+	{
+		.num = SCP_SPK_MEM_ID,
+		.alignment = 0,
 		.start_phys = 0x0,
 		.start_virt = 0x0,
 		.size = 0x0,

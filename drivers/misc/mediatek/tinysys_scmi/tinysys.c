@@ -228,7 +228,8 @@ static int scmi_tinysys_protocol_init(const struct scmi_protocol_handle *ph)
 	u32 version;
 	struct scmi_tinysys_info *pinfo;
 
-	ph->xops->version_get(ph, &version);
+	/* the core negotiates the version before calling instance_init */
+	version = ph->version;
 
 	dev_dbg(ph->dev, "Tinysys Protocol Version %d.%d\n",
 		PROTOCOL_REV_MAJOR(version), PROTOCOL_REV_MINOR(version));
@@ -247,7 +248,7 @@ static int scmi_tinysys_protocol_init(const struct scmi_protocol_handle *ph)
 const struct scmi_protocol scmi_tinysys_protocol = {
 	.id = SCMI_PROTOCOL_TINYSYS,
 	.owner = THIS_MODULE,
-	.init_instance = &scmi_tinysys_protocol_init,
+	.instance_init = &scmi_tinysys_protocol_init,
 	.ops = &tinysys_proto_ops,
 	.events = &tinysys_protocol_events,
 };
