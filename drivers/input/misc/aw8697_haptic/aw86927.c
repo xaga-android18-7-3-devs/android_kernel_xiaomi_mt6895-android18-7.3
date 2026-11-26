@@ -145,8 +145,9 @@ static int aw86927_i2c_writes(struct aw86927 *aw86927,
 	return ret;
 }
 
-int aw86927_i2c_reads(struct aw86927 *aw86927, unsigned char reg_addr,
-		      unsigned char *buf, unsigned int len)
+static int aw86927_i2c_reads(struct aw86927 *aw86927,
+			     unsigned char reg_addr,
+			     unsigned char *buf, unsigned int len)
 {
 	int ret;
 	struct i2c_msg msg[] = {
@@ -1187,7 +1188,7 @@ static int aw86927_haptic_get_lra_resistance(struct aw86927 *aw86927)
 	return 0;
 }
 
-void aw86927_vibrate_params_init(struct aw86927 *aw86927)
+static void aw86927_vibrate_params_init(struct aw86927 *aw86927)
 {
 	unsigned char i = 0;
 	unsigned char reg_val = 0;
@@ -1256,11 +1257,10 @@ static void aw86927_haptic_misc_para_init(struct aw86927 *aw86927)
 	aw86927->f0_cali_status = true;
 	aw86927->rtp_routine_on = 0;
 	aw86927->rtp_num_max = awinic_rtp_name_len;
-	hrtimer_init(&aw86927->stop_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	aw86927->stop_timer.function = qti_hap_stop_timer;
-	hrtimer_init(&aw86927->hap_disable_timer, CLOCK_MONOTONIC,
-		     HRTIMER_MODE_REL);
-	aw86927->hap_disable_timer.function = qti_hap_disable_timer;
+	hrtimer_setup(&aw86927->stop_timer, qti_hap_stop_timer,
+		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	hrtimer_setup(&aw86927->hap_disable_timer, qti_hap_disable_timer,
+		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	/* Unlock register */
 	aw86927_i2c_write(aw86927, AW86927_REG_TMCFG,
 			  AW86927_BIT_TMCFG_TM_UNLOCK);
@@ -3788,9 +3788,8 @@ static void aw86927_haptic_audio_init(struct aw86927 *aw86927)
 
 	aw86927->haptic_audio.delay_val = 1;
 	aw86927->haptic_audio.timer_val = 21318;
-	hrtimer_init(&aw86927->haptic_audio.timer, CLOCK_MONOTONIC,
-		     HRTIMER_MODE_REL);
-	aw86927->haptic_audio.timer.function = aw86927_haptic_audio_timer_func;
+	hrtimer_setup(&aw86927->haptic_audio.timer, aw86927_haptic_audio_timer_func,
+		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	INIT_WORK(&aw86927->haptic_audio.work,
 		  aw86927_haptic_audio_work_routine);
 	mutex_init(&aw86927->haptic_audio.lock);
@@ -3925,7 +3924,7 @@ static int aw86927_ram_update(struct aw86927 *aw86927)
 {
 	aw86927->ram_init = 0;
 	aw86927->rtp_init = 0;
-	return request_firmware_nowait(THIS_MODULE, FW_ACTION_HOTPLUG,
+	return request_firmware_nowait(THIS_MODULE, FW_ACTION_UEVENT,
 				       awinic_ram_name, aw86927->dev,
 				       GFP_KERNEL, aw86927, aw86927_ram_loaded);
 }
@@ -4343,8 +4342,8 @@ int aw86927_vibrator_init(struct aw86927 *aw86927)
 		return ret;
 	}
 
-	hrtimer_init(&aw86927->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	aw86927->timer.function = aw86927_vibrator_timer_func;
+	hrtimer_setup(&aw86927->timer, aw86927_vibrator_timer_func,
+		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	INIT_WORK(&aw86927->vibrator_work, aw86927_vibrator_work_routine);
 	INIT_WORK(&aw86927->rtp_work, aw86927_rtp_work_routine);
 	mutex_init(&aw86927->lock);
