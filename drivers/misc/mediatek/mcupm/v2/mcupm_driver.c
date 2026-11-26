@@ -292,8 +292,22 @@ static int __init mcupm_reserve_mem_of_init(struct reserved_mem *rmem)
 #endif
 	return 0;
 }
-RESERVEDMEM_OF_DECLARE(mcupm_reservedmem, MCUPM_MEM_RESERVED_KEY,
-	mcupm_reserve_mem_of_init);
+/*
+ * This tree's reserved-memory framework takes a struct reserved_mem_ops in
+ * RESERVEDMEM_OF_DECLARE (its custom node_init/node_fixup/device_init
+ * extension), not the init-function convention this driver was written for.
+ */
+static int __init mcupm_reserve_mem_of_init_node_init(unsigned long fdt_node,
+					 struct reserved_mem *rmem)
+{
+	return mcupm_reserve_mem_of_init(rmem);
+}
+
+static const struct reserved_mem_ops mcupm_reserve_mem_of_init_ops = {
+	.node_init = mcupm_reserve_mem_of_init_node_init,
+};
+
+RESERVEDMEM_OF_DECLARE(mcupm_reservedmem, MCUPM_MEM_RESERVED_KEY, &mcupm_reserve_mem_of_init_ops);
 
 static int mcupm_reserve_memory_init(void)
 {

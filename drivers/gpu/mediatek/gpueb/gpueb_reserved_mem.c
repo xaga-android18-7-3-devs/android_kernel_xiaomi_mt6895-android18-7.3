@@ -43,8 +43,22 @@ int gpueb_reserve_mem_of_init(struct reserved_mem *rmem)
 
 	return 0;
 }
-RESERVEDMEM_OF_DECLARE(gpueb_reserve_mem_init,
-		GPUEB_MEM_RESERVED_KEY, gpueb_reserve_mem_of_init);
+/*
+ * This tree's reserved-memory framework takes a struct reserved_mem_ops in
+ * RESERVEDMEM_OF_DECLARE (its custom node_init/node_fixup/device_init
+ * extension), not the init-function convention this driver was written for.
+ */
+static int __init gpueb_reserve_mem_of_init_node_init(unsigned long fdt_node,
+					 struct reserved_mem *rmem)
+{
+	return gpueb_reserve_mem_of_init(rmem);
+}
+
+static const struct reserved_mem_ops gpueb_reserve_mem_of_init_ops = {
+	.node_init = gpueb_reserve_mem_of_init_node_init,
+};
+
+RESERVEDMEM_OF_DECLARE(gpueb_reserve_mem_init, GPUEB_MEM_RESERVED_KEY, &gpueb_reserve_mem_of_init_ops);
 
 phys_addr_t gpueb_get_reserve_mem_phys(unsigned int id)
 {

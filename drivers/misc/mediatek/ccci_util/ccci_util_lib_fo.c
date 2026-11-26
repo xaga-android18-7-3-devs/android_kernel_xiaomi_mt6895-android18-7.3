@@ -1683,14 +1683,25 @@ int ccci_reserve_mem_of_init(struct reserved_mem *rmem)
 	return 0;
 }
 
-RESERVEDMEM_OF_DECLARE(ccci_reserve_mem_md1_init,
-	CCCI_MD1_MEM_RESERVED_KEY, ccci_reserve_mem_of_init);
-RESERVEDMEM_OF_DECLARE(ccci_reserve_mem_md2_init,
-	CCCI_MD2_MEM_RESERVED_KEY, ccci_reserve_mem_of_init);
-RESERVEDMEM_OF_DECLARE(ccci_reserve_mem_md3_init,
-	CCCI_MD3_MEM_RESERVED_KEY, ccci_reserve_mem_of_init);
-RESERVEDMEM_OF_DECLARE(ccci_reserve_smem_md1md3_init,
-	CCCI_MD1MD3_SMEM_RESERVED_KEY, ccci_reserve_mem_of_init);
+/*
+ * This tree's reserved-memory framework takes a struct reserved_mem_ops in
+ * RESERVEDMEM_OF_DECLARE (its custom node_init/node_fixup/device_init
+ * extension), not the init-function convention this driver was written for.
+ */
+static int __init ccci_reserve_mem_of_init_node_init(unsigned long fdt_node,
+					 struct reserved_mem *rmem)
+{
+	return ccci_reserve_mem_of_init(rmem);
+}
+
+static const struct reserved_mem_ops ccci_reserve_mem_of_init_ops = {
+	.node_init = ccci_reserve_mem_of_init_node_init,
+};
+
+RESERVEDMEM_OF_DECLARE(ccci_reserve_mem_md1_init, CCCI_MD1_MEM_RESERVED_KEY, &ccci_reserve_mem_of_init_ops);
+RESERVEDMEM_OF_DECLARE(ccci_reserve_mem_md2_init, CCCI_MD2_MEM_RESERVED_KEY, &ccci_reserve_mem_of_init_ops);
+RESERVEDMEM_OF_DECLARE(ccci_reserve_mem_md3_init, CCCI_MD3_MEM_RESERVED_KEY, &ccci_reserve_mem_of_init_ops);
+RESERVEDMEM_OF_DECLARE(ccci_reserve_smem_md1md3_init, CCCI_MD1MD3_SMEM_RESERVED_KEY, &ccci_reserve_mem_of_init_ops);
 #endif
 
 
