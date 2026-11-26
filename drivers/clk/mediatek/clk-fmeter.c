@@ -98,3 +98,6 @@ void fmeter_set_ops(const struct fmeter_ops *ops)
 	fm_ops = ops;
 }
 EXPORT_SYMBOL(fmeter_set_ops);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("MediaTek clock fmeter");
