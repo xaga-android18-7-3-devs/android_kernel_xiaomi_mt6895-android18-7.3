@@ -661,9 +661,14 @@ static void mtu3_regs_init(struct mtu3 *mtu)
 	mtu3_writel(mbase, U3D_DEVICE_CONF, 0);
 	/* vbus detected by HW */
 	mtu3_clrbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
+
+	ssusb_set_force_vbus(mtu->ssusb, true);
 	/* use new QMU format when HW version >= 0x1003 */
 	if (mtu->gen2cp)
 		mtu3_writel(mbase, U3D_QFCR, ~0x0);
+
+	/* update txdeemph */
+	ssusb_set_txdeemph(mtu->ssusb);
 }
 
 static irqreturn_t mtu3_link_isr(struct mtu3 *mtu)
@@ -890,11 +895,14 @@ static int mtu3_hw_init(struct mtu3 *mtu)
 
 	mtu3_regs_init(mtu);
 
+	ssusb_set_power_state(mtu->ssusb, MTU3_STATE_POWER_ON);
+
 	return 0;
 }
 
 static void mtu3_hw_exit(struct mtu3 *mtu)
 {
+	ssusb_set_power_state(mtu->ssusb, MTU3_STATE_POWER_OFF);
 	mtu3_device_disable(mtu);
 	mtu3_mem_free(mtu);
 }

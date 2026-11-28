@@ -92,7 +92,12 @@ struct mtu3_request;
  */
 #define EP0_RESPONSE_BUF  6
 
-#define BULK_CLKS_CNT	6
+/*
+ * The upstream binding names the xHCI clock "xhci_ck", while the vendor 5.10
+ * DTS (which xaga uses) names it "host_ck"; request both so the vendor DTB
+ * keeps the SSUSB xHCI/reference clock domain running.
+ */
+#define BULK_CLKS_CNT	7
 
 /* device operated link and speed got from DEVICE_CONF register */
 enum mtu3_speed {
@@ -276,6 +281,12 @@ struct ssusb_mtk {
 	int u2p_dis_msk;
 	int u3p_dis_msk;
 	struct dentry *dbgfs_root;
+	/* vendor 5.10 knobs, parsed from the MTK DTS */
+	bool force_vbus;
+	bool hw_req_ctrl;
+	bool noise_still_tr;
+	bool gen1_txdeemph;
+	bool clk_mgr;
 	/* usb wakeup for host mode */
 	bool uwk_en;
 	struct regmap *uwk;
@@ -432,6 +443,17 @@ static inline void mtu3_clrbits(void __iomem *base, u32 offset, u32 bits)
 }
 
 int ssusb_check_clocks(struct ssusb_mtk *ssusb, u32 ex_clks);
+/* vendor 5.10 USB power/clk glue (SPM request, force-vbus, txdeemph) */
+enum mtu3_power_state {
+	MTU3_STATE_POWER_OFF = 0,
+	MTU3_STATE_POWER_ON,
+	MTU3_STATE_SUSPEND,
+	MTU3_STATE_RESUME,
+};
+void ssusb_set_power_state(struct ssusb_mtk *ssusb, enum mtu3_power_state state);
+void ssusb_set_force_vbus(struct ssusb_mtk *ssusb, bool vbus_on);
+void ssusb_set_txdeemph(struct ssusb_mtk *ssusb);
+void ssusb_set_noise_still_tr(struct ssusb_mtk *ssusb);
 struct usb_request *mtu3_alloc_request(struct usb_ep *ep, gfp_t gfp_flags);
 void mtu3_free_request(struct usb_ep *ep, struct usb_request *req);
 void mtu3_req_complete(struct mtu3_ep *mep,
