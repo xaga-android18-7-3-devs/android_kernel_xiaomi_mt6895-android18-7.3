@@ -628,7 +628,16 @@ static s32 mtk_smi_dbg_parse(struct platform_device *pdev,
 		return -EINVAL;
 	node[id].pa = res->start;
 
-	va = devm_ioremap(&pdev->dev, res->start, 0x1000);
+	/*
+	 * The registers belong to the platform device driven by mtk-smi, not to
+	 * us: take a plain mapping.  devm_ioremap() would attach a devres entry
+	 * to that foreign device, and really_probe() rejects any device that
+	 * already has devres with -EBUSY ("Resources present before probing"),
+	 * so the larb/common driver could never bind when this debug driver is
+	 * initialised first (module load order).  The mapping is created once
+	 * and never torn down, so there is nothing to release either way.
+	 */
+	va = ioremap(res->start, 0x1000);
 	if (IS_ERR(va))
 		return PTR_ERR(va);
 	node[id].va = va;
@@ -725,7 +734,8 @@ static s32 mtk_smi_dbg_probe(struct mtk_smi_dbg *smi)
 			return -EINVAL;
 		smi->rsi[id].pa = res->start;
 
-		va = devm_ioremap(&pdev->dev, res->start, 0x1000);
+		/* See mtk_smi_dbg_parse(): must not add devres to this device. */
+		va = ioremap(res->start, 0x1000);
 		if (IS_ERR(va))
 			return PTR_ERR(va);
 		smi->rsi[id].va = va;
