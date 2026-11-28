@@ -733,6 +733,15 @@ struct regmap *mtk_clk_get_hwv_regmap(struct device_node *node)
 	struct regmap *regmap_hwv;
 
 	hwv_node = of_parse_phandle(node, "mediatek,hardware-voter", 0);
+	/*
+	 * The vendor 5.10 DTS (which this device still uses, and which LK also
+	 * reads) names the same phandle "hw-voter-regmap".  Without this
+	 * fallback every HWV clock fails to register (-ENXIO), which takes the
+	 * topckgen muxes and the apmixedsys HWV PLLs with it -- and mmdvfs then
+	 * dereferences the resulting ERR_PTR(-ENOENT) as a struct clk.
+	 */
+	if (!hwv_node)
+		hwv_node = of_parse_phandle(node, "hw-voter-regmap", 0);
 	if (!hwv_node)
 		return NULL;
 
