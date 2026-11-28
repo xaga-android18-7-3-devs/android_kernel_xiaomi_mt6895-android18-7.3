@@ -4840,17 +4840,6 @@ static int mtk_drm_kms_init(struct drm_device *drm)
 	DDPINFO("%s-\n", __func__);
 	mtk_drm_init_dummy_table(private);
 
-	pr_err("XAGA-STAGE kms_init: BEFORE first_enable (LK handoff state)\n");
-	{
-		void __iomem *dsc = ioremap(0x14015000, 0x1000);
-		void __iomem *dsi = ioremap(0x14017000, 0x1000);
-
-		pr_err("XAGA-DSC[handoff] CON=0x%08x INTSTA=0x%08x DSI_INTSTA=0x%08x\n",
-		       readl(dsc + 0x00), readl(dsc + 0x08),
-		       readl(dsi + 0x0c));
-		iounmap(dsc);
-		iounmap(dsi);
-	}
 	mtk_drm_first_enable(drm);
 
 	pr_err("XAGA-STAGE kms_init done, first_enable done\n");

@@ -8697,6 +8697,45 @@ static const struct of_device_id mtk_dsi_of_match[] = {
 	{},
 };
 
+/*
+ * XAGA bring-up helper: dump the state of the display power-domain plumbing
+ * (scpsys provider, its device links and the mmsys consumer) so that a boot
+ * failure in the DSI path can be attributed to a missing genpd provider.
+ */
+static void xaga_disp_pd_dump(const char *tag)
+{
+	struct device_node *np;
+	struct platform_device *pdev;
+	struct device_link *link;
+	int i;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6895-scpsys");
+	pdev = np ? of_find_device_by_node(np) : NULL;
+	pr_err("XAGA-PD[%s]: scpsys pdev=%px drv=%s\n", tag, pdev,
+	       (pdev && pdev->dev.driver) ? pdev->dev.driver->name : "NONE");
+	if (pdev) {
+		i = 0;
+		list_for_each_entry(link, &pdev->dev.links.suppliers, c_node)
+			pr_err("XAGA-PD[%s]:  sup[%d]=%s link_status=%d drv=%s\n",
+			       tag, i++, dev_name(link->supplier), link->status,
+			       link->supplier->driver ?
+			       link->supplier->driver->name : "NONE");
+		pr_err("XAGA-PD[%s]:  supplier_count=%d dev_status=%d\n", tag, i,
+		       pdev->dev.links.status);
+	}
+	if (np)
+		of_node_put(np);
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6895-disp");
+	pdev = np ? of_find_device_by_node(np) : NULL;
+	pr_err("XAGA-PD[%s]: disp pdev=%px drv=%s pm_domain=%s usage=%d\n", tag,
+	       pdev, (pdev && pdev->dev.driver) ? pdev->dev.driver->name : "NONE",
+	       (pdev && pdev->dev.pm_domain) ? "yes" : "no",
+	       pdev ? atomic_read(&pdev->dev.power.usage_count) : -1);
+	if (np)
+		of_node_put(np);
+}
+
 static int mtk_dsi_probe(struct platform_device *pdev)
 {
 	struct mtk_dsi *dsi;
@@ -8753,8 +8792,6 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 			}
 			if (dsi->panel)
 				dsi->ext = find_panel_ext(dsi->panel);
-			pr_err("XAGA-DBG[dsi_probe] panel=%px ext=%px\n",
-				dsi->panel, dsi->ext);
 			if (dsi->slave_dsi) {
 				dsi->slave_dsi->ext = dsi->ext;
 				dsi->slave_dsi->panel = dsi->panel;
@@ -8789,9 +8826,6 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 
 	regs = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	dsi->regs = devm_ioremap_resource(dev, regs);
-	pr_err("XAGA-DSI[probe] INTSTA=0x%08x INTEN=0x%08x START=0x%08x\n",
-	       readl(dsi->regs + DSI_INTSTA), readl(dsi->regs + DSI_INTEN),
-	       readl(dsi->regs + DSI_START));
 	if (IS_ERR(dsi->regs)) {
 		ret = PTR_ERR(dsi->regs);
 		dev_err(dev, "Failed to ioremap memory: %d\n", ret);
@@ -8831,20 +8865,6 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 		goto error;
 	}
 
-	writel(0, dsi->regs + DSI_INTSTA);
-	writel(0, dsi->regs + DSI_INTEN);
-	irq_set_status_flags(irq_num, IRQ_TYPE_LEVEL_HIGH);
-	ret = devm_request_irq(
-		&pdev->dev, irq_num, dsi->driver_data->irq_handler,
-		IRQF_TRIGGER_NONE | IRQF_SHARED, dev_name(&pdev->dev), dsi);
-	if (ret) {
-		DDPAEE("%s:%d, failed to request irq:%d ret:%d\n",
-				__func__, __LINE__,
-				irq_num, ret);
-		ret = -EPROBE_DEFER;
-		goto error;
-	}
-
 	init_waitqueue_head(&dsi->irq_wait_queue);
 
 	INIT_DELAYED_WORK(&dsi->gir_off_delayed_work, panel_gir_off_delayed_work);
@@ -8859,6 +8879,7 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 
 	/* Assume DSI0 enable already in LK */
 	if (dsi->ddp_comp.id == DDP_COMPONENT_DSI0) {
+		xaga_disp_pd_dump("dsi_probe");
 #ifndef CONFIG_MTK_DISP_NO_LK
 		if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
 			phy_power_on(dsi->phy);
@@ -8875,6 +8896,27 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 		dsi->output_en = true;
 		dsi->clk_refcnt = 1;
 #endif
+	}
+
+	/*
+	 * The DSI register interface is only reachable once the engine/digital
+	 * clocks are running. On a built-in driver probe this is guaranteed by
+	 * the bootloader handoff state, but a module probe runs after
+	 * clk_disable_unused(), so touch the registers only after the clocks
+	 * have been enabled above.
+	 */
+	writel(0, dsi->regs + DSI_INTSTA);
+	writel(0, dsi->regs + DSI_INTEN);
+	irq_set_status_flags(irq_num, IRQ_TYPE_LEVEL_HIGH);
+	ret = devm_request_irq(
+		&pdev->dev, irq_num, dsi->driver_data->irq_handler,
+		IRQF_TRIGGER_NONE | IRQF_SHARED, dev_name(&pdev->dev), dsi);
+	if (ret) {
+		DDPAEE("%s:%d, failed to request irq:%d ret:%d\n",
+				__func__, __LINE__,
+				irq_num, ret);
+		ret = -EPROBE_DEFER;
+		goto error;
 	}
 
 	platform_set_drvdata(pdev, dsi);
