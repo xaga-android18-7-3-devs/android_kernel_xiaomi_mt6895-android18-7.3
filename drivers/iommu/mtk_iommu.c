@@ -1799,6 +1799,14 @@ static struct iommu_device *mtk_iommu_probe_device(struct device *dev)
 		return ERR_PTR(-ENODEV); /* Not a iommu client device */
 
 	data = dev_iommu_priv_get(dev);
+	/*
+	 * of_xlate() can run before this driver (a module) has published its
+	 * drvdata, in which case the priv pointer stayed NULL.  Do not hand
+	 * back &NULL->iommu: tell the core this device is not ours, the
+	 * dma_configure() path will run again and re-do the translation.
+	 */
+	if (!data)
+		return ERR_PTR(-ENODEV);
 
 	return &data->iommu;
 }
@@ -1816,9 +1824,13 @@ static void mtk_iommu_release_device(struct device *dev)
 static struct iommu_group *mtk_iommu_device_group(struct device *dev)
 {
 	struct mtk_iommu_data *c_data = dev_iommu_priv_get(dev), *data;
-	struct list_head *hw_list = c_data->hw_list;
+	struct list_head *hw_list;
 	struct iommu_group *group;
 	int domid;
+
+	if (!c_data)
+		return ERR_PTR(-ENODEV);
+	hw_list = c_data->hw_list;
 
 	data = mtk_iommu_get_first_data(hw_list);
 	if (!data)
@@ -1858,12 +1870,23 @@ static int mtk_iommu_of_xlate(struct device *dev,
 	}
 
 	if (!dev_iommu_priv_get(dev)) {
+		struct mtk_iommu_data *m4udata;
+
 		/* Get the m4u device */
 		m4updev = of_find_device_by_node(args->np);
-		if (WARN_ON(!m4updev))
-			return -EINVAL;
+		if (!m4updev)
+			return -EPROBE_DEFER;
 
-		dev_iommu_priv_set(dev, platform_get_drvdata(m4updev));
+		m4udata = platform_get_drvdata(m4updev);
+		if (!m4udata) {
+			/*
+			 * The IOMMU is built as a module and has not probed yet;
+			 * defer instead of caching a NULL iommu_priv.
+			 */
+			put_device(&m4updev->dev);
+			return -EPROBE_DEFER;
+		}
+		dev_iommu_priv_set(dev, m4udata);
 
 		put_device(&m4updev->dev);
 	}
@@ -2723,17 +2746,14 @@ skip_smi:
 
 	platform_set_drvdata(pdev, data);
 
-	ret = iommu_device_sysfs_add(&data->iommu, dev, NULL,
-				     "mtk-iommu.%pa", &ioaddr);
-	if (ret)
-		goto out_link_remove;
-
-	ret = iommu_device_register(&data->iommu, &mtk_iommu_ops, dev);
-	if (ret)
-		goto out_sysfs_remove;
-
 	spin_lock_init(&data->tlb_lock);
 
+	/*
+	 * 7.3's iommu_device_register() immediately walks the bus and calls
+	 * ->device_group() for every client, and that callback looks up
+	 * c_data->hw_list.  Publish the list membership before registering,
+	 * otherwise hw_list is still NULL here.
+	 */
 	if (MTK_IOMMU_HAS_FLAG(data->plat_data, SHARE_PGTABLE)) {
 		list_add_tail(&data->list, &m4ulist);
 		data->hw_list = &m4ulist;
@@ -2743,12 +2763,21 @@ skip_smi:
 		data->hw_list = data->plat_data->hw_list;
 	}
 
+	ret = iommu_device_sysfs_add(&data->iommu, dev, NULL,
+				     "mtk-iommu.%pa", &ioaddr);
+	if (ret)
+		goto out_list_del;
+
+	ret = iommu_device_register(&data->iommu, &mtk_iommu_ops, dev);
+	if (ret)
+		goto out_sysfs_remove;
+
 	if (data->plat_data->iommu_type == MM_IOMMU &&
 	    !MTK_IOMMU_HAS_FLAG(data->plat_data, IOMMU_EN_PRE)) {
 		ret = component_master_add_with_match(dev, &mtk_iommu_com_ops,
 						      match);
 		if (ret)
-			goto out_list_del;
+			goto out_unregister_list;
 	}
 
 	/* register the notifier for power domain just for mm_iommu */
@@ -2793,11 +2822,12 @@ skip_smi:
 		(unsigned long)data->hw_list);
 	return ret;
 
-out_list_del:
-	list_del(&data->list);
+out_unregister_list:
 	iommu_device_unregister(&data->iommu);
 out_sysfs_remove:
 	iommu_device_sysfs_remove(&data->iommu);
+out_list_del:
+	list_del(&data->list);
 out_link_remove:
 	device_link_remove(data->smicomm_dev, dev);
 out_runtime_disable:
