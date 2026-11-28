@@ -5297,6 +5297,9 @@
 			bootmode = <&chosen>;
 
 			mediatek,ufs-qos;
+			/* 7.3 core needs MCQ or LSDBS; UFS_MTK_CAP_DISABLE_MCQ maps to
+			 * UFSHCD_QUIRK_BROKEN_LSDBS_CAP and enables legacy doorbell mode */
+			mediatek,ufs-disable-mcq;
 		};
 
 		scp: scp@1c700000 {

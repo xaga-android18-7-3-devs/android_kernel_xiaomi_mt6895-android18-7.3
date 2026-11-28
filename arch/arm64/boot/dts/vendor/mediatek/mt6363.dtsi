@@ -120,6 +120,12 @@
 		};
 
 		regulators {
+			/* Upstream mt6363-regulator.c binds to this node; the
+			 * stock 5.10 DT has no compatible here, so the MFD cell
+			 * (mediatek,mt6363-regulator-mt6895) could not find it
+			 * and UFS's vcc-supply never resolved. */
+			compatible = "mediatek,mt6363-regulator-mt6895";
+
 			mt6363_vs2: VS2 {
 				regulator-compatible = "VS2";
 				regulator-name = "mt6363_vs2";
