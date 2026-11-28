@@ -527,11 +527,15 @@ static const struct mtk_i2c_compatible mt8192_compat = {
 	.max_dma_support = 36,
 };
 
-/* MT6895 (Dimensity 8100): same i2c gen as the mt6983 controller. The stock
- * compatible is "mediatek,mt6983-i2c". slave_addr_ver=1 -> the slave address
- * must be written to SLAVE_ADDR1 (0x94), not SLAVE_ADDR (0x04); fifo_size=16
- * -> small transfers run in FIFO mode (the DMA path otherwise leaves the RX
- * buffer zeroed on this hardware). */
+/* MT6895 (Dimensity 8100): same i2c gen as the mt6983 controller. The vendor
+ * DTS (which xaga uses) spells the compatible "mediatek,mt6983-i2c", so both
+ * strings are matched below - without the mt6983 id every i2c controller on
+ * the board stays unbound, which takes the whole mt6375/TCPM/charger chain
+ * (and therefore VBUS/Type-C role detection) down with it.
+ * slave_addr_ver=1 -> the slave address must be written to SLAVE_ADDR1
+ * (0x94), not SLAVE_ADDR (0x04); fifo_size=16 -> small transfers run in FIFO
+ * mode (the DMA path otherwise leaves the RX buffer zeroed on this
+ * hardware). */
 static const struct mtk_i2c_compatible mt6895_compat = {
 	.regs = mt_i2c_regs_v2,
 	.pmic_i2c = 0,
@@ -560,6 +564,7 @@ static const struct of_device_id mtk_i2c_of_match[] = {
 	{ .compatible = "mediatek,mt8186-i2c", .data = &mt8186_compat },
 	{ .compatible = "mediatek,mt8188-i2c", .data = &mt8188_compat },
 	{ .compatible = "mediatek,mt8192-i2c", .data = &mt8192_compat },
+	{ .compatible = "mediatek,mt6983-i2c", .data = &mt6895_compat },
 	{ .compatible = "mediatek,mt6895-i2c", .data = &mt6895_compat },
 	{}
 };
