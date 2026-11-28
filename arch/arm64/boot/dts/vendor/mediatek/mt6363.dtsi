@@ -154,6 +154,7 @@
 			mt6363_vbuck3: VBUCK3 {
 				regulator-compatible = "VBUCK3";
 				regulator-name = "mt6363_vbuck3";
+				regulator-always-on;
 				regulator-min-microvolt = <300000>;
 				regulator-max-microvolt = <1193750>;
 				regulator-enable-ramp-delay = <200>;
@@ -186,6 +187,7 @@
 			mt6363_vbuck7: VBUCK7 {
 				regulator-compatible = "VBUCK7";
 				regulator-name = "mt6363_vbuck7";
+				regulator-always-on;
 				regulator-min-microvolt = <300000>;
 				regulator-max-microvolt = <1193750>;
 				regulator-enable-ramp-delay = <300>;
@@ -369,6 +371,7 @@
 			mt6363_vufs12: VUFS12 {
 				regulator-compatible = "VUFS12";
 				regulator-name = "mt6363_vufs12";
+				regulator-always-on;
 				regulator-min-microvolt = <550000>;
 				regulator-max-microvolt = <1850000>;
 				regulator-enable-ramp-delay = <280>;

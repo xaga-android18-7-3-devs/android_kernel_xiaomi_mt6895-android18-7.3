@@ -102,6 +102,7 @@
 			mt6368_vbuck1: VBUCK1 {
 				regulator-compatible = "VBUCK1";
 				regulator-name = "mt6368_vbuck1";
+				regulator-always-on;
 				regulator-min-microvolt = <300000>;
 				regulator-max-microvolt = <1193750>;
 				regulator-enable-ramp-delay = <200>;
@@ -118,6 +119,7 @@
 			mt6368_vbuck3: VBUCK3 {
 				regulator-compatible = "VBUCK3";
 				regulator-name = "mt6368_vbuck3";
+				regulator-always-on;
 				regulator-min-microvolt = <300000>;
 				regulator-max-microvolt = <1193750>;
 				regulator-enable-ramp-delay = <180>;
@@ -183,6 +185,7 @@
 			mt6368_vrf18_aif: VRF18_AIF {
 				regulator-compatible = "VRF18_AIF";
 				regulator-name = "mt6368_vrf18_aif";
+				regulator-always-on;
 				regulator-min-microvolt = <600000>;
 				regulator-max-microvolt = <2100000>;
 				regulator-enable-ramp-delay = <200>;
@@ -248,6 +251,7 @@
 			mt6368_vaud18: VAUD18 {
 				regulator-compatible = "VAUD18";
 				regulator-name = "mt6368_vaud18";
+				regulator-always-on;
 				regulator-min-microvolt = <600000>;
 				regulator-max-microvolt = <2100000>;
 				regulator-enable-ramp-delay = <680>;
