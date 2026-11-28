@@ -4,8 +4,20 @@
  * Author: Ren-Ting Wang <ren-ting.wang@mediatek.com>
  */
 
+/*
+ * XAGA: do not force-off the clocks the bootloader left running.
+ *
+ * These nodes enable-then-disable every clock a subsystem left on, which is
+ * what we want for camera/vcodec/MDP/... but not for the display: its driver
+ * is a module and probes after this cleanup, so the DSI would lose its
+ * dsi_occ_sel / mmsys gates while it is scanning out and the panel would keep
+ * whatever frame it latched (the LK logo on a lucky boot, garbage otherwise).
+ *
+ * The driver still gates its own clocks through runtime PM once it is up, so
+ * this only affects the window between the bootloader and the first driver.
+ */
 &disable_unused {
-	status = "okay";
+	status = "disabled";
 	disable-unused-clk-mdpsys1 {
 		compatible = "mediatek,clk-disable-unused";
 		clocks =
