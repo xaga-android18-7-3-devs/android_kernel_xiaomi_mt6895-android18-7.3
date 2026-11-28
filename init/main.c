@@ -114,6 +114,7 @@
 #include <asm/setup.h>
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
+#include <linux/xaga_marker.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/initcall.h>
@@ -1009,6 +1010,7 @@ void start_kernel(void)
 	pr_notice("%s", linux_banner);
 	setup_arch(&command_line);
 	mm_core_init_early();
+	xaga_marker_stage(8);
 	/* Static keys and static calls are needed by LSMs */
 	jump_label_init();
 	static_call_init();
@@ -1568,11 +1570,13 @@ static int __ref kernel_init(void *unused)
 	async_synchronize_full();
 
 	system_state = SYSTEM_FREEING_INITMEM;
+	xaga_marker_stage(13);
 	kprobe_free_init_mem();
 	ftrace_free_init_mem();
 	kgdb_free_init_mem();
 	exit_boot_config();
 	free_initmem();
+	xaga_marker_stage(14);
 	mark_readonly();
 
 	/*
@@ -1587,6 +1591,7 @@ static int __ref kernel_init(void *unused)
 	rcu_end_inkernel_boot();
 
 	do_sysctl_args();
+	xaga_marker_stage(15);
 
 	if (ramdisk_execute_command) {
 		ret = run_init_process(ramdisk_execute_command);

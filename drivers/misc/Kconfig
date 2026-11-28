@@ -603,4 +603,32 @@ config SIMTRAY_STATUS
 	  Say 'y' here to support SIM tray GPIO detection
 
 source "drivers/misc/mediatek/Kconfig"
+config XAGA_PANIC
+	tristate "deliberate panic helper (bring-up only)"
+	help
+	  Panics the kernel on purpose shortly after boot so the bootloader
+	  (AEE app) writes a fresh expdb dump.  Bring-up only, never enable in
+	  a product.
+
+config XAGA_PANIC_AFTER_MS
+	int "panic delay in milliseconds"
+	depends on XAGA_PANIC
+	default 15000
+	help
+	  Delay between the panic helper's initcall and the forced panic.
+
 source "drivers/misc/hwid/Kconfig"
+
+config XAGA_MARKER_WRITER
+	bool "xaga boot-stage marker writer (XAGR ring)"
+	depends on ARM64
+	help
+	  xaga (Redmi Note 11T Pro / POCO X4 GT / Redmi K50i, MT6895) boot
+	  trace writer.  Armed at the head of arm64 setup_arch and mirrors
+	  every printk() into a circular XAGR ring in the log_store reserved
+	  DRAM region (0x7ffbf000), which survives an AP watchdog reboot and
+	  is restored into the expdb partition by LK's PL_LOG_STORE on the
+	  next boot, so a boot hang can be located even when the kernel dies
+	  before any console is up.
+
+	  Only the xaga config fragment enables this; leave it off elsewhere.

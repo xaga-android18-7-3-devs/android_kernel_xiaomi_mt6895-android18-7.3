@@ -73,5 +73,7 @@ obj-y				+= amd-sbi/
 obj-$(CONFIG_MISC_RP1)		+= rp1/
 obj-$(CONFIG_INTEL_SSEI)	+= issei/
 obj-y				+= mediatek/
+obj-$(CONFIG_XAGA_PANIC)	+= xaga-panic.o
 obj-y				+= hwid/
 obj-$(CONFIG_SIMTRAY_STATUS) += simtray.o
+obj-$(CONFIG_XAGA_MARKER_WRITER)	+= xaga-marker-writer.o

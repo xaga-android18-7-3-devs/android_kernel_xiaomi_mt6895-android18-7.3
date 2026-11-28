@@ -17,6 +17,7 @@
 #include <linux/cache.h>
 #include <linux/screen_info.h>
 #include <linux/init.h>
+#include <linux/xaga_marker.h>
 #include <linux/kexec.h>
 #include <linux/root_dev.h>
 #include <linux/cpu.h>
@@ -289,6 +290,11 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	early_fixmap_init();
 	early_ioremap_init();
+
+	/* Earliest point the fixmap maps the xaga log_store ring
+	 * (0x7ffbf000); from here on every printk() is mirrored into it and
+	 * LK restores the region into expdb on the next boot. */
+	xaga_marker_early_init();
 
 	setup_machine_fdt(__fdt_pointer);
 

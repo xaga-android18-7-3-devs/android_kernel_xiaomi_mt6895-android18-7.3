@@ -45,6 +45,7 @@
 #include <linux/irq_work.h>
 #include <linux/ctype.h>
 #include <linux/uio.h>
+#include <linux/xaga_marker.h>
 #include <linux/sched/clock.h>
 #include <linux/sched/debug.h>
 #include <linux/sched/task_stack.h>
@@ -2445,6 +2446,11 @@ asmlinkage int vprintk_emit(int facility, int level,
 {
 	struct console_flush_type ft;
 	int printed_len;
+
+	/* Mirror the early printk stream into the xaga XAGR ring (log_store,
+	 * restored to expdb by LK on the next boot).  No-op unless armed at
+	 * the head of setup_arch. */
+	xaga_marker_early_printk(fmt, args);
 
 	/* Suppress unimportant messages after panic happens */
 	if (unlikely(suppress_printk))
