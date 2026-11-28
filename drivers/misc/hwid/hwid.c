@@ -99,8 +99,46 @@ static ssize_t hwid_build_adc_show(struct kobject *kobj,
 	return snprintf(buf, PAGE_SIZE, "%d\n", build_adc);
 }
 
+int xaga_hwid_inited;
+EXPORT_SYMBOL(xaga_hwid_inited);
+
+static void hwid_dump_cmdline(void)
+{
+	struct file *f;
+	char *buf;
+	loff_t pos = 0;
+	ssize_t n;
+
+	buf = kmalloc(2048, GFP_KERNEL);
+	if (!buf)
+		return;
+	f = filp_open("/proc/cmdline", O_RDONLY, 0);
+	if (IS_ERR(f)) {
+		pr_err("XAGA-HWID: cannot open /proc/cmdline\n");
+		kfree(buf);
+		return;
+	}
+	n = kernel_read(f, buf, 2047, &pos);
+	filp_close(f, NULL);
+	if (n > 0) {
+		unsigned off;
+
+		buf[n] = '\0';
+		pr_err("XAGA-HWID: sku NULL inited=%d cmdlen=%zd\n",
+		       xaga_hwid_inited, n);
+		/* printk truncates long lines: emit the cmdline in 160-byte
+		 * chunks so the whole thing survives into the ring. */
+		for (off = 0; off < (unsigned)n; off += 160) {
+			pr_err("XAGA-CMD[%03u] %.160s\n", off, buf + off);
+		}
+	}
+	kfree(buf);
+}
+
 const char *get_hw_sku(void)
 {
+	if (!sku)
+		hwid_dump_cmdline();
 	return sku;
 }
 EXPORT_SYMBOL(get_hw_sku);
@@ -150,6 +188,11 @@ static struct attribute_group attr_group = {
 static int __init hwid_module_init(void)
 {
 	int ret = -ENOMEM;
+
+	xaga_hwid_inited = 1;
+	pr_info("XAGA-HWID: module init sku=%s country=%s level=%s version=%s\n",
+		sku ? sku : "NULL", country ? country : "NULL",
+		level ? level : "NULL", version ? version : "NULL");
 
 	hwid_kobj = kobject_create_and_add("hwid", NULL);
 	if (!hwid_kobj) {
