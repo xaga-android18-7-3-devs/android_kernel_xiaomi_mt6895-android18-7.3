@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/mfd/syscon.h>
 #include <linux/of_device.h>
+#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_opp.h>
@@ -693,6 +694,23 @@ static int __init mt6895_scpsys_init(void)
 	pr_info("XAGA-SCPSYS: driver init ret=%d\n", ret);
 	return ret;
 }
+
+static int __init mt6895_scpsys_dbg_init(void)
+{
+	struct platform_device *pdev;
+	struct device_node *np;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6895-scpsys");
+	pdev = np ? of_find_device_by_node(np) : NULL;
+	pr_info("XAGA-SCPSYS-DBG: node=%pOF pdev=%px drv=%s links_status=%d\n",
+		np, pdev, (pdev && pdev->dev.driver) ?
+		pdev->dev.driver->name : "NONE",
+		pdev ? pdev->dev.links.status : -1);
+	if (np)
+		of_node_put(np);
+	return 0;
+}
+late_initcall_sync(mt6895_scpsys_dbg_init);
 
 static void __exit mt6895_scpsys_exit(void)
 {
