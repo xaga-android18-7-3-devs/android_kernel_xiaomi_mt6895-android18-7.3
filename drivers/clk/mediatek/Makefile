@@ -5,7 +5,7 @@ obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-mtk.o clk-pll.o clk-gate.o clk-apmixed.
 # body of fhctl.ko (see the fhctl-* lines below).  Building it from both places
 # links a module body into vmlinux, and clk-pllfh.c does not even compile
 # against the vendor clk-fhctl.h.
-obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-disable-unused.o
+obj-$(CONFIG_MTK_CLK_DISABLE_UNUSED) += clk-disable-unused.o
 # The vendor clock/power-domain debug helpers are part of the same built-in
 # object as the rest of the framework (5.10 had them on this line), and the
 # per-SoC clk-chk/clk-dbg/pd-chk modules depend on their exports.

@@ -11,6 +11,23 @@ config COMMON_CLK_MEDIATEK
 	help
 	  MediaTek SoCs' clock support.
 
+config MTK_CLK_DISABLE_UNUSED
+	tristate "MediaTek clock disable-unused driver"
+	depends on COMMON_CLK_MEDIATEK
+	default y
+	help
+	  The "mediatek,clk-disable-unused" nodes enable-then-disable every
+	  clock a subsystem left running, so the gates the bootloader left
+	  open are closed again.
+
+	  This is a separate symbol because the driver has to stay modular
+	  here: the vendor 5.10 build gets a clk-disable-unused.ko for free
+	  from CONFIG_COMMON_CLK_MEDIATEK=m, while this tree builds the clock
+	  framework in.  As a module its platform devices only probe when the
+	  module is inserted, which is what keeps the cleanup off the DSI
+	  clocks until the display stack (mediatek-drm) has taken the panel
+	  over - the same ordering the 5.10 vendor_init ends up with.
+
 config COMMON_CLK_MEDIATEK_FHCTL
 	bool "clock driver for MediaTek FHCTL hardware control"
 	select COMMON_CLK_MEDIATEK
