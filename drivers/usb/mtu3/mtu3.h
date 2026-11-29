@@ -377,6 +377,7 @@ struct mtu3 {
 	enum usb_device_speed speed;
 
 	unsigned is_active:1;
+	unsigned	is_gadget_ready:1;
 	unsigned may_wakeup:1;
 	unsigned is_self_powered:1;
 	unsigned test_mode:1;

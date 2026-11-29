@@ -486,6 +486,29 @@ static int mtu3_gadget_set_self_powered(struct usb_gadget *gadget,
 	return 0;
 }
 
+/*
+ * XAGA/MTK: release the charger's CDP block.
+ *
+ * The USB node carries "cdp-block" (mt6895.dts).  mt6375_chg_enable_bc12()
+ * polls is_usb_rdy() -> !of_property_read_bool(usb_np, "cdp-block") and waits
+ * up to 250 * 100 ms before it starts BC1.2 if the property is still there.
+ * The vendor 5.10 mtu3 removed it here, when the gadget is pulled up, so BC1.2
+ * starts immediately; without this hook the charger only classifies the port
+ * ~25 s late (USB_CDP at 27.8 s instead of ~7 s), and because extcon-mtk-usb
+ * only switches mtu3 to device role after it can read that USB type, the
+ * gadget barely enumerates: no adb/MTP until then.
+ */
+static void mtu3_gadget_set_ready(struct usb_gadget *gadget)
+{
+	struct mtu3 *mtu = gadget_to_mtu3(gadget);
+	struct device_node *np = mtu->dev->of_node;
+
+	dev_info(mtu->dev, "remove cdp-block property\n");
+	of_remove_property(np, of_find_property(np, "cdp-block", NULL));
+
+	mtu->is_gadget_ready = 1;
+}
+
 static int mtu3_gadget_pullup(struct usb_gadget *gadget, int is_on)
 {
 	struct mtu3 *mtu = gadget_to_mtu3(gadget);
@@ -509,6 +532,10 @@ static int mtu3_gadget_pullup(struct usb_gadget *gadget, int is_on)
 	}
 
 	spin_unlock_irqrestore(&mtu->lock, flags);
+
+	if (!mtu->is_gadget_ready && is_on)
+		mtu3_gadget_set_ready(gadget);
+
 	pm_runtime_put(mtu->dev);
 
 	return 0;
