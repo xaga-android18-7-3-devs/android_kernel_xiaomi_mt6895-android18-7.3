@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 obj-$(CONFIG_MTK_MFG_PM_DOMAIN)		+= mtk-mfg-pmdomain.o
-obj-$(CONFIG_MTK_SCPSYS)		+= mtk-scpsys.o
+# Legacy upstream scpsys (mt2701/2712/6797/7622/7623a/8173).  MT6895 uses
+# drivers/soc/mediatek/mtk-scpsys*.c, and both would be mtk-scpsys.ko, so this
+# one is off unless CONFIG_MTK_SCPSYS_LEGACY is selected.
+obj-$(CONFIG_MTK_SCPSYS_LEGACY)		+= mtk-scpsys.o
 obj-$(CONFIG_MTK_SCPSYS_PM_DOMAINS) 	+= mtk-pm-domains.o
 obj-$(CONFIG_AIROHA_CPU_PM_DOMAIN) 	+= airoha-cpu-pmdomain.o
 

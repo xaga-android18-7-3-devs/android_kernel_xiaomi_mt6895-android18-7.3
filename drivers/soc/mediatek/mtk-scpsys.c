@@ -1538,3 +1538,6 @@ int mtk_register_power_domains(struct platform_device *pdev,
 	return ret;
 }
 EXPORT_SYMBOL(mtk_register_power_domains);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("MediaTek SCPSYS power domain driver");

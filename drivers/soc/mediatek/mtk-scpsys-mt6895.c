@@ -710,13 +710,21 @@ static int __init mt6895_scpsys_dbg_init(void)
 		of_node_put(np);
 	return 0;
 }
+#ifndef MODULE
+/* Only one initcall exists in a module: run the bring-up debug pass only when
+ * this driver is built in (it is a module for the xaga/GKI build). */
 late_initcall_sync(mt6895_scpsys_dbg_init);
+#endif
 
 static void __exit mt6895_scpsys_exit(void)
 {
 	platform_driver_unregister(&mt6895_scpsys_drv);
 }
 
+#ifdef MODULE
+module_init(mt6895_scpsys_init);
+#else
 arch_initcall(mt6895_scpsys_init);
+#endif
 module_exit(mt6895_scpsys_exit);
 MODULE_LICENSE("GPL");

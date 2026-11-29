@@ -3,8 +3,19 @@
 menu "MediaTek PM Domains"
 	depends on ARCH_MEDIATEK || COMPILE_TEST
 
+config MTK_SCPSYS_LEGACY
+	bool "MediaTek SCPSYS support for the legacy upstream SoCs"
+	default n
+	depends on OF
+	select REGMAP
+	select PM_GENERIC_DOMAINS if PM
+	help
+	  Upstream scpsys driver for mt2701/mt2712/mt6797/mt7622/mt7623a/mt8173.
+	  Not used on MT6895, which uses drivers/soc/mediatek/mtk-scpsys*.c; keep
+	  it off there because both drivers share the mtk-scpsys.ko module name.
+
 config MTK_SCPSYS
-	bool "MediaTek SCPSYS Support"
+	tristate "MediaTek SCPSYS Support"
 	default ARCH_MEDIATEK
 	depends on OF
 	select REGMAP
@@ -15,7 +26,7 @@ config MTK_SCPSYS
 	  driver.
 
 config MTK_SCPSYS_PM_DOMAINS
-	bool "MediaTek SCPSYS generic power domain"
+	tristate "MediaTek SCPSYS generic power domain"
 	default ARCH_MEDIATEK
 	depends on PM
 	select PM_GENERIC_DOMAINS

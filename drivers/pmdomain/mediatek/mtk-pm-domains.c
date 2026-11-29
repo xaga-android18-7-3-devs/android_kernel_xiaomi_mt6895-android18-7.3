@@ -1459,3 +1459,6 @@ static struct platform_driver scpsys_pm_domain_driver = {
 	},
 };
 builtin_platform_driver(scpsys_pm_domain_driver);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("MediaTek SCPSYS generic power domain");
