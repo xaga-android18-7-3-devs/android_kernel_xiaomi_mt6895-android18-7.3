@@ -103,6 +103,9 @@ const struct mtk_chip_config spi_ctrdata = {
 	.deassert_mode = false,
 #endif
 	.sample_sel = 0,
+	.cs_setuptime = 50,
+	.cs_holdtime = 20,
+	.cs_idletime = 0,
 	.tick_delay = 0,
 };
 #endif  /*endif CONFIG_SPI_MT65XX*/
