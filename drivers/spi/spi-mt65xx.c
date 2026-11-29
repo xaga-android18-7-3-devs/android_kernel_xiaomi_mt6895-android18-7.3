@@ -517,6 +517,8 @@ static void mtk_spi_prepare_transfer(struct spi_controller *host,
 				     u32 speed_hz)
 {
 	u32 div, sck_time, reg_val;
+	struct spi_device *spi = host->cur_msg ? host->cur_msg->spi : NULL;
+	struct mtk_chip_config *chip_config = spi ? spi->controller_data : NULL;
 	struct mtk_spi *mdata = spi_controller_get_devdata(host);
 
 	if (speed_hz < mdata->spi_clk_hz / 2)
@@ -543,6 +545,53 @@ static void mtk_spi_prepare_transfer(struct spi_controller *host,
 		reg_val &= ~(0xff << SPI_CFG0_SCK_LOW_OFFSET);
 		reg_val |= (((sck_time - 1) & 0xff) << SPI_CFG0_SCK_LOW_OFFSET);
 		writel(reg_val, mdata->base + SPI_CFG0_REG);
+	}
+
+	/*
+	 * Clients may still describe their CS timing in chip_config, in SCK
+	 * cycles.  Upstream replaced that with the generic spi_delay interface
+	 * (spi->cs_setup/hold/inactive, programmed by
+	 * mtk_spi_set_hw_cs_timing()), but the MTK client drivers were only
+	 * ever converted for some of them, so honour chip_config here as well
+	 * instead of silently running them with zero CS setup/hold time.
+	 */
+	if (!chip_config)
+		return;
+
+	if (mdata->dev_comp->enhance_timing) {
+		if (chip_config->cs_holdtime) {
+			reg_val = readl(mdata->base + SPI_CFG0_REG);
+			reg_val &= ~(0xffff << SPI_ADJUST_CFG0_CS_HOLD_OFFSET);
+			reg_val |= (((chip_config->cs_holdtime - 1) & 0xffff)
+				   << SPI_ADJUST_CFG0_CS_HOLD_OFFSET);
+			writel(reg_val, mdata->base + SPI_CFG0_REG);
+		}
+		if (chip_config->cs_setuptime) {
+			reg_val = readl(mdata->base + SPI_CFG0_REG);
+			reg_val &= ~(0xffff << SPI_ADJUST_CFG0_CS_SETUP_OFFSET);
+			reg_val |= (((chip_config->cs_setuptime - 1) & 0xffff)
+				   << SPI_ADJUST_CFG0_CS_SETUP_OFFSET);
+			writel(reg_val, mdata->base + SPI_CFG0_REG);
+		}
+	} else {
+		if (chip_config->cs_holdtime || chip_config->cs_setuptime) {
+			reg_val = readl(mdata->base + SPI_CFG0_REG);
+			reg_val &= ~(0xff << SPI_CFG0_CS_HOLD_OFFSET);
+			reg_val |= (((chip_config->cs_holdtime - 1) & 0xff)
+				   << SPI_CFG0_CS_HOLD_OFFSET);
+			reg_val &= ~(0xff << SPI_CFG0_CS_SETUP_OFFSET);
+			reg_val |= (((chip_config->cs_setuptime - 1) & 0xff)
+				   << SPI_CFG0_CS_SETUP_OFFSET);
+			writel(reg_val, mdata->base + SPI_CFG0_REG);
+		}
+	}
+
+	if (chip_config->cs_idletime) {
+		reg_val = readl(mdata->base + SPI_CFG1_REG);
+		reg_val &= ~SPI_CFG1_CS_IDLE_MASK;
+		reg_val |= (((chip_config->cs_idletime - 1) & 0xff)
+			    << SPI_CFG1_CS_IDLE_OFFSET);
+		writel(reg_val, mdata->base + SPI_CFG1_REG);
 	}
 }
 
