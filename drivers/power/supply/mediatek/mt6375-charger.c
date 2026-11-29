@@ -1275,6 +1275,7 @@ static enum power_supply_property mt6375_chg_psy_properties[] = {
 	POWER_SUPPLY_PROP_VOLTAGE_MAX,
 	POWER_SUPPLY_PROP_CALIBRATE,
 	POWER_SUPPLY_PROP_ENERGY_EMPTY,
+	POWER_SUPPLY_PROP_TYPE, /* 7.3 core filters on this list */
 };
 
 static int mt6375_chg_property_is_writeable(struct power_supply *psy,
