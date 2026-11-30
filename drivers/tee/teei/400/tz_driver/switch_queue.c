@@ -133,6 +133,7 @@ static int handle_one_switch_task(struct task_entry_struct *entry)
 
 	switch (entry->work_type) {
 	case SMC_CALL_TYPE:
+		teei_sync_current_cpu();
 		retVal = teei_smc(entry->x0, entry->x1, entry->x2, entry->x3);
 		break;
 #if !IS_ENABLED(CONFIG_MICROTRUST_DYNAMIC_CORE)

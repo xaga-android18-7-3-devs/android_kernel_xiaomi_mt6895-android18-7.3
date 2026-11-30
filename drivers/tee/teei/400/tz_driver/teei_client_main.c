@@ -334,6 +334,23 @@ int get_current_cpuid(void)
 	return current_cpu_id;
 }
 
+/*
+ * Keep the TEE context on the CPU that actually runs the fastcall: the switch
+ * thread is not guaranteed to stay on the core selected at probe time, and
+ * issuing a call from a different core than the one the TEE was told about
+ * upsets the secure side.
+ */
+void teei_sync_current_cpu(void)
+{
+	unsigned int cpu = raw_smp_processor_id();
+
+	if ((int)cpu == current_cpu_id)
+		return;
+
+	teei_move_cpu_context(cpu, current_cpu_id);
+	current_cpu_id = cpu;
+}
+
 static bool is_prefer_core(int cpu)
 {
 	/* bind to a specific core */

@@ -68,6 +68,7 @@ int tz_load_ta_by_str(const char *buf);
 
 int teei_handle_move_core(int cpu);
 int teei_move_cpu_context(int target_cpu_id, int original_cpu_id);
+void teei_sync_current_cpu(void);
 
 void teei_cpus_read_lock(void);
 void teei_cpus_read_unlock(void);
