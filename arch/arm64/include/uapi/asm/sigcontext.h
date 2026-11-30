@@ -21,6 +21,21 @@
 
 #include <linux/types.h>
 
+/* Some Android userspace builds mix these UAPI headers with an older
+ * linux/types.h that predates __u128 (and 32-bit clang has no __int128), so
+ * provide a compatible fallback. 32-bit code never dereferences these fields.
+ */
+#ifndef __u128
+#ifdef __SIZEOF_INT128__
+typedef unsigned __int128 __u128 __attribute__((aligned(16)));
+#else
+typedef struct {
+	unsigned long long lo;
+	unsigned long long hi;
+} __u128 __attribute__((aligned(16)));
+#endif
+#endif
+
 /*
  * Signal context structure - contains all info to do with the state
  * before the signal handler was invoked.
