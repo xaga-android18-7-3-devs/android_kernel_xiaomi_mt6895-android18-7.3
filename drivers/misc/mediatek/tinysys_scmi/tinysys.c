@@ -251,6 +251,13 @@ const struct scmi_protocol scmi_tinysys_protocol = {
 	.instance_init = &scmi_tinysys_protocol_init,
 	.ops = &tinysys_proto_ops,
 	.events = &tinysys_protocol_events,
+	/*
+	 * 7.3 keys vendor protocols (id >= 0x80) by the vendor/sub-vendor
+	 * strings reported through the BASE protocol ('mtk:mtk' on MT6895) and
+	 * refuses to register one without a vendor_id, so the tinysys protocol
+	 * must declare it or every consumer gets a NULL tinysys info.
+	 */
+	.vendor_id = "mtk",
 };
 
 int scmi_tinysys_register(void)

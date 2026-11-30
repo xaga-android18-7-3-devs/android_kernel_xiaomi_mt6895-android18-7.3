@@ -799,7 +799,14 @@
 		ranges = <0 0x0 0x1C350000 0x80>;
 
 		scmi_tx_shmem: tiny_mbox@0 {
-			compatible = "arm,scmi-tx-shmem";
+			/*
+			 * The SCMI shared-memory layout requires the upstream
+			 * compatible: 7.3's shmem_setup_iomap() refuses to map a
+			 * region that is not "arm,scmi-shmem" (-ENXIO), which made
+			 * the whole SCMI stack fail to probe and left
+			 * get_scmi_tinysys_info() NULL for every tinysys driver.
+			 */
+			compatible = "arm,scmi-shmem";
 			reg = <0x0 0x80>;
 		};
 
@@ -819,7 +826,7 @@
 		ranges = <0 0x0 0x1C360000 0x80>;
 
 		scmi_rx_shmem: tiny_mbox@1 {
-			compatible = "arm,scmi-rx-shmem";
+			compatible = "arm,scmi-shmem";
 			reg = <0x0 0x80>;
 		};
 	};
