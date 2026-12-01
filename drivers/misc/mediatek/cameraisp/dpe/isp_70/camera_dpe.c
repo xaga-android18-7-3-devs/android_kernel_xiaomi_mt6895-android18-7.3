@@ -6124,6 +6124,16 @@ if (DPE_dev->irq > 0) {
 	kernel_dpebuf =
 	vb2_dc_alloc(gdev, DMA_ATTR_WRITE_COMBINE, WB_TOTAL_SIZE,
 	DMA_FROM_DEVICE, 0);
+	/* XAGA-PORT: vb2_dc_alloc() returns an ERR_PTR when the DMA/IOMMU
+	 * allocation fails; the vendor code dereferenced it anyway and the
+	 * probe oopsed at the very first field access (offset 4).  Bail out
+	 * instead so a failed allocation only loses the DPE instance. */
+	if (IS_ERR_OR_NULL(kernel_dpebuf)) {
+		LOG_ERR("vb2_dc_alloc(%d) failed: %ld", WB_TOTAL_SIZE,
+			IS_ERR(kernel_dpebuf) ? PTR_ERR(kernel_dpebuf) : -ENOMEM);
+		Ret = IS_ERR(kernel_dpebuf) ? PTR_ERR(kernel_dpebuf) : -ENOMEM;
+		goto EXIT;
+	}
 	dbuf = vb2_dc_get_dmabuf(kernel_dpebuf, O_RDWR);
 	refcount_dec(&kernel_dpebuf->refcount);
 	dpebuf =
