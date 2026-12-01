@@ -502,8 +502,16 @@ static struct kbase_device *to_kbase_device(struct device *dev)
 	return dev_get_drvdata(dev);
 }
 
+/*
+ * XAGA: resolve the three GPU IRQs by name. of_device_alloc() does not create
+ * IORESOURCE_IRQ entries for the "interrupts" property any more, so
+ * platform_get_resource(IORESOURCE_IRQ) always fails on OF platforms.
+ */
 int assign_irqs(struct kbase_device *kbdev)
 {
+	static const char *const irq_names[] = { "JOB", "MMU", "GPU" };
+	static const char *const irq_names_lower[] = { "job", "mmu", "gpu" };
+	static const int irq_tags[] = { JOB_IRQ_TAG, MMU_IRQ_TAG, GPU_IRQ_TAG };
 	struct platform_device *pdev;
 	int i;
 
@@ -511,34 +519,27 @@ int assign_irqs(struct kbase_device *kbdev)
 		return -ENODEV;
 
 	pdev = to_platform_device(kbdev->dev);
-	/* 3 IRQ resources */
-	for (i = 0; i < 3; i++) {
-		struct resource *irq_res;
-		int irqtag;
 
-		irq_res = platform_get_resource(pdev, IORESOURCE_IRQ, i);
-		if (!irq_res) {
-			dev_err(kbdev->dev, "No IRQ resource at index %d\n", i);
-			return -ENOENT;
+	for (i = 0; i < ARRAY_SIZE(irq_names); i++) {
+		struct irq_data *irqd;
+		int irq;
+
+		irq = platform_get_irq_byname(pdev, irq_names[i]);
+		if (irq < 0)
+			irq = platform_get_irq_byname(pdev, irq_names_lower[i]);
+		if (irq < 0) {
+			dev_err(kbdev->dev, "No %s IRQ resource\n",
+				irq_names[i]);
+			return irq;
 		}
 
-#if IS_ENABLED(CONFIG_OF)
-		if (!strncasecmp(irq_res->name, "JOB", 4)) {
-			irqtag = JOB_IRQ_TAG;
-		} else if (!strncasecmp(irq_res->name, "MMU", 4)) {
-			irqtag = MMU_IRQ_TAG;
-		} else if (!strncasecmp(irq_res->name, "GPU", 4)) {
-			irqtag = GPU_IRQ_TAG;
-		} else {
-			dev_err(&pdev->dev, "Invalid irq res name: '%s'\n",
-				irq_res->name);
+		irqd = irq_get_irq_data(irq);
+		if (WARN_ON(!irqd))
 			return -EINVAL;
-		}
-#else
-		irqtag = i;
-#endif /* CONFIG_OF */
-		kbdev->irqs[irqtag].irq = irq_res->start;
-		kbdev->irqs[irqtag].flags = irq_res->flags & IRQF_TRIGGER_MASK;
+
+		kbdev->irqs[irq_tags[i]].irq = irq;
+		kbdev->irqs[irq_tags[i]].flags =
+			(int)irqd_get_trigger_type(irqd);
 	}
 
 	return 0;
