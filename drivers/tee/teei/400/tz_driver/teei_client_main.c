@@ -1354,7 +1354,17 @@ static int teei_client_init(void)
 #endif
 	cpumask_clear(&mask);
 	cpumask_set_cpu(get_current_cpuid(), &mask);
-	set_cpus_allowed_ptr(teei_switch_task, &mask);
+	/*
+	 * Use kthread_bind_mask() rather than set_cpus_allowed_ptr(): since 6.x
+	 * kthread() re-applies the default node affinity when the thread is
+	 * first woken unless the task carries PF_NO_SETAFFINITY, and only
+	 * kthread_bind*() sets that flag.  A plain set_cpus_allowed_ptr() is
+	 * silently overwritten at thread start, so the switch thread migrates
+	 * across CPUs, teei_sync_current_cpu() then issues N_SWITCH_CORE
+	 * (0xb4000008) on every move - a call ISEE 4.5 does not implement and
+	 * which leaves the secure world in a corrupted state.
+	 */
+	kthread_bind_mask(teei_switch_task, &mask);
 	teei_cpus_write_unlock();
 #endif
 
