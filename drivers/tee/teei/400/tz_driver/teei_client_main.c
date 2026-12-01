@@ -669,7 +669,7 @@ static int init_teei_framework(void)
 	TEEI_BOOT_FOOTPRINT("TEEI WorkQueue Created");
 
 #ifdef UT_DMA_ZONE
-	boot_vfs_addr = (unsigned long)__get_free_pages(GFP_KERNEL | GFP_DMA,
+	boot_vfs_addr = (unsigned long)__get_free_pages(GFP_KERNEL | GFP_DMA32,
 					get_order(ROUND_UP(VFS_SIZE, SZ_4K)));
 #else
 	boot_vfs_addr = (unsigned long) __get_free_pages(GFP_KERNEL,
