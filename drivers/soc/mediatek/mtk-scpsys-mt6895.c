@@ -476,7 +476,7 @@ static const struct scp_domain_data scp_domain_data_mt6895[] = {
 			BUS_PROT_IGN(IFR_TYPE, 0x0C74, 0x0C78, 0x0C70, 0x0C7C,
 				MT6895_TOP_AXI_PROT_EN_EMISYS1_MFG1),
 		},
-		.caps = MTK_SCPD_IS_PWR_CON_ON,
+		.caps = MTK_SCPD_IS_PWR_CON_ON | MTK_SCPD_BYPASS_INIT_ON,
 	},
 	[MT6895_POWER_DOMAIN_MFG2] = {
 		.name = "mfg2",
