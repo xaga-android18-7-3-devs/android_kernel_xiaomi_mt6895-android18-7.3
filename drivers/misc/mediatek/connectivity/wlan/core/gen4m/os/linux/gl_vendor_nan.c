@@ -950,7 +950,6 @@ int mtk_cfg80211_vendor_nan(struct wiphy *wiphy,
 	case NAN_MSG_ID_ENABLE_REQ: {
 		struct NanEnableRequest nanEnableReq;
 		struct NanEnableRspMsg nanEnableRsp;
-		uint8_t fgRollbackRtnlLock = FALSE;
 
 		for (u4DelayIdx = 0; u4DelayIdx < 5; u4DelayIdx++) {
 			if (g_enableNAN == TRUE) {
@@ -960,19 +959,16 @@ int mtk_cfg80211_vendor_nan(struct wiphy *wiphy,
 			msleep(1000);
 		}
 
-		/* to avoid re-enter rtnl lock during
-		 * register_netdev/unregister_netdev NAN/P2P
-		 * we take away lock first and return later
+		/* nl80211 runs NL80211_CMD_VENDOR with wiphy->mtx held (and
+		 * without rtnl since 6.5).  set_nan_handler() registers or
+		 * unregisters the NAN/P2P netdevs, and the cfg80211 netdev
+		 * notifier takes the same wiphy lock, so holding it here
+		 * deadlocks the whole rtnetlink path.  Drop the wiphy lock
+		 * around the call instead of the old (now no-op) rtnl dance.
 		 */
-		if (rtnl_is_locked()) {
-			fgRollbackRtnlLock = TRUE;
-			rtnl_unlock();
-		}
-
+		wiphy_unlock(wiphy);
 		set_nan_handler(wdev->netdev, 1);
-
-		if (fgRollbackRtnlLock)
-			rtnl_lock();
+		wiphy_lock(wiphy);
 
 		kalMemZero(&nanEnableReq, sizeof(struct NanEnableRequest));
 		kalMemZero(&nanEnableRsp, sizeof(struct NanEnableRspMsg));
@@ -1078,7 +1074,6 @@ int mtk_cfg80211_vendor_nan(struct wiphy *wiphy,
 	}
 	case NAN_MSG_ID_DISABLE_REQ: {
 		struct NanDisableRspMsg nanDisableRsp;
-		uint8_t fgRollbackRtnlLock = FALSE;
 
 		for (u4DelayIdx = 0; u4DelayIdx < 5; u4DelayIdx++) {
 			if (g_disableNAN == TRUE) {
@@ -1092,19 +1087,12 @@ int mtk_cfg80211_vendor_nan(struct wiphy *wiphy,
 		nanDisableRsp.status =
 			nanDevDisableRequest(prGlueInfo->prAdapter);
 
-		/* to avoid re-enter rtnl lock during
-		 * register_netdev/unregister_netdev NAN/P2P
-		 * we take away lock first and return later
+		/* See NAN_MSG_ID_ENABLE_REQ: nl80211 holds wiphy->mtx here
+		 * and the notifier run by set_nan_handler() takes it again.
 		 */
-		if (rtnl_is_locked()) {
-			fgRollbackRtnlLock = TRUE;
-			rtnl_unlock();
-		}
-
+		wiphy_unlock(wiphy);
 		set_nan_handler(wdev->netdev, 0);
-
-		if (fgRollbackRtnlLock)
-			rtnl_lock();
+		wiphy_lock(wiphy);
 
 		memcpy(&nanDisableRsp.fwHeader, &nanMsgHdr,
 		       sizeof(struct _NanMsgHeader));
