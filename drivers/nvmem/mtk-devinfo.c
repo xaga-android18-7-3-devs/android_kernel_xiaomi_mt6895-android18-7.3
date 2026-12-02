@@ -96,6 +96,7 @@ static int mtk_devinfo_probe(struct platform_device *pdev)
 		return ret_size;
 	}
 
+	econfig.add_legacy_fixed_of_cells = true;
 	econfig.size = ret_size;
 	econfig.stride = 4;
 	econfig.word_size = 4;

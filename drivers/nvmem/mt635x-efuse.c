@@ -249,6 +249,7 @@ static int mt635x_efuse_probe(struct platform_device *pdev)
 	efuse->dev = &pdev->dev;
 	platform_set_drvdata(pdev, efuse);
 
+	econfig.add_legacy_fixed_of_cells = true;
 	econfig.stride = 2;
 	econfig.word_size = EFUSE_REG_WIDTH;
 	econfig.read_only = true;
