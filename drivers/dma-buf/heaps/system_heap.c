@@ -29,9 +29,27 @@
 #include <linux/swiotlb.h>
 #include <linux/vmalloc.h>
 
+#include <dt-bindings/memory/mtk-memory-port.h>
+
+/*
+ * XAGA: MediaTek keeps a second flavour of this exporter next to "system".
+ * The "mtk_mm" heaps differ in one point only: the IOMMU mapping of a buffer
+ * is created once per (m4u port table, m4u domain) pair and kept alive until
+ * the buffer is released, so that the IOVA handed out to the hardware does
+ * not move when a device maps the same buffer again.  That is what the VCP
+ * codec firmware relies on.  In the 5.10 vendor tree this code lives in this
+ * very file; upstream replaced the file with the plain system heap.
+ */
+struct mtk_mm_dev_info {
+	struct device *dev;
+	enum dma_data_direction direction;
+	unsigned long map_attrs;
+};
+
 struct system_heap_priv {
 	bool uncached;
 	bool cc_shared;
+	bool mtk_mm;
 };
 
 struct system_heap_buffer {
@@ -44,6 +62,13 @@ struct system_heap_buffer {
 	void *vaddr;
 	bool uncached;
 	bool cc_shared;
+	bool mtk_mm;
+
+	/* mtk_mm: cached IOMMU mappings, indexed by [tab][dom] */
+	struct mutex map_lock;
+	bool mapped[MTK_M4U_TAB_NR_MAX][MTK_M4U_DOM_NR_MAX];
+	struct mtk_mm_dev_info dev_info[MTK_M4U_TAB_NR_MAX][MTK_M4U_DOM_NR_MAX];
+	struct sg_table *mapped_table[MTK_M4U_TAB_NR_MAX][MTK_M4U_DOM_NR_MAX];
 };
 
 struct dma_heap_attachment {
@@ -114,6 +139,82 @@ static int dup_sg_table(struct sg_table *from, struct sg_table *to)
 		sg_set_page(new_sg, sg_page(sg), sg->length, sg->offset);
 		new_sg = sg_next(new_sg);
 	}
+
+	return 0;
+}
+
+/*
+ * Copy the scatterlist entries of an already mapped table over another table
+ * of the same shape, so that the second one carries the same DMA addresses.
+ * No memory is allocated here.
+ */
+static int copy_sg_table(struct sg_table *source, struct sg_table *dest)
+{
+	struct scatterlist *sgl, *dest_sgl;
+	int i;
+
+	if (source->orig_nents != dest->orig_nents) {
+		pr_info("nents not match %d-%d\n",
+			source->orig_nents, dest->orig_nents);
+		return -EINVAL;
+	}
+
+	dest->nents = source->nents;
+
+	dest_sgl = dest->sgl;
+	for_each_sg(source->sgl, sgl, source->orig_nents, i) {
+		memcpy(dest_sgl, sgl, sizeof(*sgl));
+		dest_sgl = sg_next(dest_sgl);
+	}
+
+	return 0;
+}
+
+/*
+ * Remember the IOMMU mapping of @table so that any later map of the same
+ * buffer by a device in the same (tab, dom) pair returns the same IOVA.
+ * Devices without an m4u fwspec keep the plain system heap behaviour.
+ */
+static int fill_buffer_info(struct system_heap_buffer *buffer,
+			    struct sg_table *table,
+			    struct dma_buf_attachment *a,
+			    enum dma_data_direction dir,
+			    int tab_id, int dom_id)
+{
+	struct sg_table *new_table;
+	int ret;
+
+	if (tab_id >= MTK_M4U_TAB_NR_MAX || dom_id >= MTK_M4U_DOM_NR_MAX)
+		return 0;
+
+	if (buffer->mapped[tab_id][dom_id]) {
+		pr_info("%s err: already mapped before\n", __func__);
+		return -EINVAL;
+	}
+
+	new_table = kzalloc_obj(*new_table);
+	if (!new_table)
+		return -ENOMEM;
+
+	ret = sg_alloc_table(new_table, table->orig_nents, GFP_KERNEL);
+	if (ret) {
+		pr_info("%s err: sg_alloc_table failed\n", __func__);
+		kfree(new_table);
+		return -ENOMEM;
+	}
+
+	ret = copy_sg_table(table, new_table);
+	if (ret) {
+		sg_free_table(new_table);
+		kfree(new_table);
+		return ret;
+	}
+
+	buffer->mapped_table[tab_id][dom_id] = new_table;
+	buffer->mapped[tab_id][dom_id] = true;
+	buffer->dev_info[tab_id][dom_id].dev = a->dev;
+	buffer->dev_info[tab_id][dom_id].direction = dir;
+	buffer->dev_info[tab_id][dom_id].map_attrs = a->dma_map_attrs;
 
 	return 0;
 }
@@ -227,15 +328,92 @@ static struct sg_table *system_heap_map_dma_buf(struct dma_buf_attachment *attac
 
 static void system_heap_unmap_dma_buf(struct dma_buf_attachment *attachment,
 				      struct sg_table *table,
+				      enum dma_data_direction direction);
+
+/*
+ * mtk_mm flavour of map_dma_buf(): the mapping is cached per (tab, dom) and
+ * released in mtk_mm_heap_dma_buf_release(), so a buffer keeps its IOVA for
+ * its whole life even if user space maps it more than once.
+ */
+static struct sg_table *mtk_mm_heap_map_dma_buf(struct dma_buf_attachment *attachment,
+						enum dma_data_direction direction)
+{
+	struct dma_heap_attachment *a = attachment->priv;
+	struct sg_table *table = &a->table;
+	struct system_heap_buffer *buffer = attachment->dmabuf->priv;
+	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(attachment->dev);
+	unsigned long attrs = attachment->dma_map_attrs;
+	int dom_id = MTK_M4U_DOM_NR_MAX, tab_id = MTK_M4U_TAB_NR_MAX;
+	int ret;
+
+	if (a->uncached)
+		attrs |= DMA_ATTR_SKIP_CPU_SYNC;
+
+	mutex_lock(&buffer->map_lock);
+
+	if (fwspec) {
+		dom_id = MTK_M4U_TO_DOM(fwspec->ids[0]);
+		tab_id = MTK_M4U_TO_TAB(fwspec->ids[0]);
+	}
+
+	/* already mapped by this device before, reuse the saved mapping */
+	if (fwspec && buffer->mapped[tab_id][dom_id]) {
+		ret = copy_sg_table(buffer->mapped_table[tab_id][dom_id], table);
+		mutex_unlock(&buffer->map_lock);
+		if (ret)
+			return ERR_PTR(-EINVAL);
+
+		a->mapped = true;
+
+		if (!(attrs & DMA_ATTR_SKIP_CPU_SYNC))
+			dma_sync_sgtable_for_device(attachment->dev, table, direction);
+
+		return table;
+	}
+
+	if (dma_map_sgtable(attachment->dev, table, direction, attrs)) {
+		pr_info("%s map fail tab:%d, dom:%d, dev:%s\n",
+			__func__, tab_id, dom_id, dev_name(attachment->dev));
+		mutex_unlock(&buffer->map_lock);
+		return ERR_PTR(-ENOMEM);
+	}
+
+
+	ret = fill_buffer_info(buffer, table, attachment, direction, tab_id, dom_id);
+	if (ret) {
+		mutex_unlock(&buffer->map_lock);
+		return ERR_PTR(ret);
+	}
+
+	mutex_unlock(&buffer->map_lock);
+	a->mapped = true;
+
+	return table;
+}
+
+static void system_heap_unmap_dma_buf(struct dma_buf_attachment *attachment,
+				      struct sg_table *table,
 				      enum dma_data_direction direction)
 {
 	struct dma_heap_attachment *a = attachment->priv;
+	struct system_heap_buffer *buffer = attachment->dmabuf->priv;
 	unsigned long attrs;
 
 	attrs = attachment->dma_map_attrs;
 	if (a->uncached)
 		attrs |= DMA_ATTR_SKIP_CPU_SYNC;
 	a->mapped = false;
+
+	/*
+	 * For a mtk_mm buffer on an IOMMU backed device the IOVA is kept until
+	 * the buffer is released; only the cache maintenance is done here.
+	 */
+	if (buffer->mtk_mm && dev_iommu_fwspec_get(attachment->dev)) {
+		if (!(attrs & DMA_ATTR_SKIP_CPU_SYNC))
+			dma_sync_sgtable_for_cpu(attachment->dev, table, direction);
+		return;
+	}
+
 	dma_unmap_sgtable(attachment->dev, table, direction, attrs);
 }
 
@@ -427,6 +605,54 @@ static void system_heap_dma_buf_release(struct dma_buf *dmabuf)
 	kfree(buffer);
 }
 
+static void mtk_mm_heap_dma_buf_release(struct dma_buf *dmabuf)
+{
+	struct system_heap_buffer *buffer = dmabuf->priv;
+	struct sg_table *table;
+	struct scatterlist *sg;
+	int i, j;
+
+	/* drop the cached IOMMU mappings first, then the pages behind them */
+	mutex_lock(&buffer->map_lock);
+	for (i = 0; i < MTK_M4U_TAB_NR_MAX; i++) {
+		for (j = 0; j < MTK_M4U_DOM_NR_MAX; j++) {
+			struct mtk_mm_dev_info *info = &buffer->dev_info[i][j];
+			unsigned long attrs = info->map_attrs;
+			struct sg_table *mapped = buffer->mapped_table[i][j];
+
+			if (!buffer->mapped[i][j])
+				continue;
+
+			if (buffer->uncached)
+				attrs |= DMA_ATTR_SKIP_CPU_SYNC;
+
+			dma_unmap_sgtable(info->dev, mapped, info->direction, attrs);
+			buffer->mapped[i][j] = false;
+			sg_free_table(mapped);
+			kfree(mapped);
+			buffer->mapped_table[i][j] = NULL;
+		}
+	}
+	mutex_unlock(&buffer->map_lock);
+
+	table = &buffer->sg_table;
+	for_each_sgtable_sg(table, sg, i) {
+		struct page *page = sg_page(sg);
+
+		/*
+		 * Intentionally leak pages that cannot be re-encrypted
+		 * to prevent shared memory from being reused.
+		 */
+		if (cc_shared_buffer(buffer) &&
+		    system_heap_set_page_encrypted(page))
+			continue;
+
+		__free_pages(page, compound_order(page));
+	}
+	sg_free_table(table);
+	kfree(buffer);
+}
+
 static const struct dma_buf_ops system_heap_buf_ops = {
 	.attach = system_heap_attach,
 	.detach = system_heap_detach,
@@ -438,6 +664,19 @@ static const struct dma_buf_ops system_heap_buf_ops = {
 	.vmap = system_heap_vmap,
 	.vunmap = system_heap_vunmap,
 	.release = system_heap_dma_buf_release,
+};
+
+static const struct dma_buf_ops mtk_mm_heap_buf_ops = {
+	.attach = system_heap_attach,
+	.detach = system_heap_detach,
+	.map_dma_buf = mtk_mm_heap_map_dma_buf,
+	.unmap_dma_buf = system_heap_unmap_dma_buf,
+	.begin_cpu_access = system_heap_dma_buf_begin_cpu_access,
+	.end_cpu_access = system_heap_dma_buf_end_cpu_access,
+	.mmap = system_heap_mmap,
+	.vmap = system_heap_vmap,
+	.vunmap = system_heap_vunmap,
+	.release = mtk_mm_heap_dma_buf_release,
 };
 
 static struct page *alloc_largest_available(unsigned long size,
@@ -475,6 +714,7 @@ static struct dma_buf *system_heap_allocate(struct dma_heap *heap,
 	struct system_heap_priv *priv = dma_heap_get_drvdata(heap);
 	bool uncached = priv->uncached;
 	bool cc_shared = priv->cc_shared;
+	bool mtk_mm = priv->mtk_mm;
 	struct dma_buf *dmabuf;
 	struct sg_table *table;
 	struct scatterlist *sg;
@@ -488,10 +728,12 @@ static struct dma_buf *system_heap_allocate(struct dma_heap *heap,
 
 	INIT_LIST_HEAD(&buffer->attachments);
 	mutex_init(&buffer->lock);
+	mutex_init(&buffer->map_lock);
 	buffer->heap = heap;
 	buffer->len = len;
 	buffer->uncached = uncached;
 	buffer->cc_shared = cc_shared;
+	buffer->mtk_mm = mtk_mm;
 
 	INIT_LIST_HEAD(&pages);
 	i = 0;
@@ -536,7 +778,7 @@ static struct dma_buf *system_heap_allocate(struct dma_heap *heap,
 
 	/* create the dmabuf */
 	exp_info.exp_name = dma_heap_get_name(heap);
-	exp_info.ops = &system_heap_buf_ops;
+	exp_info.ops = mtk_mm ? &mtk_mm_heap_buf_ops : &system_heap_buf_ops;
 	exp_info.size = buffer->len;
 	exp_info.flags = fd_flags;
 	exp_info.priv = buffer;
@@ -599,6 +841,16 @@ static struct dma_heap_ops system_uncached_heap_ops = {
 	.allocate = system_uncached_heap_not_initialized,
 };
 
+/* mtk_mm heaps: same allocation, different (cached) IOMMU mapping */
+static struct dma_heap_ops mtk_mm_heap_ops = {
+	.allocate = system_heap_allocate,
+};
+
+static struct dma_heap_ops mtk_mm_uncached_heap_ops = {
+	/* After system_heap_create is complete, we will swap this */
+	.allocate = system_uncached_heap_not_initialized,
+};
+
 static struct system_heap_priv system_heap_priv = {
 	.uncached = false,
 	.cc_shared = false,
@@ -606,6 +858,15 @@ static struct system_heap_priv system_heap_priv = {
 
 static struct system_heap_priv system_uncached_heap_priv = {
 	.uncached = true,
+};
+
+static struct system_heap_priv mtk_mm_heap_priv = {
+	.mtk_mm = true,
+};
+
+static struct system_heap_priv mtk_mm_uncached_heap_priv = {
+	.uncached = true,
+	.mtk_mm = true,
 };
 
 static struct system_heap_priv system_heap_cc_shared_priv = {
@@ -637,6 +898,33 @@ static int __init system_heap_create(void)
 	sys_heap = dma_heap_add(&exp_info);
 	if (IS_ERR(sys_heap))
 		return PTR_ERR(sys_heap);
+
+	/*
+	 * XAGA: the VCP based codecs allocate all their working buffers from
+	 * mtk_mm, so these two heaps have to exist for the hardware codecs to
+	 * work at all (5.10 registered them here as well).
+	 */
+	exp_info.name = "mtk_mm";
+	exp_info.ops = &mtk_mm_heap_ops;
+	exp_info.priv = &mtk_mm_heap_priv;
+
+	sys_heap = dma_heap_add(&exp_info);
+	if (IS_ERR(sys_heap))
+		return PTR_ERR(sys_heap);
+	pr_info("%s add heap[%s] success\n", __func__, exp_info.name);
+
+	exp_info.name = "mtk_mm-uncached";
+	exp_info.ops = &mtk_mm_uncached_heap_ops;
+	exp_info.priv = &mtk_mm_uncached_heap_priv;
+
+	sys_uncached_heap = dma_heap_add(&exp_info);
+	if (IS_ERR(sys_uncached_heap))
+		return PTR_ERR(sys_uncached_heap);
+
+	dma_coerce_mask_and_coherent(dma_heap_get_dev(sys_uncached_heap), DMA_BIT_MASK(64));
+	mb(); /* make sure we only set allocate after dma_mask is set */
+	mtk_mm_uncached_heap_ops.allocate = system_heap_allocate;
+	pr_info("%s add heap[%s] success\n", __func__, exp_info.name);
 
 	if (IS_ENABLED(CONFIG_HIGHMEM) ||
 	    !IS_ENABLED(CONFIG_DMABUF_HEAPS_SYSTEM_CC_SHARED) ||
