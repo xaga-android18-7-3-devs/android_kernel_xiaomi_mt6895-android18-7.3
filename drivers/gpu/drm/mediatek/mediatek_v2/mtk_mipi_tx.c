@@ -294,7 +294,6 @@
 #define MIPITX_CK_SW_LPTX_PRE_OE	(0x0348UL)
 #define MIPITX_CKC_SW_LPTX_PRE_OE	(0x0368UL)
 
-
 enum MIPITX_PAD_VALUE {
 	PAD_D2P_T0A = 0,
 	PAD_D2N_T0B,
@@ -669,7 +668,6 @@ int mtk_mipi_tx_cphy_lane_config_mt6983(struct phy *phy,
 
 	return 0;
 }
-
 
 int mtk_mipi_tx_dphy_lane_config(struct phy *phy,
 				 struct mtk_panel_ext *mtk_panel,
@@ -2922,7 +2920,6 @@ void mtk_mipi_tx_pll_rate_switch_gce_mt6895(struct phy *phy,
 	DDPINFO("%s-\n", __func__);
 }
 
-
 static int mtk_mipi_tx_pll_determine_rate(struct clk_hw *hw,
 				    struct clk_rate_request *req)
 {
@@ -3353,7 +3350,6 @@ static int mtk_mipi_tx_probe(struct platform_device *pdev)
 	int ret;
 
 	DDPINFO("%s+\n", __func__);
-	dev_info(dev, "XAGA-MIPITX: probe enter\n");
 
 	mipi_tx = devm_kzalloc(dev, sizeof(*mipi_tx), GFP_KERNEL);
 	if (!mipi_tx)
@@ -3368,7 +3364,6 @@ static int mtk_mipi_tx_probe(struct platform_device *pdev)
 		dev_err(dev, "Failed to get memory resource: %d\n", ret);
 		return ret;
 	}
-	dev_info(dev, "XAGA-MIPITX: regs ok\n");
 
 	mipi_tx->regs_pa = mem->start;
 
@@ -3381,7 +3376,6 @@ static int mtk_mipi_tx_probe(struct platform_device *pdev)
 		return ret;
 	}
 	ref_clk_name = __clk_get_name(ref_clk);
-	dev_info(dev, "XAGA-MIPITX: refclk ok\n");
 
 	ret = of_property_read_string(dev->of_node, "clock-output-names",
 				      &clk_init.name);
@@ -3417,7 +3411,6 @@ static int mtk_mipi_tx_probe(struct platform_device *pdev)
 		ret = PTR_ERR(phy_provider);
 		return ret;
 	}
-	dev_info(dev, "XAGA-MIPITX: phy ok\n");
 
 	mipi_tx->dev = dev;
 
@@ -3858,7 +3851,6 @@ static const struct mtk_mipitx_data mt6855_mipitx_cphy_data = {
 	.backup_mipitx_impedance = backup_mipitx_impedance,
 	.refill_mipitx_impedance = refill_mipitx_impedance,
 };
-
 
 static const struct mtk_mipitx_data mt8173_mipitx_data = {
 	.mppll_preserve = (0 << 8),

@@ -197,26 +197,6 @@ struct mtk_drm_gem_obj *mtk_drm_fb_gem_insert(struct drm_device *dev,
 	mtk_gem->kvaddr = mtk_gem->cookie;
 	mtk_gem->sg = sgt;
 
-	/*
-	 * The LK-configured OVL layers still point at the bootloader
-	 * framebuffer region (e.g. 0xff5c3000 / 0xfeb89000). Our kernel rebuilt
-	 * the display M4U page tables, so identity-map the whole region into the
-	 * display IOMMU domain to keep those fetches alive until the driver
-	 * reprograms the planes with its own GEM buffers.
-	 */
-	{
-		struct mtk_ddp_comp *comp = private->ddp_comp[DDP_COMPONENT_OVL0];
-		struct iommu_domain *domain =
-			comp ? iommu_get_domain_for_dev(comp->dev) : NULL;
-		int map_ret = domain ? iommu_map(domain, fb_base, fb_base, vramsize,
-				IOMMU_READ | IOMMU_WRITE, GFP_KERNEL) : -ENODEV;
-
-		pr_err("XAGA-FBIOMMU: comp=%p domain=%p map_ret=%d fb_base=%pa vram=0x%x\n",
-			comp, domain, map_ret, &fb_base, vramsize);
-		if (map_ret == -EEXIST)
-			pr_err("XAGA-FBIOMMU: already mapped (LK region re-attach?)\n");
-	}
-
 	DDPINFO("%s cookie = %p dma_addr = %pad size = %zu\n", __func__,
 		mtk_gem->cookie, &mtk_gem->dma_addr, size);
 
@@ -536,30 +516,6 @@ mtk_gem_prime_import_sg_table(struct drm_device *dev,
 		goto err_gem_free;
 	}
 #endif
-
-	{
-		/* The display engine programs one base address per plane, so an imported
-		 * buffer must be contiguous in IOVA space.  Log the first offenders. */
-		static int s_nc_logged;
-		struct scatterlist *s;
-		unsigned int i;
-		dma_addr_t expected = sg_dma_address(sg->sgl);
-		int breaks = 0;
-
-		for_each_sg(sg->sgl, s, sg->nents, i) {
-			if (sg_dma_address(s) != expected)
-				breaks++;
-			expected = sg_dma_address(s) + sg_dma_len(s);
-		}
-		if (s_nc_logged < 40) {
-			s_nc_logged++;
-			DDPPR_ERR("import: nents=%u breaks=%d size=%zu addr=0x%llx%s comm=%s[%d]\n",
-				  sg->nents, breaks, attach->dmabuf->size,
-				  (unsigned long long)sg_dma_address(sg->sgl),
-				  breaks ? " NOT-CONTIGUOUS" : "",
-				  current->comm, current->pid);
-		}
-	}
 
 	mtk_gem->sec = false;
 	mtk_gem->dma_addr = sg_dma_address(sg->sgl);

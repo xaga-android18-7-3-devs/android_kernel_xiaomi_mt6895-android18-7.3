@@ -5,7 +5,6 @@
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
-#include <drm/drm_blend.h>
 #include <drm/drm_plane_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
@@ -420,7 +419,6 @@ static void mtk_plane_atomic_update(struct drm_plane *plane,
 	unsigned int plane_index = to_crtc_plane_index(plane->index);
 	bool skip_update = 0;
 	int crtc_index = 0;
-	bool afbc;
 
 	if (!crtc)
 		return;
@@ -431,8 +429,6 @@ static void mtk_plane_atomic_update(struct drm_plane *plane,
 
 	if ((!fb) || (mtk_crtc->ddp_mode == DDP_NO_USE))
 		return;
-
-	afbc = drm_is_afbc(fb->modifier);
 
 	src_w = drm_rect_width(&new_state->src) >> 16;
 	src_h = drm_rect_height(&new_state->src) >> 16;
@@ -480,12 +476,7 @@ static void mtk_plane_atomic_update(struct drm_plane *plane,
 		state->pending.enable = new_state->visible;
 		state->pending.pitch = fb->pitches[0];
 		state->pending.format = fb->format->format;
-		/*
-		 * AFBC modifiers share low bits with the vendor MTK_FMT_* flags.
-		 * OVL must not interpret an AFBC modifier as PREMULTIPLIED or
-		 * SECURE, so keep only the vendor flag bits here.
-		 */
-		state->pending.modifier = afbc ? MTK_FMT_AFBC : fb->modifier;
+		state->pending.modifier = fb->modifier;
 		state->pending.addr = mtk_fb_get_dma(fb);
 		state->pending.size = mtk_fb_get_size(fb);
 		state->pending.src_x = (new_state->src.x1 >> 16);
@@ -502,16 +493,6 @@ static void mtk_plane_atomic_update(struct drm_plane *plane,
 		state->pending.is_sec = false;
 	for (i = 0; i < PLANE_PROP_MAX; i++)
 		state->pending.prop_val[i] = state->prop_val[i];
-
-	/*
-	 * Standard AFBC is signalled through fb->modifier, while the downstream
-	 * OVL code consumes the vendor COMPRESS/VPITCH properties.  Translate the
-	 * standard modifier here so both KMS and the vendor HWC path work.
-	 */
-	if (afbc) {
-		state->pending.prop_val[PLANE_PROP_COMPRESS] = 1;
-		state->pending.prop_val[PLANE_PROP_VPITCH] = fb->height;
-	}
 
 	wmb(); /* Make sure the above parameters are set before update */
 	state->pending.dirty = true;
@@ -682,16 +663,6 @@ int mtk_plane_init(struct drm_device *dev, struct mtk_drm_plane *plane,
 	}
 
 	drm_plane_helper_add(&plane->base, &mtk_plane_helper_funcs);
-
-	/*
-	 * Standard zpos property.  Without it the stacking order is implicitly the
-	 * plane index, which breaks whenever the HWC reassigns planes between
-	 * frames.  drm_hwcomposer programs this property per layer.
-	 */
-	err = drm_plane_create_zpos_property(&plane->base, zpos, 0,
-					     OVL_LAYER_NR - 1);
-	if (err)
-		pr_err("%s:%d failed to create zpos property\n", __func__, __LINE__);
 
 	mtk_plane_attach_property(plane);
 

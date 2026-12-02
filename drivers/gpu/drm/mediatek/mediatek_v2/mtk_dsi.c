@@ -891,12 +891,10 @@ static void mtk_dsi_dual_enable(struct mtk_dsi *dsi, bool enable)
 
 static void mtk_dsi_enable(struct mtk_dsi *dsi)
 {
-	pr_err("XAGA-DSI[enable+] CON=0x%08x\n", readl(dsi->regs + DSI_CON_CTRL));
 	mtk_dsi_mask(dsi, DSI_CON_CTRL, DSI_EN, DSI_EN);
 	if (dsi->driver_data->need_wait_fifo)
 		mtk_dsi_mask(dsi, DSI_CON_CTRL, DSI_CM_WAIT_FIFO_FULL_EN,
 			DSI_CM_WAIT_FIFO_FULL_EN);
-	pr_err("XAGA-DSI[enable-] CON=0x%08x\n", readl(dsi->regs + DSI_CON_CTRL));
 }
 
 static void mtk_dsi_disable(struct mtk_dsi *dsi)
@@ -937,8 +935,8 @@ static unsigned int mtk_dsi_default_rate(struct mtk_dsi *dsi)
 	if (mtk_crtc && mtk_crtc->base.dev)
 		priv = mtk_crtc->base.dev->dev_private;
 
-	if (priv && priv->data &&
-		(priv->data->mmsys_id == MMSYS_MT6983 ||
+	if ((priv && priv->data &&
+		priv->data->mmsys_id == MMSYS_MT6983 ||
 		priv->data->mmsys_id == MMSYS_MT6895 ||
 		priv->data->mmsys_id == MMSYS_MT6879 ||
 		priv->data->mmsys_id == MMSYS_MT6855) &&
@@ -1152,10 +1150,8 @@ static int mtk_dsi_set_data_rate(struct mtk_dsi *dsi)
 	/* Store DSI data rate in MHz */
 	dsi->data_rate = data_rate;
 
-	pr_err("XAGA-DSI[datarate] set hs_clk to %lu Hz (%d MHz)\n",
-	       mipi_tx_rate, data_rate);
+	DDPDBG("set mipitx's data rate: %lu Hz\n", mipi_tx_rate);
 	ret = clk_set_rate(dsi->hs_clk, mipi_tx_rate);
-	pr_err("XAGA-DSI[datarate] clk_set_rate ret=%d\n", ret);
 	return ret;
 }
 
@@ -1172,18 +1168,6 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	bool need_lock = false;
 #endif
 	DDPDBG("%s+\n", __func__);
-	{
-		void __iomem *tx = ioremap(0x11f70000, 0x1000);
-
-		pr_err("XAGA-DSI[poweron+] CON=0x%08x START=0x%08x INTSTA=0x%08x INTEN=0x%08x MODE=0x%08x\n",
-		       readl(dsi->regs + DSI_CON_CTRL), readl(dsi->regs + DSI_START),
-		       readl(dsi->regs + DSI_INTSTA), readl(dsi->regs + DSI_INTEN),
-		       readl(dsi->regs + DSI_MODE_CTRL));
-		pr_err("XAGA-MIPITX[poweron+] PLL_CON0=0x%08x PLL_CON1=0x%08x PLL_CON4=0x%08x LANE_CON=0x%08x VOLTAGE_SEL=0x%08x\n",
-		       readl(tx + 0x2c), readl(tx + 0x30), readl(tx + 0x3c),
-		       readl(tx + 0x04), readl(tx + 0x08));
-		iounmap(tx);
-	}
 	if (++dsi->clk_refcnt != 1)
 		return 0;
 
@@ -1228,23 +1212,9 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 				mtk_mipi_tx_ssc_en(dsi->phy, dsi->ext);
 		}
 
-
-
 		pm_runtime_get_sync(dsi->host.dev);
 
 		phy_power_on(dsi->phy);
-
-		pr_err("XAGA-DSI[poweron] phy_power_on done, data_rate=%d MHz\n",
-		       dsi->data_rate);
-		{
-			void __iomem *tx = ioremap(0x11f70000, 0x1000);
-
-			pr_err("XAGA-MIPITX[after-phy] PLL_CON0=0x%08x PLL_CON1=0x%08x PLL_CON4=0x%08x LANE_CON=0x%08x VOLTAGE_SEL=0x%08x\n",
-			       readl(tx + 0x2c), readl(tx + 0x30),
-			       readl(tx + 0x3c), readl(tx + 0x04),
-			       readl(tx + 0x08));
-			iounmap(tx);
-		}
 
 		ret = clk_prepare_enable(dsi->engine_clk);
 		if (ret < 0) {
@@ -1297,10 +1267,6 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	if (dsi->driver_data->need_bypass_shadow)
 		mtk_dsi_mask(dsi, DSI_SHADOW_DEBUG,
 			DSI_BYPASS_SHADOW, DSI_BYPASS_SHADOW);
-
-	pr_err("XAGA-DSI[poweron-] CON=0x%08x START=0x%08x INTSTA=0x%08x INTEN=0x%08x\n",
-	       readl(dsi->regs + DSI_CON_CTRL), readl(dsi->regs + DSI_START),
-	       readl(dsi->regs + DSI_INTSTA), readl(dsi->regs + DSI_INTEN));
 
 	DDPDBG("%s-\n", __func__);
 
@@ -1891,13 +1857,8 @@ static void mtk_dsi_self_pattern(struct mtk_dsi *dsi)
 
 static void mtk_dsi_start(struct mtk_dsi *dsi)
 {
-	pr_err("XAGA-STAGE dsi_start: START 0->1 (was CON=0x%08x MODE=0x%08x)\n",
-	       readl(dsi->regs + DSI_CON_CTRL),
-	       readl(dsi->regs + DSI_MODE_CTRL));
 	writel(0, dsi->regs + DSI_START);
 	writel(1, dsi->regs + DSI_START);
-	pr_err("XAGA-STAGE dsi_start done: START=0x%08x INTSTA=0x%08x\n",
-	       readl(dsi->regs + DSI_START), readl(dsi->regs + DSI_INTSTA));
 }
 
 static void mtk_dsi_vm_start(struct mtk_dsi *dsi)
@@ -1924,8 +1885,6 @@ static void mtk_dsi_set_interrupt_enable(struct mtk_dsi *dsi)
 	else
 		inten |= TE_RDY_INT_FLAG;
 
-	pr_err("XAGA-DSI[irq_enable] INTSTA(was)=0x%08x -> INTEN=0x%08x\n",
-	       readl(dsi->regs + DSI_INTSTA), inten);
 	writel(0, dsi->regs + DSI_INTSTA);
 	writel(inten, dsi->regs + DSI_INTEN);
 }
@@ -2582,9 +2541,6 @@ static int mtk_preconfig_dsi_enable(struct mtk_dsi *dsi)
 {
 	int ret;
 
-	pr_err("XAGA-DSI[preconfig+] CON=0x%08x START=0x%08x INTSTA=0x%08x\n",
-	       readl(dsi->regs + DSI_CON_CTRL), readl(dsi->regs + DSI_START),
-	       readl(dsi->regs + DSI_INTSTA));
 	ret = mtk_dsi_poweron(dsi);
 	if (ret < 0) {
 		DDPPR_ERR("failed to power on dsi\n");
@@ -2622,9 +2578,6 @@ static int mtk_preconfig_dsi_enable(struct mtk_dsi *dsi)
 	mtk_dsi_exit_ulps(dsi);
 	mtk_dsi_clk_hs_mode(dsi, 0);
 #endif
-
-	pr_err("XAGA-STAGE preconfig_dsi_enable done (timing configured)\n");
-	xaga_dump_dsi();
 
 	return 0;
 }
@@ -2671,7 +2624,6 @@ static void mtk_dsi_init_vfp_early_stop(struct mtk_dsi *dsi, struct cmdq_pkt *ha
 				__func__, value, max_vfp_for_msync);
 }
 
-
 static void mtk_dsi_disable_vfp_early_stop(struct mtk_dsi *dsi, struct cmdq_pkt *handle, struct mtk_ddp_comp *comp)
 {
 	/* vfp ealry stop*/
@@ -2691,7 +2643,6 @@ static void mtk_dsi_disable_vfp_early_stop(struct mtk_dsi *dsi, struct cmdq_pkt 
 	else
 		vfp_nl = dsi->vm.vfront_porch;
 
-
 	if (handle) {
 		/*disable vfp ealry stop*/
 		cmdq_pkt_write(handle, comp->cmdq_base,
@@ -2706,7 +2657,6 @@ static void mtk_dsi_disable_vfp_early_stop(struct mtk_dsi *dsi, struct cmdq_pkt 
 	}
 	DDPINFO("[Msync] %s, VFP_EARLY_STOP = 0x%x\n", __func__, value);
 }
-
 
 /***********************Msync 2.0 function end************************/
 static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
@@ -2725,9 +2675,6 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 #endif
 
 	DDPINFO("%s +\n", __func__);
-
-	pr_err("XAGA-DSI[output_enable] output_en=%d doze=%d panel=%p\n",
-	       dsi->output_en, new_doze_state, dsi->panel);
 
 	if (dsi->output_en) {
 #ifdef CONFIG_MI_DISP_NOTIFIER
@@ -2766,29 +2713,6 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 
 	if (dsi->panel) {
 		DDP_PROFILE("[PROFILE] %s panel init start\n", __func__);
-		/*
-		 * xaga: KDE switches modes through the standard CRTC mode, not the
-		 * MTK CRTC_PROP_DISP_MODE_IDX property, so the panel ext params
-		 * (dynamic_fps) would stay stale.  Derive the mode index from the
-		 * connector and sync them before prepare, so the panel driver can
-		 * program per-refresh-rate DDIC registers (0x18) for 120/144 Hz.
-		 */
-		if (!dsi->doze_enabled && dsi->ext && dsi->ext->funcs &&
-		    dsi->ext->funcs->ext_param_set && crtc && crtc->state) {
-			struct drm_display_mode *m;
-			int idx = 0;
-
-			list_for_each_entry(m, &dsi->conn.modes, head) {
-				if (drm_mode_equal(m, &crtc->state->mode)) {
-					DDPINFO("%s xaga sync ext params idx=%d fps=%d\n",
-						__func__, idx, drm_mode_vrefresh(m));
-					dsi->ext->funcs->ext_param_set(dsi->panel,
-							&dsi->conn, idx);
-					break;
-				}
-				idx++;
-			}
-		}
 		if (!dsi->doze_enabled || force_lcm_update)
 			drm_panel_prepare(dsi->panel);
 
@@ -2888,16 +2812,11 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 	mtk_dsi_self_pattern(dsi);
 #endif
 
-	pr_err("XAGA-STAGE output_dsi_enable: panel_prepare + set_mode + hs done\n");
-	xaga_dump_dsi();
-
 	if (!mtk_dsi_is_cmd_mode(&dsi->ddp_comp))
 		mtk_dsi_start(dsi);
 
 	if (dsi->panel) {
 		drm_panel_enable(dsi->panel);
-		pr_err("XAGA-DSC[after_panel_enable] %s\n", __func__);
-		xaga_dump_disp("after_panel_enable");
 #ifdef CONFIG_MI_DISP_ESD_CHECK
 		if (!new_doze_state)
 			mi_disp_err_flag_esd_check_switch(&dsi->ddp_comp.mtk_crtc->base, true);
@@ -3193,7 +3112,6 @@ static void mtk_dsi_mode_set(struct mtk_dsi *dsi,
 	dsi->vm.vfront_porch = adjusted->vsync_start - adjusted->vdisplay;
 	dsi->vm.vsync_len = adjusted->vsync_end - adjusted->vsync_start;
 }
-
 
 static void mtk_dsi_encoder_mode_set(struct drm_encoder *encoder,
 				     struct drm_display_mode *mode,
@@ -3564,8 +3482,6 @@ static int mtk_dsi_start_vdo_mode(struct mtk_ddp_comp *comp, void *handle)
 	_mtk_dsi_set_mode(comp, handle, vid_mode);
 	if (dsi->slave_dsi)
 		_mtk_dsi_set_mode(&dsi->slave_dsi->ddp_comp, handle, vid_mode);
-
-	pr_err("XAGA-DSI[start_vdo] vid_mode=%d\n", vid_mode);
 
 	return 0;
 }
@@ -4086,84 +4002,8 @@ static void mtk_dsi_ddp_prepare(struct mtk_ddp_comp *comp)
 	if (dsi->slave_dsi)
 		mtk_dsi_poweron(dsi->slave_dsi);
 
-	/* Workaround: CMDQ first-enable should clear DSI_INTSTA, but mainline CMDQ
-	 * packets are failing before that write. Clear it directly here so the
-	 * trigger-loop WFE on DSI0_EOF does not see a stale FRAME_DONE.
-	 */
+	/* Clear a stale frame-done left by the bootloader handoff. */
 	writel(0, dsi->regs + DSI_INTSTA);
-	pr_err("XAGA-DSI[ddp_prepare] after direct INTSTA clear=0x%08x\n",
-	       readl(dsi->regs + DSI_INTSTA));
-
-	{
-		void __iomem *r = dsi->regs;
-		struct mtk_drm_crtc *mtk_crtc = comp->mtk_crtc;
-
-		pr_err("XAGA-DSI[ddp_prepare] is_dual_pipe=%d crtc=%p slave_dsi=%p\n",
-		       mtk_crtc ? mtk_crtc->is_dual_pipe : -1, mtk_crtc,
-		       dsi->slave_dsi);
-		pr_err("XAGA-DSI[ddp_prepare] START=0x%08x CON=0x%08x MODE=0x%08x TXRX=0x%08x\n",
-		       readl(r + 0x00), readl(r + DSI_CON_CTRL),
-		       readl(r + DSI_MODE_CTRL), readl(r + DSI_TXRX_CTRL));
-		pr_err("XAGA-DSI[ddp_prepare] PSCTRL=0x%08x SIZE_CON=0x%08x VM_CMD=0x%08x\n",
-		       readl(r + DSI_PSCTRL), readl(r + DSI_SIZE_CON),
-		       readl(r + dsi->driver_data->reg_vm_cmd_con_ofs));
-		pr_err("XAGA-DSI[ddp_prepare] LCCON=0x%08x LD0CON=0x%08x BUF_CON1=0x%08x\n",
-		       readl(r + DSI_PHY_LCCON), readl(r + DSI_PHY_LD0CON),
-		       readl(r + DSI_BUF_CON1));
-		pr_err("XAGA-DSI[ddp_prepare] VSA=0x%08x VBP=0x%08x VFP=0x%08x VACT=0x%08x\n",
-		       readl(r + DSI_VSA_NL), readl(r + DSI_VBP_NL),
-		       readl(r + DSI_VFP_NL), readl(r + DSI_VACT_NL));
-		pr_err("XAGA-DSI[ddp_prepare] HSA=0x%08x HBP=0x%08x HFP=0x%08x HSTX_CKL=0x%08x\n",
-		       readl(r + DSI_HSA_WC), readl(r + DSI_HBP_WC),
-		       readl(r + DSI_HFP_WC), readl(r + DSI_HSTX_CKL_WC));
-		{
-			void __iomem *rr = ioremap(0x14006000, 0x1000);
-			void __iomem *rr1 = ioremap(0x1401c000, 0x1000);
-			void __iomem *or[3];
-			void __iomem *mx = ioremap(0x14000000, 0x4000);
-			int i;
-			static const u32 obase[3] = { 0x14002000, 0x14003000, 0x14004000 };
-			static const char *oname[3] = { "OVL0", "OVL0_2L", "OVL1_2L" };
-
-			for (i = 0; i < 3; i++)
-				or[i] = ioremap(obase[i], 0x1000);
-			pr_err("XAGA-RDMA[LK] GLOBAL_CON=0x%08x SIZE0=0x%08x SIZE1=0x%08x FIFO=0x%08x\n",
-			       readl(rr + 0x10), readl(rr + 0x14), readl(rr + 0x18),
-			       readl(rr + 0x40));
-			pr_err("XAGA-RDMA1[LK] GLOBAL_CON=0x%08x SIZE0=0x%08x SIZE1=0x%08x FIFO=0x%08x\n",
-			       readl(rr1 + 0x10), readl(rr1 + 0x14), readl(rr1 + 0x18),
-			       readl(rr1 + 0x40));
-			for (i = 0; i < 3; i++) {
-				pr_err("XAGA-OVL[%s] EN=0x%08x INTSTA=0x%08x ROI=0x%08x SRC_CON=0x%08x DATAPATH=0x%08x\n",
-				       oname[i], readl(or[i] + 0x0c), readl(or[i] + 0x08),
-				       readl(or[i] + 0x20), readl(or[i] + 0x2c),
-				       readl(or[i] + 0x24));
-				pr_err("XAGA-OVL[%s] CON0=0x%08x SRC_SIZE0=0x%08x PITCH0=0x%08x ADDR0=0x%08x ADDR_MSB0=0x%08x RDMA_CTRL0=0x%08x\n",
-				       oname[i], readl(or[i] + 0x30), readl(or[i] + 0x38),
-				       readl(or[i] + 0x44), readl(or[i] + 0xf40),
-				       readl(or[i] + 0xf44), readl(or[i] + 0xc0));
-			}
-			pr_err("XAGA-XBAR OVL0_MOUT_EN=0x%08x OVL0_2L_MOUT_EN=0x%08x OVL1_2L_MOUT_EN=0x%08x\n",
-			       readl(mx + 0xf08), readl(mx + 0xf04), readl(mx + 0xf0c));
-			pr_err("XAGA-XBAR MMSYS_OVL_CON=0x%08x OVL0_BLENDOUT_SOUT=0x%08x OVL1_2L_BLENDOUT_SOUT=0x%08x\n",
-			       readl(mx + 0xf4c), readl(mx + 0xf6c), readl(mx + 0xfa0));
-			pr_err("XAGA-XBAR OVL0_2L_OVL1_OVL1_2L_BGOUT=0x%08x TOVL0_OUT1_SEL_IN=0x%08x TOVL0_OUT1_MOUT=0x%08x\n",
-			       readl(mx + 0xf68), readl(mx + 0xf70), readl(mx + 0xf74));
-			pr_err("XAGA-XBAR RDMA0_SEL_IN=0x%08x RDMA0_SOUT_SEL=0x%08x RDMA0_RSZ0_SEL_IN=0x%08x RSZ0_MOUT=0x%08x\n",
-			       readl(mx + 0xf34), readl(mx + 0xf38), readl(mx + 0xf3c),
-			       readl(mx + 0xf7c));
-			pr_err("XAGA-XBAR DITHER0_MOUT=0x%08x DSI0_SEL_IN=0x%08x DSC_WRAP_SOUT_SEL=0x%08x\n",
-			       readl(mx + 0xf50), readl(mx + 0xf54), readl(mx + 0xf80));
-			pr_err("XAGA-XBAR RSZ0_SEL_IN=0x%08x RDMA1_SEL_IN=0x%08x RDMA1_SOUT_SEL=0x%08x PQ0_SOUT=0x%08x\n",
-			       readl(mx + 0xf78), readl(mx + 0xfc4), readl(mx + 0xfcc),
-			       readl(mx + 0xff8));
-			for (i = 0; i < 3; i++)
-				iounmap(or[i]);
-			iounmap(rr);
-			iounmap(rr1);
-			iounmap(mx);
-		}
-	}
 }
 
 static void mtk_dsi_ddp_unprepare(struct mtk_ddp_comp *comp)
@@ -4248,7 +4088,6 @@ static void mtk_dsi_config_trigger(struct mtk_ddp_comp *comp,
 				comp->regs_pa + dsi->driver_data->reg_cmdq0_ofs + idx, CMDQ_THR_SPR_IDX1);
 		}
 		mtk_ddp_write_relaxed(comp, 0x1, dsi->driver_data->reg_cmdq0_ofs + 0xF8, handle);
-
 
 		mtk_ddp_write_relaxed(comp, 0x0, DSI_START, handle);
 		mtk_ddp_write_relaxed(comp, 0x1, DSI_START, handle);
@@ -4583,7 +4422,6 @@ static void mtk_dsi_clk_change(struct mtk_dsi *dsi, int en)
 			}
 		}
 	}
-
 
 	mtk_mipi_tx_pll_rate_switch_gce(dsi->phy, cmdq_handle, data_rate);
 	if (dsi->slave_dsi)
@@ -6227,10 +6065,6 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	else
 		irq_flag = CMD_DONE_INT_FLAG;
 
-	pr_err("XAGA-DSI[transfer] type=0x%02x tx_len=%d mode_ctrl=0x%08x irq=0x%02x\n",
-	       msg->type, msg->tx_len,
-	       readl(dsi->regs + DSI_MODE_CTRL), irq_flag);
-
 	if (MTK_DSI_HOST_IS_READ(msg->type)) {
 		struct mipi_dsi_msg set_rd_msg = {
 		.tx_buf = (u8 [1]) { msg->rx_len},
@@ -6605,16 +6439,8 @@ unsigned int mtk_dsi_set_mmclk_by_datarate_V2(struct mtk_dsi *dsi,
 		drm_mode_vrefresh(&mtk_crtc->base.state->adjusted_mode);
 	unsigned int image_time;
 	unsigned int line_time;
-	unsigned int null_packet_len;
-
-	if (!ext)
-		ext = find_panel_ext(dsi->panel);
-	if (!ext || !ext->params) {
-		DDPPR_ERR("DSI panel ext or params is NULL\n");
-		return 0;
-	}
-	null_packet_len = ext->params->cmd_null_pkt_len;
-	dsi->ext = ext;
+	unsigned int null_packet_len =
+		dsi->ext->params->cmd_null_pkt_len;
 
 	if (!en) {
 		mtk_drm_set_mmclk_by_pixclk(&mtk_crtc->base, pixclk,
@@ -6625,11 +6451,10 @@ unsigned int mtk_dsi_set_mmclk_by_datarate_V2(struct mtk_dsi *dsi,
 	dsi->ext = find_panel_ext(dsi->panel);
 	data_rate = mtk_dsi_default_rate(dsi);
 
-	if (!dsi->ext || !dsi->ext->params) {
+	if (!dsi->ext) {
 		DDPPR_ERR("DSI panel ext is NULL\n");
 		return pixclk;
 	}
-	ext = dsi->ext;
 
 	if (ext->params->dsc_params.enable) {
 		bpp = ext->params->dsc_params.bit_per_channel * 3;
@@ -7827,7 +7652,6 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		struct mtk_dsi *dsi =
 			container_of(comp, struct mtk_dsi, ddp_comp);
 
-
 		panel_ext = mtk_dsi_get_panel_ext(comp);
 		if (panel_ext && panel_ext->funcs
 			&& panel_ext->funcs->set_backlight_grp_cmdq)
@@ -8067,7 +7891,6 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 	{
 		unsigned int *min_fps = (unsigned int *)params;
 
-
 		if (dsi->ext && dsi->ext->funcs &&
 				dsi->ext->funcs->msync_cmd_set_min_fps)
 			dsi->ext->funcs->msync_cmd_set_min_fps(dsi,
@@ -8149,7 +7972,6 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 
 		DDPDBG("[Msync] set VFP_EARLYSTOP to %u\n", vfp_early_stop);
 
-
 		if (vfp_early_stop == 1) {
 			/*change vfp_early_stop*/
 			value = REG_FLD_VAL(FLD_VFP_EARLY_STOP, 1)
@@ -8176,7 +7998,6 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 
 		DDPDBG("[Msync] %s:%d iocmd DSI_RESTORE_VFP_FOR_MSYNC\n", __func__, __LINE__);
 		panel_ext = mtk_dsi_get_panel_ext(comp);
-
 
 		if (dsi->mipi_hopping_sta && panel_ext && panel_ext->params
 			&& panel_ext->params->dyn.max_vfp_for_msync_dyn)
@@ -8697,45 +8518,6 @@ static const struct of_device_id mtk_dsi_of_match[] = {
 	{},
 };
 
-/*
- * XAGA bring-up helper: dump the state of the display power-domain plumbing
- * (scpsys provider, its device links and the mmsys consumer) so that a boot
- * failure in the DSI path can be attributed to a missing genpd provider.
- */
-static void xaga_disp_pd_dump(const char *tag)
-{
-	struct device_node *np;
-	struct platform_device *pdev;
-	struct device_link *link;
-	int i;
-
-	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6895-scpsys");
-	pdev = np ? of_find_device_by_node(np) : NULL;
-	pr_err("XAGA-PD[%s]: scpsys pdev=%px drv=%s\n", tag, pdev,
-	       (pdev && pdev->dev.driver) ? pdev->dev.driver->name : "NONE");
-	if (pdev) {
-		i = 0;
-		list_for_each_entry(link, &pdev->dev.links.suppliers, c_node)
-			pr_err("XAGA-PD[%s]:  sup[%d]=%s link_status=%d drv=%s\n",
-			       tag, i++, dev_name(link->supplier), link->status,
-			       link->supplier->driver ?
-			       link->supplier->driver->name : "NONE");
-		pr_err("XAGA-PD[%s]:  supplier_count=%d dev_status=%d\n", tag, i,
-		       pdev->dev.links.status);
-	}
-	if (np)
-		of_node_put(np);
-
-	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6895-disp");
-	pdev = np ? of_find_device_by_node(np) : NULL;
-	pr_err("XAGA-PD[%s]: disp pdev=%px drv=%s pm_domain=%s usage=%d\n", tag,
-	       pdev, (pdev && pdev->dev.driver) ? pdev->dev.driver->name : "NONE",
-	       (pdev && pdev->dev.pm_domain) ? "yes" : "no",
-	       pdev ? atomic_read(&pdev->dev.power.usage_count) : -1);
-	if (np)
-		of_node_put(np);
-}
-
 static int mtk_dsi_probe(struct platform_device *pdev)
 {
 	struct mtk_dsi *dsi;
@@ -8879,7 +8661,6 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 
 	/* Assume DSI0 enable already in LK */
 	if (dsi->ddp_comp.id == DDP_COMPONENT_DSI0) {
-		xaga_disp_pd_dump("dsi_probe");
 #ifndef CONFIG_MTK_DISP_NO_LK
 		if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
 			phy_power_on(dsi->phy);
@@ -8900,10 +8681,8 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 
 	/*
 	 * The DSI register interface is only reachable once the engine/digital
-	 * clocks are running. On a built-in driver probe this is guaranteed by
-	 * the bootloader handoff state, but a module probe runs after
-	 * clk_disable_unused(), so touch the registers only after the clocks
-	 * have been enabled above.
+	 * clocks are running.  A module probe runs after clk_disable_unused(),
+	 * so touch the registers only after the clocks have been enabled above.
 	 */
 	writel(0, dsi->regs + DSI_INTSTA);
 	writel(0, dsi->regs + DSI_INTEN);
@@ -8945,8 +8724,6 @@ static void mtk_dsi_remove(struct platform_device *pdev)
 	component_del(&pdev->dev, &mtk_dsi_component_ops);
 
 	mtk_ddp_comp_pm_disable(&dsi->ddp_comp);
-
-	return;
 }
 
 struct platform_driver mtk_dsi_driver = {
@@ -8993,7 +8770,6 @@ int fbconfig_mtk_dsi_get_mode_type(struct mtk_ddp_comp *comp)
 	return vid_mode;
 }
 
-
 u32 PanelMaster_get_dsi_timing(struct mtk_dsi *dsi, enum MIPI_SETTING_TYPE type)
 {
 	u32 dsi_val = 0;
@@ -9036,7 +8812,6 @@ u32 PanelMaster_get_dsi_timing(struct mtk_dsi *dsi, enum MIPI_SETTING_TYPE type)
 	}
 
 	vid_mode = pm_mtk_dsi_get_mode_type(dsi);
-
 
 	t_hsa = (dsi->mipi_hopping_sta) ?
 			((dyn && !!dyn->hsa) ?
@@ -9194,7 +8969,6 @@ u32 PanelMaster_get_dsi_timing(struct mtk_dsi *dsi, enum MIPI_SETTING_TYPE type)
 	return dsi_val;
 }
 
-
 u32 DSI_ssc_enable(struct mtk_dsi *dsi, u32 en)
 {
 	u32 enable = en ? 1 : 0;
@@ -9245,7 +9019,6 @@ int PanelMaster_DSI_set_timing(struct mtk_dsi *dsi, struct MIPI_TIMING timing)
 		}
 	}
 	vid_mode = pm_mtk_dsi_get_mode_type(dsi);
-
 
 	t_hsa = (dsi->mipi_hopping_sta) ?
 			((dyn && !!dyn->hsa) ?
@@ -9422,7 +9195,6 @@ int PanelMaster_DSI_set_timing(struct mtk_dsi *dsi, struct MIPI_TIMING timing)
 	return ret;
 }
 
-
 static int dsi_dcs_write(struct mtk_dsi *dsi, void *data, size_t len)
 {
 	struct mipi_dsi_device *dsi_device = dsi->dev_for_PM;
@@ -9574,7 +9346,6 @@ done:
 	return ret;
 }
 
-
 void Panel_Master_primary_display_config_dsi(struct mtk_dsi *dsi,
 	const char *name, uint32_t config_value)
 {
@@ -9618,7 +9389,6 @@ u32 PanelMaster_get_CC(struct mtk_dsi *dsi)
 	return (tmp_reg >> 16);
 
 }
-
 
 void PanelMaster_set_CC(struct mtk_dsi *dsi, u32 enable)
 {
@@ -9681,7 +9451,6 @@ int Panel_Master_dsi_config_entry(struct drm_crtc *crtc,
 	if (mtk_drm_lcm_is_connect())
 		mtk_disp_esd_check_switch(crtc, true);
 
-
 done:
 
 	return ret;
@@ -9704,7 +9473,6 @@ int Panel_Master_lcm_get_dsi_timing_entry(struct drm_crtc *crtc,
 	mtk_drm_idlemgr_kick(__func__, &mtk_crtc->base, 0);
 
 	ret = PanelMaster_get_dsi_timing(dsi, type);
-
 
 done:
 	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);

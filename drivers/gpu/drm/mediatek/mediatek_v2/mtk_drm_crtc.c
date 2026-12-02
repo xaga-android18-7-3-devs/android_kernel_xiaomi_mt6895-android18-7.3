@@ -1269,7 +1269,6 @@ bool mtk_crtc_is_dual_pipe(struct drm_crtc *crtc)
 		return true;
 	}
 
-
 	if ((drm_crtc_index(crtc) == 0) &&
 		mtk_drm_helper_get_opt(priv->helper_opt,
 			    MTK_DRM_OPT_PRIM_DUAL_PIPE) &&
@@ -1357,7 +1356,6 @@ void mtk_crtc_prepare_dual_pipe(struct mtk_drm_crtc *mtk_crtc)
 				}
 			}
 			continue;
-
 
 		}
 		comp = priv->ddp_comp[comp_id];
@@ -2490,7 +2488,6 @@ _mtk_crtc_atmoic_addon_module_config(
 			crtc, ddp_mode, lye_state, cmdq_handle);
 }
 
-
 void mtk_crtc_cwb_path_disconnect(struct drm_crtc *crtc)
 {
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
@@ -2517,7 +2514,6 @@ void mtk_crtc_cwb_path_disconnect(struct drm_crtc *crtc)
 
 	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 }
-
 
 static void mtk_crtc_free_sram(struct mtk_drm_crtc *mtk_crtc)
 {
@@ -2839,44 +2835,13 @@ unsigned int mtk_drm_primary_frame_bw(struct drm_crtc *i_crtc)
 	return (unsigned int)bw;
 }
 
-/*
- * Peak DRAM read bandwidth needed by the frame being scanned out.
- *
- * mtk_drm_primary_frame_bw() is what the DSI link carries for one fullscreen
- * layer in the current mode.  Every layer the display scans out on its own is
- * a separate DRAM read, and those layers are linear RGB here (no FBDC/AFBC),
- * so each one costs a full width*height*4 bytes per frame.
- *
- * The vendor calibrated this vote against compressed layers, which halves the
- * DRAM traffic; keep the same 2x so the DVFSRC voter asks for the gear that
- * uncompressed scan-out needs.  Measured on xaga: two fullscreen linear
- * layers at 144 Hz are ~3.2 GB/s of read, and the DSI only stops underrunning
- * once DRAM runs at 6400 MT/s.
- */
-static unsigned int mtk_crtc_scanout_hrt_bw(struct drm_crtc *crtc)
+static unsigned int overlap_to_bw(struct drm_crtc *crtc,
+	unsigned int overlap_num)
 {
-	struct drm_display_mode *mode = &crtc->state->adjusted_mode;
-	struct drm_plane_state *pstate;
-	struct drm_plane *plane;
-	unsigned int layers = 0;
-	u64 bw;
+	unsigned int bw_base = mtk_drm_primary_frame_bw(crtc);
+	unsigned int bw = bw_base * overlap_num / 400;
 
-	if (!mode->hdisplay || !mode->vdisplay)
-		return 0;
-
-	drm_for_each_plane_mask(plane, crtc->dev, crtc->state->plane_mask) {
-		pstate = plane->state;
-		if (pstate && pstate->fb && pstate->visible)
-			layers++;
-	}
-	if (!layers)
-		layers = 1;
-
-	bw = (u64)mode->hdisplay * mode->vdisplay *
-	     drm_mode_vrefresh(mode) * 4;
-	bw = div_u64(bw, 1000 * 1000);	/* MB/s, one fullscreen layer */
-
-	return min_t(u64, bw * layers * 2, UINT_MAX);
+	return bw;
 }
 
 static void mtk_crtc_update_hrt_state(struct drm_crtc *crtc,
@@ -2886,7 +2851,7 @@ static void mtk_crtc_update_hrt_state(struct drm_crtc *crtc,
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_crtc_state *crtc_state = to_mtk_crtc_state(crtc->state);
-	unsigned int bw = mtk_crtc_scanout_hrt_bw(crtc);
+	unsigned int bw = overlap_to_bw(crtc, frame_weight);
 	int crtc_idx = drm_crtc_index(crtc);
 	unsigned int ovl0_2l_no_compress_num;
 	struct mtk_ddp_comp *output_comp;
@@ -4109,8 +4074,6 @@ int mtk_crtc_fill_fb_para(struct mtk_drm_crtc *mtk_crtc)
 	if (_parse_tag_videolfb(&vramsize, &fb_base, &fps) < 0) {
 		DDPPR_ERR("Can't access buffer info from dts\n");
 	} else {
-		pr_err("XAGA-FBIOMMU: parse OK fb_base=%pa vram=0x%x fps=%d\n",
-			&fb_base, vramsize, fps);
 		fb_info->fb_pa = fb_base;
 		fb_info->width = ALIGN_TO_32(mtk_crtc->base.mode.hdisplay);
 		fb_info->height = ALIGN_TO_32(mtk_crtc->base.mode.vdisplay) * 3;
@@ -4185,7 +4148,6 @@ void mtk_crtc_enable_iommu_runtime(struct mtk_drm_crtc *mtk_crtc,
 #endif
 
 	mtk_crtc_enable_iommu(mtk_crtc, handle);
-
 
 	if (priv->fb_info.fb_gem) {
 		for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j)
@@ -5528,7 +5490,7 @@ void mtk_crtc_restore_plane_setting(struct mtk_drm_crtc *mtk_crtc)
 		if (mtk_crtc->enabled == false) {
 			unsigned int weight = mtk_crtc->qos_ctx->last_hrt_req ?
 					mtk_crtc->qos_ctx->last_hrt_req :
-					mtk_crtc_scanout_hrt_bw(crtc);
+					overlap_to_bw(crtc, 2);
 
 			mtk_disp_set_hrt_bw(mtk_crtc, weight);
 		}
@@ -5790,11 +5752,6 @@ void mtk_crtc_config_default_path(struct mtk_drm_crtc *mtk_crtc)
 	cfg.bpc = mtk_crtc->bpc;
 	cfg.p_golden_setting_context = __get_golden_setting_context(mtk_crtc);
 
-	pr_err("XAGA-STAGE config_default_path: mode %dx%d vrefresh=%d bpc=%d is_dual_pipe=%d\n",
-	       cfg.w, cfg.h, cfg.vrefresh, cfg.bpc,
-	       mtk_crtc->is_dual_pipe ? 1 : 0);
-	xaga_dump_disp("before_path_config");
-
 #ifndef DRM_CMDQ_DISABLE
 	if (priv->data->mmsys_id == MMSYS_MT6983 ||
 		priv->data->mmsys_id == MMSYS_MT6879 ||
@@ -5857,8 +5814,6 @@ void mtk_crtc_config_default_path(struct mtk_drm_crtc *mtk_crtc)
 	cmdq_pkt_flush(cmdq_handle);
 	cmdq_pkt_destroy(cmdq_handle);
 
-	pr_err("XAGA-STAGE config_default_path DONE (cmdq flushed)\n");
-	xaga_dump_disp("after_path_config");
 }
 
 static void mtk_crtc_all_layer_off(struct mtk_drm_crtc *mtk_crtc,
@@ -6104,12 +6059,6 @@ void mtk_drm_crtc_enable(struct drm_crtc *crtc)
 	/*for dual pipe*/
 	mtk_crtc_prepare_dual_pipe(mtk_crtc);
 
-	pr_err("XAGA-STAGE crtc_enable: is_dual_pipe=%d ddp_mode=%d path_comp_nr=%d crtc_id=%d\n",
-	       mtk_crtc->is_dual_pipe ? 1 : 0, mtk_crtc->ddp_mode,
-	       mtk_crtc->ddp_ctx[mtk_crtc->ddp_mode].ddp_comp_nr[DDP_MAJOR],
-	       crtc_id);
-	xaga_dump_disp("crtc_enable_start");
-
 	/* attach the crtc to each componet */
 	mtk_crtc_attach_ddp_comp(crtc, mtk_crtc->ddp_mode, true);
 	output_comp = mtk_ddp_comp_request_output(mtk_crtc);
@@ -6206,8 +6155,6 @@ void mtk_drm_crtc_enable(struct drm_crtc *crtc)
 	if (mtk_crtc->mml_cfg)
 		mtk_crtc_alloc_sram(mtk_crtc);
 
-	pr_err("XAGA-STAGE crtc_enable DONE (all 15 steps)\n");
-	xaga_dump_disp("crtc_enable_done");
 end:
 	CRTC_MMP_EVENT_END(crtc_id, enable,
 			mtk_crtc->enabled, 0);
@@ -6259,7 +6206,6 @@ unsigned int mtk_drm_dump_wk_lock(
 void mtk_drm_crtc_atomic_resume(struct drm_crtc *crtc,
 				struct drm_atomic_commit *atomic_state)
 {
-	struct drm_crtc_state *old_crtc_state = drm_atomic_get_new_crtc_state(atomic_state, crtc);
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	int index = drm_crtc_index(crtc);
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
@@ -6449,7 +6395,6 @@ int mtk_drm_crtc_get_panel_original_size(struct drm_crtc *crtc, unsigned int *wi
 		return ret;
 	}
 
-
 	if (mtk_crtc->avail_modes_num > 0) {
 		int i;
 
@@ -6630,9 +6575,6 @@ void mtk_crtc_first_enable_ddp_config(struct mtk_drm_crtc *mtk_crtc)
 	cmdq_pkt_flush(cmdq_handle);
 	cmdq_pkt_destroy(cmdq_handle);
 
-	pr_err("XAGA-STAGE first_enable_ddp_config DONE (first_cfg flushed)\n");
-	xaga_dump_disp("after_first_config");
-
 	if (mtk_crtc_is_frame_trigger_mode(&mtk_crtc->base))
 		mtk_crtc_set_dirty(mtk_crtc);
 }
@@ -6675,8 +6617,6 @@ void mtk_drm_crtc_first_enable(struct drm_crtc *crtc)
 
 	/* 3. Regsister configuration */
 	mtk_crtc_first_enable_ddp_config(mtk_crtc);
-
-	pr_err("XAGA-STAGE crtc_first_enable: after first_enable_ddp_config\n");
 
 	if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
 		/* 4. power on mtcmos */
@@ -7622,7 +7562,7 @@ static void update_frame_weight(struct drm_crtc *crtc,
 static void mtk_drm_crtc_atomic_begin(struct drm_crtc *crtc,
 				      struct drm_atomic_commit *atomic_state)
 {
-	struct drm_crtc_state *old_crtc_state = drm_atomic_get_new_crtc_state(atomic_state, crtc);
+	struct drm_crtc_state *old_crtc_state = drm_atomic_get_old_crtc_state(atomic_state, crtc);
 	struct mtk_crtc_state *state = to_mtk_crtc_state(crtc->state);
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	int index = drm_crtc_index(crtc);
@@ -7658,18 +7598,8 @@ static void mtk_drm_crtc_atomic_begin(struct drm_crtc *crtc,
 	CRTC_MMP_EVENT_START(index, atomic_begin,
 			(unsigned long)mtk_crtc->event,
 			(unsigned long)state->base.event);
-	if (mtk_crtc->event && state->base.event) {
-		/*
-		 * The previous commit's CRTC out-fence is still pending and is
-		 * about to be replaced.  Complete it now: userspace received
-		 * that fence as the HWC present fence and may have made GPU
-		 * submissions depend on it, so leaving it unsignalled wedges
-		 * the whole graphics pipeline (composer in D state waiting for
-		 * the GPU job that waits for this fence).
-		 */
-		pr_err("new event while there is still a pending event; completing the old one\n");
-		mtk_drm_crtc_finish_page_flip(mtk_crtc);
-	}
+	if (mtk_crtc->event && state->base.event)
+		pr_err("new event while there is still a pending event\n");
 
 	if (mtk_crtc->ddp_mode == DDP_NO_USE) {
 		CRTC_MMP_MARK(index, atomic_begin, 0, 0);
@@ -7869,94 +7799,6 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 		plane_state_r->pending.width, plane_state_r->pending.height);
 }
 
-/*
- * Generic (non-MTK-HWC) clients such as a Wayland compositor never set
- * LYE_BLOB_IDX or issue MTK_LAYERING_RULE, so mtk_plane_state::comp_state
- * stays zero and the raw DRM plane index is used as the OVL layer id.  The
- * cursor is the last plane (index 11) and no OVL has that many layers, so it
- * is silently dropped by the display engine.
- *
- * Assign each plane to a real physical OVL layer of the current CRTC path.
- * The order matches mtk_drm_crtc_init_fake_layer(): the *_2L engine holds the
- * bottom layers and the wider OVL the upper ones.  The primary gets the
- * bottom layer, the cursor the top one and overlays fill what is left.
- */
-static void mtk_crtc_assign_generic_plane_comp(struct drm_crtc *crtc,
-					       struct mtk_plane_state *plane_state,
-					       unsigned int plane_idx)
-{
-	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
-	struct mtk_ddp_comp *comp, *ovl_2l = NULL, *ovl = NULL;
-	unsigned int nr_2l = 0, nr_wide = 0, slot, lye_id;
-	int i, j;
-
-	/*
-	 * Recompute on every commit.  comp_state lives in the plane state, which
-	 * the atomic core duplicates from the previous commit, so an early return
-	 * would freeze whatever assignment the first commit happened to make and
-	 * ignore later changes of role or z-order.
-	 */
-
-	for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j) {
-		if (comp->id >= DDP_COMPONENT_OVL0_2L &&
-		    comp->id <= DDP_COMPONENT_OVL3_2L) {
-			if (!ovl_2l)
-				ovl_2l = comp;
-		} else if (comp->id >= DDP_COMPONENT_OVL0 &&
-			   comp->id <= DDP_COMPONENT_OVL2) {
-			if (!ovl)
-				ovl = comp;
-		}
-	}
-
-	if (ovl_2l)
-		nr_2l = mtk_ovl_layer_num(ovl_2l);
-	if (ovl)
-		nr_wide = mtk_ovl_layer_num(ovl);
-	if (!nr_2l && !nr_wide)
-		return;
-
-	/*
-	 * Layer layout of a path with two OVL engines, identical to what the
-	 * vendor fake-layer path in this file does and to what the DDP path
-	 * concatenates: the *_2L engine feeds the bottom layers, the wide OVL
-	 * the upper ones (OVL1_2L + OVL0 => 2 + 4 = 6 layers).
-	 *
-	 * The index must be the stacking slot and it must stay inside the layer
-	 * range of the engine it lands on.  A layer index the engine does not
-	 * have has no register block: programming it corrupts the OVL and shows
-	 * up as a garbled panel while the composed buffer stays correct.
-	 */
-	/*
-	 * SurfaceFlinger/MTK HWC do not program the ZPOS property, so
-	 * plane_state->base.zpos is 0 for every layer and using it would stack
-	 * all layers on one OVL layer.  The vendor kernel used the CRTC plane
-	 * index, which HWC assigns in compositing order; do the same.
-	 */
-	slot = plane_idx;
-
-	DDPINFO("%s: plane_idx:%u zpos:%u nzpos:%u -> 2l:%u wide:%u\n",
-		__func__, plane_idx, plane_state->base.zpos,
-		plane_state->base.normalized_zpos, nr_2l, nr_wide);
-
-	if (nr_2l && slot < nr_2l) {
-		comp = ovl_2l;
-		lye_id = slot;
-	} else if (nr_wide) {
-		comp = ovl;
-		lye_id = slot - nr_2l;
-		if (lye_id >= nr_wide)
-			lye_id = nr_wide - 1;
-	} else {
-		comp = ovl_2l;
-		lye_id = (slot < nr_2l) ? slot : nr_2l - 1;
-	}
-
-	plane_state->comp_state.comp_id = comp->id;
-	plane_state->comp_state.lye_id = lye_id;
-	plane_state->comp_state.ext_lye_id = LYE_NORMAL;
-}
-
 void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 			       struct mtk_plane_state *plane_state)
 {
@@ -7975,8 +7817,6 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 #endif
 	struct cmdq_pkt *cmdq_handle = state->cmdq_handle;
 
-	mtk_crtc_assign_generic_plane_comp(crtc, plane_state, plane_index);
-
 	DDPINFO("%s+ plane_id:%d, comp_id:%d, comp_id:%d\n", __func__,
 		plane->index, comp->id, plane_state->comp_state.comp_id);
 
@@ -7988,9 +7828,8 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 		} else {
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
 
-			mtk_ddp_comp_layer_config(comp,
-						  plane_state->comp_state.lye_id,
-						  plane_state, cmdq_handle);
+			mtk_ddp_comp_layer_config(comp, plane_index, plane_state,
+						  cmdq_handle);
 		}
 #ifndef DRM_CMDQ_DISABLE
 		mtk_wb_atomic_commit(mtk_crtc, v, h, state->cmdq_handle);
@@ -8080,9 +7919,6 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 	struct cmdq_pkt *cmdq_handle = state->cmdq_handle;
 	int need_skip = state->prop_val[CRTC_PROP_SKIP_CONFIG];
 
-	mtk_crtc_assign_generic_plane_comp(crtc, plane_state, plane_index);
-
-
 	if (comp && !need_skip)
 		DDPINFO("%s+ plane_id:%d, comp_id:%d, comp_id:%d\n", __func__,
 			plane->index, comp->id, plane_state->comp_state.comp_id);
@@ -8096,9 +7932,8 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 		} else {
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
 
-			mtk_ddp_comp_layer_config(comp,
-						  plane_state->comp_state.lye_id,
-						  plane_state, cmdq_handle);
+			mtk_ddp_comp_layer_config(comp, plane_index, plane_state,
+						  cmdq_handle);
 		}
 #ifndef DRM_CMDQ_DISABLE
 		mtk_wb_atomic_commit(mtk_crtc, v, h, state->cmdq_handle);
@@ -8130,15 +7965,13 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 
 			comp = mtk_crtc_get_plane_comp(crtc, &plane_state_l);
 
-			mtk_ddp_comp_layer_config(comp,
-						  plane_state_l.comp_state.lye_id,
-						  &plane_state_l, cmdq_handle);
+			mtk_ddp_comp_layer_config(comp, plane_index, &plane_state_l,
+						  cmdq_handle);
 		}  else {
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
 
-			mtk_ddp_comp_layer_config(comp,
-						  plane_state->comp_state.lye_id,
-						  plane_state, cmdq_handle);
+			mtk_ddp_comp_layer_config(comp, plane_index, plane_state,
+						  cmdq_handle);
 		}
 	}
 
@@ -9283,10 +9116,7 @@ static void mtk_drm_crtc_attach_property(struct drm_crtc *crtc)
 	}
 }
 
-static bool mtk_drm_expose_overlays = true;
-module_param_named(expose_overlays, mtk_drm_expose_overlays, bool, 0644);
-
-int mtk_drm_crtc_init(struct drm_device *drm,
+static int mtk_drm_crtc_init(struct drm_device *drm,
 			     struct mtk_drm_crtc *mtk_crtc,
 			     struct drm_plane *primary,
 			     struct drm_plane *cursor, unsigned int pipe)
@@ -9785,7 +9615,6 @@ dma_addr_t mtk_get_gce_backup_slot_pa(struct mtk_drm_crtc *mtk_crtc,
 	return 0;
 }
 
-
 int mtk_drm_cwb_copy_buf(struct drm_crtc *crtc,
 			  struct mtk_cwb_info *cwb_info,
 			  void *buffer, unsigned int buf_idx)
@@ -10109,7 +9938,6 @@ static int mtk_drm_sf_pf_release_thread(void *data)
 	struct mtk_drm_crtc *mtk_crtc = (struct mtk_drm_crtc *)data;
 	struct drm_crtc *crtc;
 
-
 	crtc = &mtk_crtc->base;
 	private = crtc->dev->dev_private;
 	sched_setscheduler(current, SCHED_RR, &param);
@@ -10127,57 +9955,6 @@ static int mtk_drm_sf_pf_release_thread(void *data)
 	}
 
 	return 0;
-}
-
-/*
- * Layers a single OVL engine can really scan out, keyed by component id.
- * Mirrors mtk_ovl_layer_num(), but works on path ids instead of a bound comp.
- */
-static unsigned int mtk_ddp_ovl_id_layer_num(enum mtk_ddp_comp_id comp_id)
-{
-	switch (comp_id) {
-	case DDP_COMPONENT_OVL0:
-	case DDP_COMPONENT_OVL1:
-		return 4;
-	case DDP_COMPONENT_OVL0_2L:
-	case DDP_COMPONENT_OVL1_2L:
-	case DDP_COMPONENT_OVL2_2L:
-	case DDP_COMPONENT_OVL3_2L:
-	case DDP_COMPONENT_OVL0_2L_NWCG:
-	case DDP_COMPONENT_OVL1_2L_NWCG:
-	case DDP_COMPONENT_OVL2_2L_NWCG:
-	case DDP_COMPONENT_OVL3_2L_NWCG:
-		return 2;
-	default:
-		return 0;
-	}
-}
-
-/*
- * Number of layers the OVL engines in this CRTC path can really display.
- *
- * The main pipe advertises OVL_LAYER_NR (12) DRM planes, but a path only has a
- * limited number of real OVL layers: for xaga OVL1_2L provides 2 and OVL0
- * provides 4.  See mtk_drm_crtc_create() for how this is used.  The layer
- * layout matches mtk_crtc_assign_generic_plane_comp(): the *_2L engine provides
- * the bottom layers, the wide OVL the upper ones.
- */
-static unsigned int mtk_crtc_count_ovl_layers(
-		const struct mtk_crtc_path_data *path_data)
-{
-	unsigned int nr, nr_2l = 0, nr_wide = 0;
-	enum mtk_ddp_comp_id comp_id;
-	int i, j, p_mode;
-
-	for_each_comp_id_in_path_data(comp_id, path_data, i, j, p_mode) {
-		nr = mtk_ddp_ovl_id_layer_num(comp_id);
-		if (nr == 2 && !nr_2l)
-			nr_2l = nr;
-		else if (nr == 4 && !nr_wide)
-			nr_wide = nr;
-	}
-
-	return nr_2l + nr_wide;
 }
 
 int mtk_drm_crtc_create(struct drm_device *drm_dev,
@@ -10360,34 +10137,6 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 			return -ENODEV;
 		}
 		mtk_crtc->ddp_ctx[p_mode].wb_comp[i] = comp;
-	}
-
-	if (pipe == 0 && mtk_crtc->layer_nr == OVL_LAYER_NR) {
-		unsigned int ovl_nr = mtk_crtc_count_ovl_layers(path_data);
-
-		/*
-		 * Keep all OVL_LAYER_NR (12) DRM planes exposed on the main pipe,
-		 * exactly as the 5.10 vendor kernel did.
-		 *
-		 * MTK HWC derives its HWLayer budget from the number of DRM planes
-		 * it finds on the CRTC and treats "one layer more than that" as a
-		 * fatal error:
-		 *
-		 *   [HWCDisplay] try to fill HWLayer with invalid index: 0x4(0x4)
-		 *   setupHwcLayers() -> LOG_ALWAYS_FATAL -> abort()
-		 *
-		 * SurfaceFlinger routinely hands it five layers (wallpaper,
-		 * launcher, keyguard, status bar, navigation bar), so exposing
-		 * fewer planes than that makes the composer HAL abort in a loop,
-		 * which also takes SurfaceFlinger and system_server down with it.
-		 *
-		 * The OVL assignment in mtk_crtc_assign_generic_plane_comp() still
-		 * clamps slots past the real engine capacity of this path (4 layers
-		 * on OVL0), which is the behaviour the vendor stack was built
-		 * against.
-		 */
-		DDPMSG("%s: path has %u OVL layers, exposing %lu planes\n",
-		       __func__, ovl_nr, (unsigned long)mtk_crtc->layer_nr);
 	}
 
 	mtk_crtc->planes = devm_kzalloc(dev,
@@ -10936,7 +10685,6 @@ int mtk_drm_ioctl_set_pq_caps(struct drm_device *dev, void *data,
 	memcpy(&drm_ccorr_caps, &pq_info->ccorr_caps, sizeof(drm_ccorr_caps));
 	return 0;
 }
-
 
 static int __crtc_need_composition_wb(struct drm_crtc *crtc)
 {
@@ -11817,7 +11565,6 @@ void mtk_crtc_disconnect_path_between_component(struct drm_crtc *crtc,
 			return;
 	}
 
-
 	if (!mtk_crtc->is_dual_pipe)
 		return;
 
@@ -12047,7 +11794,6 @@ int mtk_crtc_mipi_freq_switch(struct drm_crtc *crtc, unsigned int en,
 	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
 
 	mtk_crtc->mipi_hopping_sta = en;
-
 
 	comp = mtk_ddp_comp_request_output(mtk_crtc);
 	if (!comp) {

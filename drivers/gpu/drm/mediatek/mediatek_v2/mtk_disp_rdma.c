@@ -129,7 +129,6 @@ int disp_met_set(void *data, u64 val);
 #define FLD_RG_VDE_BLOCK_URGENT REG_FLD_MSB_LSB(31, 31)
 #define DISP_REG_RDMA_MEM_GMC_S4 0x00ec
 
-
 /* TODO: handle pixel/line cnt for other platform */
 #define DISP_REG_RDMA_IN_P_CNT 0x0120
 #define DISP_REG_RDMA_IN_LINE_CNT 0x0124
@@ -503,19 +502,6 @@ static void mtk_rdma_start(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
 	if (data && data->sodi_config)
 		data->sodi_config(comp->mtk_crtc->base.dev, comp->id, handle,
 				  &en);
-
-	{
-		void __iomem *baddr = comp->regs;
-
-		pr_err("XAGA-RDMA GLOBAL_CON=0x%08x SIZE_CON0=0x%08x SIZE_CON1=0x%08x\n",
-			readl(baddr + DISP_REG_RDMA_GLOBAL_CON),
-			readl(baddr + DISP_REG_RDMA_SIZE_CON_0),
-			readl(baddr + DISP_REG_RDMA_SIZE_CON_1));
-		pr_err("XAGA-RDMA FIFO_CON=0x%08x INT_EN=0x%08x INT_STA=0x%08x\n",
-			readl(baddr + DISP_REG_RDMA_FIFO_CON),
-			readl(baddr + DISP_REG_RDMA_INT_ENABLE),
-			readl(baddr + DISP_REG_RDMA_INT_STATUS));
-	}
 }
 
 static void mtk_rdma_stop(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
@@ -866,9 +852,6 @@ static void mtk_rdma_config(struct mtk_ddp_comp *comp,
 		w = cfg->w / 2;
 	else
 		w = cfg->w;
-	pr_err("XAGA-STAGE rdma_config: %s dual_pipe=%d cfg.w=%d -> w=%d h=%d\n",
-	       mtk_dump_comp_str(comp),
-	       comp->mtk_crtc->is_dual_pipe ? 1 : 0, cfg->w, w, cfg->h);
 	cmdq_pkt_write(handle, comp->cmdq_base,
 		       comp->regs_pa + DISP_REG_RDMA_SIZE_CON_0, w,
 		       0x1fff);
