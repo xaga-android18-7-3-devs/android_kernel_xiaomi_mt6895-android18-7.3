@@ -771,6 +771,16 @@ static void transceiver_scp_reboot_to_hal(void)
 	hf_event.word[0] = 0xFF;
 	hf_event.word[1] = 0xFF;
 	hf_event.word[2] = 0xFF;
+	/*
+	 * The manager only exists once transceiver_create_manager() has run.  A
+	 * SCP reboot notification can arrive before that (or after the manager
+	 * was torn down), and dereferencing it then takes the whole system down
+	 * with a NULL pointer dereference at manager->report.
+	 */
+	if (!manager) {
+		pr_err("scp reboot before manager is ready, drop reboot event\n");
+		return;
+	}
 	manager->report(manager, &hf_event);
 	pr_err("scp reboot,and report scp reboot signal directly\n");
 }
