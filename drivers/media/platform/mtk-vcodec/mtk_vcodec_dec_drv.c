@@ -380,8 +380,15 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 			reg_index, dev->dec_reg_base[reg_index]);
 	}
 
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (res == NULL) {
+	/*
+	 * XAGA: of_device_alloc() no longer turns the "interrupts" property into
+	 * IORESOURCE_IRQ entries (of_irq_to_resource_table() is gone), so
+	 * platform_get_resource(pdev, IORESOURCE_IRQ, 0) is always NULL on OF
+	 * platforms and the probe bailed out with -ENOENT.  Ask the irq core
+	 * directly, as mtk_vcodec_*_irq_setup() below already does.
+	 */
+	ret = platform_get_irq(pdev, 0);
+	if (ret < 0) {
 		dev_info(&pdev->dev, "failed to get irq resource");
 		ret = -ENOENT;
 		goto err_res;
