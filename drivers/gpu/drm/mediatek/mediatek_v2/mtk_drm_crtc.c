@@ -7887,7 +7887,7 @@ static void mtk_crtc_assign_generic_plane_comp(struct drm_crtc *crtc,
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_ddp_comp *comp, *ovl_2l = NULL, *ovl = NULL;
-	unsigned int phy_nr, layer_num, slot, lye_id;
+	unsigned int nr_2l = 0, nr_wide = 0, slot, lye_id;
 	int i, j;
 
 	/*
@@ -7909,49 +7909,52 @@ static void mtk_crtc_assign_generic_plane_comp(struct drm_crtc *crtc,
 		}
 	}
 
-	layer_num = ovl_2l ? mtk_ovl_layer_num(ovl_2l) : 0;
-	phy_nr = layer_num + (ovl ? mtk_ovl_layer_num(ovl) : 0);
-	if (!phy_nr)
+	if (ovl_2l)
+		nr_2l = mtk_ovl_layer_num(ovl_2l);
+	if (ovl)
+		nr_wide = mtk_ovl_layer_num(ovl);
+	if (!nr_2l && !nr_wide)
 		return;
 
 	/*
-	 * Follow the compositing order rather than the plane index.  The HWC may
-	 * assign a different plane to the same layer from one frame to the next,
-	 * and with the layer derived from the plane index that inverts the
-	 * stacking and shows one garbage frame per reassignment.  zpos is the
-	 * order the client actually asked for.
+	 * Layer layout of a path with two OVL engines, identical to what the
+	 * vendor fake-layer path in this file does and to what the DDP path
+	 * concatenates: the *_2L engine feeds the bottom layers, the wide OVL
+	 * the upper ones (OVL1_2L + OVL0 => 2 + 4 = 6 layers).
+	 *
+	 * The index must be the stacking slot and it must stay inside the layer
+	 * range of the engine it lands on.  A layer index the engine does not
+	 * have has no register block: programming it corrupts the OVL and shows
+	 * up as a garbled panel while the composed buffer stays correct.
 	 */
 	/*
-	 * Use the zpos the client actually programmed.  normalized_zpos stays 0
-	 * here because the core only fills it when it recomputes the whole zpos
-	 * order, so relying on it put every plane on layer 0.
+	 * SurfaceFlinger/MTK HWC do not program the ZPOS property, so
+	 * plane_state->base.zpos is 0 for every layer and using it would stack
+	 * all layers on one OVL layer.  The vendor kernel used the CRTC plane
+	 * index, which HWC assigns in compositing order; do the same.
 	 */
-	if (plane_state->base.zpos < phy_nr)
-		slot = plane_state->base.zpos;
-	else if (plane_idx == 0)
-		slot = 0;
-	else if (plane_idx + 1 >= mtk_crtc->layer_nr)
-		slot = phy_nr - 1;
-	else
-		slot = 1 + ((plane_idx - 1) % (phy_nr > 2 ? phy_nr - 2 : 1));
+	slot = plane_idx;
 
-	/* Only one OVL engine can feed the display at a time.  Splitting planes
-	 * across two engines makes the atomic test fail intermittently, which
-	 * makes SurfaceFlinger fall back to client composition every few frames. */
-	if (ovl) {
+	DDPINFO("%s: plane_idx:%u zpos:%u nzpos:%u -> 2l:%u wide:%u\n",
+		__func__, plane_idx, plane_state->base.zpos,
+		plane_state->base.normalized_zpos, nr_2l, nr_wide);
+
+	if (nr_2l && slot < nr_2l) {
+		comp = ovl_2l;
+		lye_id = slot;
+	} else if (nr_wide) {
 		comp = ovl;
-		lye_id = (slot < mtk_ovl_layer_num(ovl)) ? slot : mtk_ovl_layer_num(ovl) - 1;
+		lye_id = slot - nr_2l;
+		if (lye_id >= nr_wide)
+			lye_id = nr_wide - 1;
 	} else {
 		comp = ovl_2l;
-		lye_id = (slot < layer_num) ? slot : layer_num - 1;
+		lye_id = (slot < nr_2l) ? slot : nr_2l - 1;
 	}
 
 	plane_state->comp_state.comp_id = comp->id;
 	plane_state->comp_state.lye_id = lye_id;
 	plane_state->comp_state.ext_lye_id = LYE_NORMAL;
-
-	DDPINFO("%s: plane[%u] -> comp:%d lye:%u\n", __func__, plane_idx,
-		plane_state->comp_state.comp_id, lye_id);
 }
 
 void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
@@ -7985,8 +7988,9 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 		} else {
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
 
-			mtk_ddp_comp_layer_config(comp, plane_index, plane_state,
-						  cmdq_handle);
+			mtk_ddp_comp_layer_config(comp,
+						  plane_state->comp_state.lye_id,
+						  plane_state, cmdq_handle);
 		}
 #ifndef DRM_CMDQ_DISABLE
 		mtk_wb_atomic_commit(mtk_crtc, v, h, state->cmdq_handle);
@@ -8078,6 +8082,7 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 
 	mtk_crtc_assign_generic_plane_comp(crtc, plane_state, plane_index);
 
+
 	if (comp && !need_skip)
 		DDPINFO("%s+ plane_id:%d, comp_id:%d, comp_id:%d\n", __func__,
 			plane->index, comp->id, plane_state->comp_state.comp_id);
@@ -8091,8 +8096,9 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 		} else {
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
 
-			mtk_ddp_comp_layer_config(comp, plane_index, plane_state,
-						  cmdq_handle);
+			mtk_ddp_comp_layer_config(comp,
+						  plane_state->comp_state.lye_id,
+						  plane_state, cmdq_handle);
 		}
 #ifndef DRM_CMDQ_DISABLE
 		mtk_wb_atomic_commit(mtk_crtc, v, h, state->cmdq_handle);
@@ -8124,13 +8130,15 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 
 			comp = mtk_crtc_get_plane_comp(crtc, &plane_state_l);
 
-			mtk_ddp_comp_layer_config(comp, plane_index, &plane_state_l,
-						  cmdq_handle);
+			mtk_ddp_comp_layer_config(comp,
+						  plane_state_l.comp_state.lye_id,
+						  &plane_state_l, cmdq_handle);
 		}  else {
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
 
-			mtk_ddp_comp_layer_config(comp, plane_index, plane_state,
-						  cmdq_handle);
+			mtk_ddp_comp_layer_config(comp,
+						  plane_state->comp_state.lye_id,
+						  plane_state, cmdq_handle);
 		}
 	}
 
@@ -10358,50 +10366,28 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 		unsigned int ovl_nr = mtk_crtc_count_ovl_layers(path_data);
 
 		/*
-		 * XXX: temporary bring-up workaround.
+		 * Keep all OVL_LAYER_NR (12) DRM planes exposed on the main pipe,
+		 * exactly as the 5.10 vendor kernel did.
 		 *
-		 * Android's drm_hwcomposer device-composes into every
-		 * DRM_PLANE_TYPE_OVERLAY plane it finds.  The OVL layer layout of
-		 * this platform is not reliable yet: a layer that shares an OVL
-		 * layer with another plane, or that lands on a layer the display
-		 * engine does not scan out, silently stays black (e.g. the
-		 * Launcher wallpaper).  With only the primary and cursor plane
-		 * exposed SurfaceFlinger falls back to GPU (client) composition
-		 * for everything else, which always renders correctly.
+		 * MTK HWC derives its HWLayer budget from the number of DRM planes
+		 * it finds on the CRTC and treats "one layer more than that" as a
+		 * fatal error:
 		 *
-		 * The path OVL layer count is logged below.  Revisit once the
-		 * per-plane mapping is verified layer by layer.
+		 *   [HWCDisplay] try to fill HWLayer with invalid index: 0x4(0x4)
+		 *   setupHwcLayers() -> LOG_ALWAYS_FATAL -> abort()
+		 *
+		 * SurfaceFlinger routinely hands it five layers (wallpaper,
+		 * launcher, keyguard, status bar, navigation bar), so exposing
+		 * fewer planes than that makes the composer HAL abort in a loop,
+		 * which also takes SurfaceFlinger and system_server down with it.
+		 *
+		 * The OVL assignment in mtk_crtc_assign_generic_plane_comp() still
+		 * clamps slots past the real engine capacity of this path (4 layers
+		 * on OVL0), which is the behaviour the vendor stack was built
+		 * against.
 		 */
-		if (ovl_nr >= 2 && !mtk_drm_expose_overlays) {
-			DDPMSG("%s: path has %u OVL layers, exposing primary+cursor only\n",
-			       __func__, ovl_nr);
-			mtk_crtc->layer_nr = 2;
-		} else if (ovl_nr >= 2) {
-			unsigned int n2l = 0, nwide = 0;
-			enum mtk_ddp_comp_id cid;
-			int ci, cj, cm;
-
-			for_each_comp_id_in_path_data(cid, path_data, ci, cj, cm) {
-				unsigned int r = mtk_ddp_ovl_id_layer_num(cid);
-				if (r == 2 && !n2l) n2l = r;
-				else if (r > 2) nwide = r;
-			}
-			/*
-			 * Expose one DRM plane per layer of the single engine the
-			 * generic mapping drives, not one per OVL layer of the
-			 * path.  mtk_crtc_assign_generic_plane_comp() clamps every
-			 * slot past the wide engine's layer count to its top
-			 * layer, so a path with 4 (OVL0) + 2 (OVL0_2L) layers
-			 * would expose 6 planes and put planes/zpos 3, 4 and 5 on
-			 * layer 3: the commit succeeds, the last one programmed
-			 * wins and the rest never reach the display (invisible
-			 * dialogs and popups).
-			 */
-			if (nwide) mtk_crtc->layer_nr = nwide;
-			else if (n2l) mtk_crtc->layer_nr = n2l;
-			DDPMSG("%s: path has %u OVL layers, exposing %u planes\n",
-			       __func__, ovl_nr, mtk_crtc->layer_nr);
-		}
+		DDPMSG("%s: path has %u OVL layers, exposing %lu planes\n",
+		       __func__, ovl_nr, (unsigned long)mtk_crtc->layer_nr);
 	}
 
 	mtk_crtc->planes = devm_kzalloc(dev,
