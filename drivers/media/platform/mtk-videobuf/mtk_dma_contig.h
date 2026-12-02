@@ -30,6 +30,18 @@ struct vb2_dc_buf {
 
 	/* DMABUF related */
 	struct dma_buf_attachment	*db_attach;
+
+	/*
+	 * XAGA: these must stay in sync with the private struct of the same
+	 * name in drivers/media/common/videobuf2/videobuf2-dma-contig.c.
+	 * mtk_vcodec copies vb2_dma_contig_memops and only replaces
+	 * attach_dmabuf, so the object is allocated here but every other memop
+	 * that touches it is the upstream one.  Upstream 7.3 added these two
+	 * members (vb2_dc_prepare() dereferences buf->vb), so a buffer
+	 * allocated by the MediaTek attach_dmabuf() used to fault there.
+	 */
+	struct vb2_buffer		*vb;
+	bool				non_coherent_mem;
 };
 
 static inline dma_addr_t
