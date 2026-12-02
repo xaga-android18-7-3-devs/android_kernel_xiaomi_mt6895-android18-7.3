@@ -17,6 +17,7 @@
 #include <linux/energy_model.h>
 #include <linux/err.h>
 #include <linux/export.h>
+#include <linux/idr.h>
 #include <linux/pm_opp.h>
 #include <linux/pm_qos.h>
 #include <linux/slab.h>
@@ -69,6 +70,7 @@ struct cpufreq_cooling_device {
 	u32 last_load;
 	unsigned int cpufreq_state;
 	unsigned int max_level;
+	int id;
 	struct em_perf_domain *em;
 	struct cpufreq_policy *policy;
 	struct thermal_cooling_device_ops cooling_ops;
@@ -77,6 +79,8 @@ struct cpufreq_cooling_device {
 #endif
 	struct freq_qos_request qos_req;
 };
+
+static DEFINE_IDA(cpufreq_ida);
 
 #ifdef CONFIG_THERMAL_GOV_POWER_ALLOCATOR
 /**
@@ -504,7 +508,7 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
  * @em: Energy Model of the cpufreq policy
  *
  * This interface function registers the cpufreq cooling device with the name
- * "cpufreq-%s". This API can support multiple instances of cpufreq
+ * "thermal-cpufreq-%d". This API can support multiple instances of cpufreq
  * cooling devices. It also gives the opportunity to link the cooling device
  * with a device tree node, in order to bind it via the thermal DT code.
  *
@@ -588,19 +592,27 @@ __cpufreq_cooling_register(struct device_node *np,
 	}
 
 	cdev = ERR_PTR(-ENOMEM);
-	name = kasprintf(GFP_KERNEL, "cpufreq-%s", dev_name(dev));
-	if (!name)
+	cpufreq_cdev->id = ida_alloc(&cpufreq_ida, GFP_KERNEL);
+	if (cpufreq_cdev->id < 0) {
+		cdev = ERR_PTR(cpufreq_cdev->id);
 		goto remove_qos_req;
+	}
+
+	name = kasprintf(GFP_KERNEL, "thermal-cpufreq-%d", cpufreq_cdev->id);
+	if (!name)
+		goto free_ida;
 
 	cdev = thermal_of_cooling_device_register(np, 0, name, cpufreq_cdev,
 						  cooling_ops);
 	kfree(name);
 
 	if (IS_ERR(cdev))
-		goto remove_qos_req;
+		goto free_ida;
 
 	return cdev;
 
+free_ida:
+	ida_free(&cpufreq_ida, cpufreq_cdev->id);
 remove_qos_req:
 	freq_qos_remove_request(&cpufreq_cdev->qos_req);
 free_idle_time:
@@ -676,7 +688,7 @@ EXPORT_SYMBOL_GPL(of_cpufreq_cooling_register);
  * cpufreq_cooling_unregister - function to remove cpufreq cooling device.
  * @cdev: thermal cooling device pointer.
  *
- * This interface function unregisters the "cpufreq-%x" cooling device.
+ * This interface function unregisters the "thermal-cpufreq-%x" cooling device.
  */
 void cpufreq_cooling_unregister(struct thermal_cooling_device *cdev)
 {
@@ -688,6 +700,7 @@ void cpufreq_cooling_unregister(struct thermal_cooling_device *cdev)
 	cpufreq_cdev = cdev->devdata;
 
 	thermal_cooling_device_unregister(cdev);
+	ida_free(&cpufreq_ida, cpufreq_cdev->id);
 	freq_qos_remove_request(&cpufreq_cdev->qos_req);
 	free_idle_time(cpufreq_cdev);
 	kfree(cpufreq_cdev);

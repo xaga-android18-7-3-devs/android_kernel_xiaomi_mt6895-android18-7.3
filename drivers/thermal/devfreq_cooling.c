@@ -14,6 +14,7 @@
 #include <linux/devfreq_cooling.h>
 #include <linux/energy_model.h>
 #include <linux/export.h>
+#include <linux/idr.h>
 #include <linux/slab.h>
 #include <linux/pm_opp.h>
 #include <linux/pm_qos.h>
@@ -57,9 +58,12 @@ struct devfreq_cooling_device {
 	struct devfreq_cooling_power *power_ops;
 	u32 res_util;
 	int capped_state;
+	int id;
 	struct dev_pm_qos_request req_max_freq;
 	struct em_perf_domain *em_pd;
 };
+
+static DEFINE_IDA(devfreq_ida);
 
 static int devfreq_cooling_get_max_state(struct thermal_cooling_device *cdev,
 					 unsigned long *state)
@@ -450,9 +454,15 @@ of_devfreq_cooling_register_power(struct device_node *np, struct devfreq *df,
 		goto free_table;
 
 	err = -ENOMEM;
-	name = kasprintf(GFP_KERNEL, "devfreq-%s", dev_name(dev));
-	if (!name)
+	dfc->id = ida_alloc(&devfreq_ida, GFP_KERNEL);
+	if (dfc->id < 0) {
+		err = dfc->id;
 		goto remove_qos_req;
+	}
+
+	name = kasprintf(GFP_KERNEL, "thermal-devfreq-%d", dfc->id);
+	if (!name)
+		goto free_ida;
 
 	cdev = thermal_of_cooling_device_register(np, 0, name, dfc, ops);
 	kfree(name);
@@ -462,13 +472,15 @@ of_devfreq_cooling_register_power(struct device_node *np, struct devfreq *df,
 		dev_err(dev,
 			"Failed to register devfreq cooling device (%d)\n",
 			err);
-		goto remove_qos_req;
+		goto free_ida;
 	}
 
 	dfc->cdev = cdev;
 
 	return cdev;
 
+free_ida:
+	ida_free(&devfreq_ida, dfc->id);
 remove_qos_req:
 	dev_pm_qos_remove_request(&dfc->req_max_freq);
 free_table:
@@ -566,6 +578,7 @@ void devfreq_cooling_unregister(struct thermal_cooling_device *cdev)
 	dev = dfc->devfreq->dev.parent;
 
 	thermal_cooling_device_unregister(dfc->cdev);
+	ida_free(&devfreq_ida, dfc->id);
 	dev_pm_qos_remove_request(&dfc->req_max_freq);
 
 	em_dev_unregister_perf_domain(dev);
