@@ -71,6 +71,7 @@ static int free_reserved_memory(phys_addr_t start_phys,
 
 	phys_addr_t pos;
 	unsigned long pages = 0;
+	unsigned long skipped = 0;
 
 	if (end_phys <= start_phys) {
 
@@ -79,12 +80,29 @@ static int free_reserved_memory(phys_addr_t start_phys,
 		return -1;
 	}
 
-	for (pos = start_phys; pos < end_phys; pos += PAGE_SIZE, pages++)
+	for (pos = start_phys; pos < end_phys; pos += PAGE_SIZE) {
+		/*
+		 * Only System RAM pages have a linear mapping; no-map
+		 * reserved-memory pages must stay out of the buddy
+		 * allocator.
+		 */
+		if (!page_is_ram(PHYS_PFN(pos))) {
+			skipped++;
+			continue;
+		}
+
 		free_reserved_page(phys_to_page(pos));
+		pages++;
+	}
 
 	if (pages)
 		pr_info("Freeing modem memory: %ldK from phys %llx\n",
 			pages << (PAGE_SHIFT - 10),
+			(unsigned long long)start_phys);
+
+	if (skipped)
+		pr_info("%s: skipped %ldK not reserved (no-map) at phys %llx\n",
+			__func__, skipped << (PAGE_SHIFT - 10),
 			(unsigned long long)start_phys);
 
 	return 0;

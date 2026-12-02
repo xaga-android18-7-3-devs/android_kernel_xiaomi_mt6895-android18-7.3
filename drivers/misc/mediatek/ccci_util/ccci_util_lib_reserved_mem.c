@@ -77,6 +77,7 @@ int free_reserved_memory(phys_addr_t start_phys,
 
 	phys_addr_t pos;
 	unsigned long pages = 0;
+	unsigned long skipped = 0;
 
 	if (end_phys <= start_phys) {
 
@@ -85,12 +86,32 @@ int free_reserved_memory(phys_addr_t start_phys,
 		return -1;
 	}
 
-	for (pos = start_phys; pos < end_phys; pos += PAGE_SIZE, pages++)
+	for (pos = start_phys; pos < end_phys; pos += PAGE_SIZE) {
+		/*
+		 * Only System RAM pages have a linear mapping. Reserved
+		 * memory holes - notably the no-map regions LK reports (the
+		 * ccci tag buffer at 0xbf6f0000 for instance) - are absent
+		 * from the linear map, so handing them to the buddy
+		 * allocator poisons it with pages that fault in clear_page()
+		 * on the first allocation.
+		 */
+		if (!page_is_ram(PHYS_PFN(pos))) {
+			skipped++;
+			continue;
+		}
+
 		free_reserved_page(phys_to_page(pos));
+		pages++;
+	}
 
 	if (pages)
 		pr_info("Freeing reserved memory: %ldK from phys %llx\n",
 			pages << (PAGE_SHIFT - 10),
+			(unsigned long long)start_phys);
+
+	if (skipped)
+		pr_info("%s: skipped %ldK not reserved (no-map) at phys %llx\n",
+			__func__, skipped << (PAGE_SHIFT - 10),
 			(unsigned long long)start_phys);
 
 	return 0;
