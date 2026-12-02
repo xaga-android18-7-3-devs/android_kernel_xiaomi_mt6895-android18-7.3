@@ -28,6 +28,7 @@
 
 /* Define for whole chip reset */
 #include <linux/of.h>
+#include <linux/of_gpio.h>
 
 #include <linux/kthread.h>
 #include <linux/freezer.h>
@@ -166,7 +167,7 @@ extern uint8_t btmtk_log_lvl;
 	} while (0)
 
 #define BTMTK_CIF_IS_NULL(bdev, cif_event) \
-	(!bdev || !bdev->cif_state || !(&bdev->cif_state[cif_event]))
+	(!bdev || !(&bdev->cif_state[cif_event]))
 
 /**
  *

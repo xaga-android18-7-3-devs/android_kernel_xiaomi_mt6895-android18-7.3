@@ -5176,7 +5176,7 @@ static int btmtk_sdio_probe(struct sdio_func *func,
 		g_card->woble_ws = wakeup_source_register(NULL, "btevent_woble");
 #elif (defined(LINUX_OS) && (KERNEL_VERSION(5, 4, 0) > LINUX_VERSION_CODE)) ||	\
 	(defined(ANDROID_OS) && (KERNEL_VERSION(4, 19, 0) > LINUX_VERSION_CODE))
-		g_card->woble_ws = wakeup_source_register("btevent_woble");
+		g_card->woble_ws = wakeup_source_register(NULL, "btevent_woble");
 #else
 		g_card->woble_ws = wakeup_source_register(NULL, "btevent_woble");
 #endif
@@ -5191,7 +5191,7 @@ static int btmtk_sdio_probe(struct sdio_func *func,
 		g_card->eint_ws = wakeup_source_register(NULL, "btevent_eint");
 #elif (defined(LINUX_OS) && (KERNEL_VERSION(5, 4, 0) > LINUX_VERSION_CODE)) ||	\
 	(defined(ANDROID_OS) && (KERNEL_VERSION(4, 19, 0) > LINUX_VERSION_CODE))
-		g_card->eint_ws = wakeup_source_register("btevent_eint");
+		g_card->eint_ws = wakeup_source_register(NULL, "btevent_eint");
 #else
 		g_card->eint_ws = wakeup_source_register(NULL, "btevent_eint");
 #endif
@@ -5210,7 +5210,7 @@ static int btmtk_sdio_probe(struct sdio_func *func,
 	g_card->lp_ws = wakeup_source_register(NULL, "btevent_lp");
 #elif (defined(LINUX_OS) && (KERNEL_VERSION(5, 4, 0) > LINUX_VERSION_CODE)) ||	\
 	(defined(ANDROID_OS) && (KERNEL_VERSION(4, 19, 0) > LINUX_VERSION_CODE))
-	g_card->lp_ws = wakeup_source_register("btevent_lp");
+	g_card->lp_ws = wakeup_source_register(NULL, "btevent_lp");
 #else
 	g_card->lp_ws = wakeup_source_register(NULL, "btevent_lp");
 #endif

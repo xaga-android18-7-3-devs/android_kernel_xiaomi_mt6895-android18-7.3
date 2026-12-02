@@ -1988,9 +1988,9 @@ int32_t btmtk_tx_thread(void * arg)
 ********************************************************************************
 */
 
-int btmtk_connsys_log_init(void)
+void btmtk_connsys_log_init(void)
 {
-	return connsys_log_init(CONN_DEBUG_TYPE_BT);
+	connsys_log_init(CONN_DEBUG_TYPE_BT);
 }
 
 void btmtk_connsys_log_register_event_cb(void (*func)(void))

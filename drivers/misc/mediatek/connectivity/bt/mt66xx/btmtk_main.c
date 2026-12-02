@@ -10,15 +10,12 @@
 #include <linux/pm_wakeup.h>
 #include <linux/reboot.h>
 #include <linux/string.h>
-#include <linux/firmware.h>
-#include <linux/workqueue.h>
 #include <linux/vmalloc.h>
 
 #include "btmtk_define.h"
 #include "btmtk_main.h"
 #include "btmtk_fw_log.h"
 #include "btmtk_chip_if.h"
-#include "btmtk_buffer_mode.h"
 
 #define MTKBT_UNSLEEPABLE_LOCK(x, y)	spin_lock_irqsave(x, y)
 #define MTKBT_UNSLEEPABLE_UNLOCK(x, y)	spin_unlock_irqsave(x, y)
@@ -3376,9 +3373,6 @@ unsigned long dummy_func(const char *ptr) {
 	return 0;
 }
 
-static void bt_schedule_bdaddr_reapply(void);
-static int btmtk_set_bdaddr_vendor(struct btmtk_dev *bdev);
-
 static int bt_open(struct hci_dev *hdev)
 {
 	int ret = -1;
@@ -3457,21 +3451,6 @@ static int bt_open(struct hci_dev *hdev)
 	btmtk_fops_set_state(bdev, BTMTK_FOPS_STATE_OPENED);
 	main_info.reset_stack_flag = HW_ERR_NONE;
 
-	/* Prevent the kernel from auto-powering off a freshly opened
-	 * controller.  On this port HCI_AUTO_OFF is still set when BlueZ
-	 * powers on via mgmt, which would close hci0 again after ~5s.
-	 */
-	hci_dev_clear_flag(hdev, HCI_AUTO_OFF);
-	cancel_delayed_work(&hdev->power_off);
-
-	/* Program the nvdata BD address into the controller before HCI init
-	 * reads it back, so BlueZ sees the real address without a restart.
-	 */
-	if (is_mt66xx(bdev->chip_id))
-		btmtk_set_bdaddr_vendor(bdev);
-
-	bt_schedule_bdaddr_reapply();
-
 	if (bdev->bt_cfg.support_bt_single_sku) {
 		// todo: need to unmask, kernel-5.10 not export, submit request to google
 		//rlm_get_alpha2 = (void *)kallsyms_lookup_name(wifi_func_name);
@@ -3502,11 +3481,6 @@ failed:
 	return ret;
 }
 
-static int btmtk_read_bdaddr(struct btmtk_dev *bdev);
-static int btmtk_set_bdaddr_vendor(struct btmtk_dev *bdev);
-static int btmtk_load_bdaddr(struct btmtk_dev *bdev);
-static void bt_schedule_bdaddr_reapply(void);
-
 static int bt_setup(struct hci_dev *hdev)
 {
 	int ret = 0;
@@ -3516,17 +3490,8 @@ static int bt_setup(struct hci_dev *hdev)
 
 	if (is_mt66xx(bdev->chip_id)) {
 		ret = main_info.hif_hook.open(hdev);
-		if (ret) {
-			BTMTK_ERR("%s: fail", __func__);
-			return ret;
-		}
-
-		ret = btmtk_load_bdaddr(bdev);
 		if (ret)
-			BTMTK_ERR("%s: BT_Addr load/set failed (%d)", __func__, ret);
-		else
-			bt_schedule_bdaddr_reapply();
-
+			BTMTK_ERR("%s: fail", __func__);
 		return ret;
 	}
 	return 0;
@@ -3751,7 +3716,6 @@ int btmtk_allocate_hci_device(struct btmtk_dev *bdev, int hci_bus_type)
 	hdev->bus = hci_bus_type;
 	hci_set_drvdata(hdev, bdev);
 
-	/* HCI_PRIMARY = 0x00 */
 
 	bdev->hdev = hdev;
 
@@ -4075,11 +4039,6 @@ static int main_init(void)
 			/* BTMTK_STATE_UNKNOWN instead? */
 			/* btmtk_set_chip_state(g_bdev[i], BTMTK_STATE_INIT); */
 
-			/* BTIF uses g_sbdev directly and never calls btmtk_get_dev();
-			 * set the state table here so reboot/power paths don't see NULL.
-			 */
-			g_bdev[i]->cif_state = (struct btmtk_cif_state *)g_cif_state;
-
 			/* BTMTK_FOPS_STATE_UNKNOWN instead? */
 			btmtk_fops_set_state(g_bdev[i], BTMTK_FOPS_STATE_INIT);
 		} else {
@@ -4129,161 +4088,6 @@ static int main_exit(void)
  * Kernel Module init/exit Functions
  */
 
-
-/*
- * Mainline xaga: the Bluetooth address is stored in the nvdata partition as
- * APCFG/APRDEB/BT_Addr.  The initramfs copies it to
- * /lib/firmware/mediatek/mt6895/BT_Addr before switch_root.  We set the HCI
- * address as soon as the file appears (before bluetoothd starts), and also
- * program it into the controller from bt_setup() after the BTIF transport is
- * opened.
- */
-#define BT_ADDR_FIRMWARE "mediatek/mt6895/BT_Addr"
-
-/*
- * Auto power-on the local HCI device shortly after registration.  This runs
- * before KDE/BlueZ normally tries to power it on, avoiding the stuck
- * "off-enabling" state seen on this port.
- */
-static struct delayed_work bt_auto_poweron_work;
-
-static void bt_auto_poweron(struct work_struct *work)
-{
-int ret = 0;
-
-if (g_sbdev && g_sbdev->hdev &&
-    !test_bit(HCI_UP, &g_sbdev->hdev->flags)) {
-ret = hci_dev_open(g_sbdev->hdev->id);
-BTMTK_INFO("%s: hci_dev_open ret=%d", __func__, ret);
-}
-}
-
-static void bt_schedule_auto_poweron(void)
-{
-INIT_DELAYED_WORK(&bt_auto_poweron_work, bt_auto_poweron);
-schedule_delayed_work(&bt_auto_poweron_work, msecs_to_jiffies(1000));
-}
-
-/*
- * HCI init overwrites hdev->bdaddr with the controller's built-in address.
- * Re-apply the nvdata address shortly after bring-up so userspace sees the
- * real MAC consistently.
- */
-static struct delayed_work bt_bdaddr_apply_work;
-
-static void bt_bdaddr_reapply(struct work_struct *work)
-{
-if (g_sbdev) {
-btmtk_read_bdaddr(g_sbdev);
-btmtk_set_bdaddr_vendor(g_sbdev);
-}
-}
-
-static void bt_schedule_bdaddr_reapply(void)
-{
-INIT_DELAYED_WORK(&bt_bdaddr_apply_work, bt_bdaddr_reapply);
-schedule_delayed_work(&bt_bdaddr_apply_work, msecs_to_jiffies(1500));
-}
-#define BT_ADDR_RETRY_MS 250
-#define BT_ADDR_MAX_RETRIES 480 /* ~120s */
-
-static struct delayed_work bt_bdaddr_defer_work;
-
-static int btmtk_read_bdaddr(struct btmtk_dev *bdev)
-{
-const struct firmware *fw = NULL;
-struct hci_dev *hdev;
-int ret;
-
-if (!bdev || !bdev->hdev)
-return -EINVAL;
-
-hdev = bdev->hdev;
-ret = request_firmware(&fw, BT_ADDR_FIRMWARE, &hdev->dev);
-if (ret)
-return ret;
-
-if (!fw || fw->size < BD_ADDRESS_SIZE) {
-BTMTK_ERR("%s: invalid BT_Addr firmware (%zu)", __func__,
-  fw ? fw->size : 0);
-ret = -EINVAL;
-goto out;
-}
-
-memcpy(bdev->bdaddr, fw->data, BD_ADDRESS_SIZE);
-memcpy(hdev->bdaddr.b, fw->data, BD_ADDRESS_SIZE);
-
-BTMTK_INFO("%s: BT_ADDR %pMR", __func__, &hdev->bdaddr);
-out:
-release_firmware(fw);
-return ret;
-}
-
-static int btmtk_set_bdaddr_vendor(struct btmtk_dev *bdev)
-{
-u8 cmd[SET_ADDRESS_CMD_LEN] = { 0x01, 0x1A, 0xFC, 0x06,
-0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-u8 event[SET_ADDRESS_EVT_LEN] = { 0x04, 0x0E, 0x04,
-  0x01, 0x1A, 0xFC, 0x00 };
-int ret;
-
-if (!bdev || !bdev->hdev)
-return -EINVAL;
-
-/* Send the MediaTek vendor command to set the controller BD address.
- * The nvdata bytes are already in the order the controller reports back.
- */
-cmd[SET_ADDRESS_CMD_PAYLOAD_OFFSET] = bdev->bdaddr[0];
-cmd[SET_ADDRESS_CMD_PAYLOAD_OFFSET + 1] = bdev->bdaddr[1];
-cmd[SET_ADDRESS_CMD_PAYLOAD_OFFSET + 2] = bdev->bdaddr[2];
-cmd[SET_ADDRESS_CMD_PAYLOAD_OFFSET + 3] = bdev->bdaddr[3];
-cmd[SET_ADDRESS_CMD_PAYLOAD_OFFSET + 4] = bdev->bdaddr[4];
-cmd[SET_ADDRESS_CMD_PAYLOAD_OFFSET + 5] = bdev->bdaddr[5];
-
-ret = btmtk_main_send_cmd(bdev, cmd, sizeof(cmd), event, sizeof(event),
-  0, 0, BTMTK_TX_CMD_FROM_DRV);
-if (ret)
-BTMTK_ERR("%s: vendor set BD_ADDR failed (%d)", __func__, ret);
-
-return ret;
-}
-
-static int btmtk_load_bdaddr(struct btmtk_dev *bdev)
-{
-/* The address is already set early by the deferred loader.  Re-read it
- * here so hdev->bdaddr is definitely correct when HCI init starts.
- * Do NOT send the vendor set-address command here: on this port it
- * times out and desynchronizes the HCI event stream.
- */
-return btmtk_read_bdaddr(bdev);
-}
-
-static void bt_bdaddr_deferred_load(struct work_struct *work)
-{
-static int retries;
-int ret;
-
-ret = btmtk_read_bdaddr(g_sbdev);
-if (ret) {
-if (retries++ < BT_ADDR_MAX_RETRIES) {
-pr_info_ratelimited("btmtk: BT_Addr not ready yet (%d), retrying\n",
-    ret);
-schedule_delayed_work(&bt_bdaddr_defer_work,
-       msecs_to_jiffies(BT_ADDR_RETRY_MS));
-} else {
-pr_err("btmtk: giving up loading BT_Addr after %d retries\n",
-       retries);
-}
-}
-}
-
-static void btmtk_schedule_bdaddr_load(void)
-{
-INIT_DELAYED_WORK(&bt_bdaddr_defer_work, bt_bdaddr_deferred_load);
-schedule_delayed_work(&bt_bdaddr_defer_work,
-      msecs_to_jiffies(BT_ADDR_RETRY_MS));
-}
-
 int __init main_driver_init(void)
 {
 	int ret = 0;
@@ -4306,11 +4110,9 @@ int __init main_driver_init(void)
 		return ret;
 	}
 
-	btmtk_schedule_bdaddr_load();
-
-	ret = btmtk_schedule_fwlog_init();
+	ret = btmtk_fops_initfwlog();
 	if (ret < 0) {
-		BTMTK_ERR("*** STPBTFWLOG schedule failed(%d)! ***", ret);
+		BTMTK_ERR("*** STPBTFWLOG registration failed(%d)! ***", ret);
 		main_exit();
 		return ret;
 	}
@@ -4335,7 +4137,7 @@ void __exit main_driver_exit(void)
 	main_exit();
 }
 
-late_initcall(main_driver_init);
+module_init(main_driver_init);
 module_exit(main_driver_exit);
 
 /**

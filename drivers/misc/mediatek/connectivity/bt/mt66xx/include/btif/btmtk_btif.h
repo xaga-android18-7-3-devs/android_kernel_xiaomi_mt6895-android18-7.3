@@ -520,7 +520,7 @@ void bt_pwrctrl_post_off(void);
 int bt_dev_dbg_init(void);
 int bt_dev_dbg_deinit(void);
 void bthost_debug_print(void);
-int btmtk_connsys_log_init(void);
+void btmtk_connsys_log_init(void);
 void btmtk_connsys_log_register_event_cb(void (*func)(void));
 void btmtk_connsys_log_deinit(void);
 void btmtk_connsys_log_hold_sem(void);

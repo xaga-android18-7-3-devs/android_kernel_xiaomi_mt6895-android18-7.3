@@ -8,6 +8,7 @@
 #include <linux/proc_fs.h>
 #include <linux/gpio.h>
 #include <linux/of.h>
+#include <linux/of_gpio.h>
 
 #include "btmtk_define.h"
 #include "btmtk_chip_if.h"
