@@ -8,6 +8,7 @@
 #include <drm/drm_plane_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
+#include <drm/drm_gem_atomic_helper.h>
 #include <drm/drm_gem_framebuffer_helper.h>
 #include <drm/drm_panic.h>
 #include <linux/iosys-map.h>
@@ -600,7 +601,28 @@ static void mtk_plane_panic_flush(struct drm_plane *plane)
 			 (unsigned long)gem->kvaddr + gem->size);
 }
 
+/*
+ * MTK's HWC allocates a C8 framebuffer without a GEM object for its
+ * dim/skip-update layer, so the generic 7.3 default prepare_fb -
+ * drm_gem_plane_helper_prepare_fb() - warns on the missing object and makes
+ * every atomic commit that includes the dim layer fail with -EINVAL.
+ * There is nothing to synchronize for such a plane; the real buffers still go
+ * through the generic implicit/explicit fence chaining.
+ */
+static int mtk_plane_prepare_fb(struct drm_plane *plane,
+				struct drm_plane_state *state)
+{
+	if (!state->fb)
+		return 0;
+
+	if (!mtk_fb_get_gem_obj(state->fb))
+		return 0;
+
+	return drm_gem_plane_helper_prepare_fb(plane, state);
+}
+
 static const struct drm_plane_helper_funcs mtk_plane_helper_funcs = {
+	.prepare_fb = mtk_plane_prepare_fb,
 	.atomic_check = mtk_plane_atomic_check,
 	.atomic_update = mtk_plane_atomic_update,
 	.atomic_disable = mtk_plane_atomic_disable,
