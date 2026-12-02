@@ -40,46 +40,16 @@ static const u32 formats[] = {
 };
 
 /*
- * The OVL AFBC path only implements the 32x8 AFBC layout.  Do not advertise
- * the 16x16 tiled variants here; the OVL header/tile arithmetic in
- * compr_l_config_AFBC_V1_2 assumes the 32x8 layout.
+ * The vendor stack does not describe memory layouts with DRM modifiers: HWC
+ * puts a private flag word into drm_mode_fb_cmd2.modifier and the plane update
+ * path consumes the low bits as MTK_FMT_* flags.  Accept any modifier, exactly
+ * like the 5.10 kernel did (it had no format_mod_supported() at all, so the
+ * core never validated modifiers).
  */
-#define MTK_AFBC_32X8_SPLIT_YTR \
-	DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 | \
-				AFBC_FORMAT_MOD_SPARSE | \
-				AFBC_FORMAT_MOD_SPLIT | \
-				AFBC_FORMAT_MOD_YTR)
-
-static const uint64_t plane_modifiers[] = {
-	DRM_FORMAT_MOD_LINEAR,
-	MTK_AFBC_32X8_SPLIT_YTR,
-	DRM_FORMAT_MOD_INVALID,
-};
-
 static bool mtk_plane_format_mod_supported(struct drm_plane *plane,
 					   uint32_t format, uint64_t modifier)
 {
-	if (modifier == DRM_FORMAT_MOD_LINEAR)
-		return true;
-
-	if (plane->type == DRM_PLANE_TYPE_CURSOR)
-		return false;
-
-	switch (format) {
-	case DRM_FORMAT_XRGB8888:
-	case DRM_FORMAT_ARGB8888:
-	case DRM_FORMAT_XBGR8888:
-	case DRM_FORMAT_ABGR8888:
-	case DRM_FORMAT_BGRX8888:
-	case DRM_FORMAT_RGBX8888:
-	case DRM_FORMAT_BGRA8888:
-	case DRM_FORMAT_RGBA8888:
-		break;
-	default:
-		return false;
-	}
-
-	return modifier == MTK_AFBC_32X8_SPLIT_YTR;
+	return true;
 }
 
 unsigned int to_crtc_plane_index(unsigned int plane_index)
@@ -315,6 +285,7 @@ static int mtk_plane_atomic_get_property(struct drm_plane *plane,
 }
 
 static const struct drm_plane_funcs mtk_plane_funcs = {
+	.format_mod_supported = mtk_plane_format_mod_supported,
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane = drm_atomic_helper_disable_plane,
 	.destroy = drm_plane_cleanup,
@@ -323,7 +294,6 @@ static const struct drm_plane_funcs mtk_plane_funcs = {
 	.atomic_destroy_state = mtk_drm_plane_destroy_state,
 	.atomic_set_property = mtk_plane_atomic_set_property,
 	.atomic_get_property = mtk_plane_atomic_get_property,
-	.format_mod_supported = mtk_plane_format_mod_supported,
 };
 
 static int mtk_plane_atomic_check(struct drm_plane *plane,
@@ -703,7 +673,7 @@ int mtk_plane_init(struct drm_device *dev, struct mtk_drm_plane *plane,
 
 	err = drm_universal_plane_init(dev, &plane->base, possible_crtcs,
 				       &mtk_plane_funcs, formats,
-				       ARRAY_SIZE(formats), plane_modifiers,
+				       ARRAY_SIZE(formats), NULL,
 				       type, NULL);
 	if (err) {
 		pr_err("%s:%d failed to initialize plane\n", __func__,

@@ -20,11 +20,6 @@
 #include "mtk_drm_drv.h"
 #include "mtk_plane.h"
 
-static const u64 modifiers[] = {
-	DRM_FORMAT_MOD_LINEAR,
-	DRM_FORMAT_MOD_INVALID,
-};
-
 static void mtk_plane_reset(struct drm_plane *plane)
 {
 	struct mtk_plane_state *state;
@@ -65,11 +60,17 @@ static struct drm_plane_state *mtk_plane_duplicate_state(struct drm_plane *plane
 	return &state->base;
 }
 
+/*
+ * The vendor stack does not describe memory layouts with DRM modifiers: HWC
+ * puts a private flag word into drm_mode_fb_cmd2.modifier and the plane update
+ * path consumes the low bits as MTK_FMT_* flags.  Accept any modifier, exactly
+ * like the 5.10 kernel did (it had no format_mod_supported() at all, so the
+ * core never validated modifiers).
+ */
 static bool mtk_plane_format_mod_supported(struct drm_plane *plane,
-					   uint32_t format,
-					   uint64_t modifier)
+					   uint32_t format, uint64_t modifier)
 {
-	return modifier == DRM_FORMAT_MOD_LINEAR;
+	return true;
 }
 
 static void mtk_plane_destroy_state(struct drm_plane *plane,
@@ -218,13 +219,13 @@ static void mtk_plane_atomic_async_update(struct drm_plane *plane,
 }
 
 static const struct drm_plane_funcs mtk_plane_funcs = {
+	.format_mod_supported = mtk_plane_format_mod_supported,
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane = drm_atomic_helper_disable_plane,
 	.destroy = drm_plane_cleanup,
 	.reset = mtk_plane_reset,
 	.atomic_duplicate_state = mtk_plane_duplicate_state,
 	.atomic_destroy_state = mtk_plane_destroy_state,
-	.format_mod_supported = mtk_plane_format_mod_supported,
 };
 
 static int mtk_plane_atomic_check(struct drm_plane *plane,
@@ -320,7 +321,7 @@ int mtk_plane_init(struct drm_device *dev, struct drm_plane *plane,
 	err = drm_universal_plane_init(dev, plane, possible_crtcs,
 				       &mtk_plane_funcs, formats,
 				       num_formats,
-				       supports_afbc ? modifiers : NULL,
+				       NULL,
 				       type, NULL);
 	if (err) {
 		DRM_ERROR("failed to initialize plane\n");
