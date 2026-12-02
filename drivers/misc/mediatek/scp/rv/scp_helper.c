@@ -1416,7 +1416,15 @@ EXPORT_SYMBOL_GPL(scp_get_reserve_mem_size);
 #if SCP_RESERVED_MEM && defined(CONFIG_OF)
 static int scp_reserve_memory_ioremap(struct platform_device *pdev)
 {
-#define MEMORY_TBL_ELEM_NUM (3)
+	/*
+	 * The DT entries are <index size> pairs, exactly as in the 5.10 vendor
+	 * kernel: there is no alignment field. A newer vendor driver added a
+	 * third element, but this tree's DTs were taken from 5.10 unchanged,
+	 * and parsing them with a 3-element stride silently corrupts the whole
+	 * table (e.g. the sensor blocks, including the sensor-list ring, end up
+	 * with size 0). Keep the 2-element layout the DTs actually use.
+	 */
+#define MEMORY_TBL_ELEM_NUM (2)
 	unsigned int num = (unsigned int)(sizeof(scp_reserve_mblock)
 			/ sizeof(scp_reserve_mblock[0]));
 	enum scp_reserve_mem_id_t id;
@@ -1425,7 +1433,7 @@ static int scp_reserve_memory_ioremap(struct platform_device *pdev)
 	struct reserved_mem *rmem;
 	const char *mem_key;
 	unsigned int scp_mem_num = 0;
-	unsigned int i, m_idx, m_size, m_alignment;
+	unsigned int i, m_idx, m_size;
 	int ret;
 
 	if (num != NUMS_MEM_ID) {
@@ -1519,20 +1527,8 @@ static int scp_reserve_memory_ioremap(struct platform_device *pdev)
 			return -1;
 		}
 
-		/* Probe memory alignment of feature that user register */
-		ret = of_property_read_u32_index(pdev->dev.of_node,
-				"scp_mem_tbl",
-				(i * MEMORY_TBL_ELEM_NUM) + 2,
-				&m_alignment);
-		if (ret) {
-			pr_notice("Cannot get memory alignment(%d)\n", i);
-			return -1;
-		}
-
-
 		scp_reserve_mblock[m_idx].size = m_size;
-		scp_reserve_mblock[m_idx].alignment = m_alignment;
-		pr_notice("@@@@ reserved: <%d  %x  %x>\n", m_idx, m_size, m_alignment);
+		pr_notice("@@@@ reserved: <%d  %x>\n", m_idx, m_size);
 	}
 
 	scp_mem_base_virt = (phys_addr_t)(size_t)ioremap_wc(scp_mem_base_phys,
