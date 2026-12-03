@@ -121,6 +121,32 @@ static bool scpsys_domain_keep_on(const char *name)
 }
 
 /*
+ * Domains that must be allowed to power down when idle.  genpd only clears
+ * ->stay_on in its late_initcall, which runs before this module registers the
+ * domains, so without GENPD_FLAG_NO_STAY_ON they are pinned on forever.  The
+ * 5.10 vendor core has no such state and does release them, and the VDEC needs
+ * it: it only loses the state that mtk_vdec_hw_break() latches at every
+ * clock-off (VDECSYS+0 == 0x12345678, which the firmware's ISR reads as "VDEC
+ * still active") when its power domain is cycled.  Deliberately limited to the
+ * VDE domains - releasing the display domains this early kills the boot,
+ * because the pipeline the bootloader started is still running.
+ */
+static const char * const scpsys_release_on[] = {
+	"vde0",
+	"vde1",
+};
+
+static bool scpsys_domain_release_on(const char *name)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(scpsys_release_on); i++)
+		if (!strcmp(name, scpsys_release_on[i]))
+			return true;
+	return false;
+}
+
+/*
  * Bring-up escape hatch: "scpsys_always_on=1" on the kernel command line
  * marks *every* LK-left-on domain GENPD_FLAG_ALWAYS_ON, i.e. restores the
  * old blanket behaviour.  Default off; see scpsys_keep_on[] above for the
@@ -1513,6 +1539,8 @@ int mtk_register_power_domains(struct platform_device *pdev,
 		if (on && (scpsys_always_on ||
 			   scpsys_domain_keep_on(scpd->data->name)))
 			genpd->flags |= GENPD_FLAG_ALWAYS_ON;
+		else if (scpsys_domain_release_on(scpd->data->name))
+			genpd->flags |= GENPD_FLAG_NO_STAY_ON;
 
 		pm_genpd_init(genpd, NULL, !on);
 	}

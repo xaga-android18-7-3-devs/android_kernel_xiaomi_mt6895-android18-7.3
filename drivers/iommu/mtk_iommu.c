@@ -1473,7 +1473,7 @@ static void register_share_region(const struct mtk_iommu_plat_data *plat_data)
 
 static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 				     struct mtk_iommu_data *data,
-				     unsigned int domid)
+				     unsigned int domid, unsigned int tab_id)
 {
 	struct list_head *head = data->hw_list;
 	const struct mtk_iommu_iova_region *region;
@@ -1485,9 +1485,19 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 			dom->iop = data_temp->m4u_dom->iop;
 			dom->cfg = data_temp->m4u_dom->cfg;
 			dom->domain.pgsize_bitmap = data_temp->m4u_dom->cfg.pgsize_bitmap;
+			/*
+			 * The page table is shared and therefore registered with
+			 * the hypervisor only once, under the tab id of the domain
+			 * that allocated it.  Every other domain has to use that
+			 * same tab id for HYP_PMM_HYPMMU_TYPE2_INV(), otherwise
+			 * its mappings never reach the type-2 table and the
+			 * hardware faults on them.
+			 */
+			dom->tab_id = data_temp->m4u_dom->tab_id;
 			goto update_iova_region;
 		}
 	}
+	dom->tab_id = tab_id;
 
 	dom->cfg = (struct io_pgtable_cfg) {
 		.quirks = IO_PGTABLE_QUIRK_ARM_NS |
@@ -1588,12 +1598,13 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 	mutex_lock(&init_mutexs[tab_id]);
 
 	if (!dom->data) {
-		if (mtk_iommu_domain_finalise(dom, data, domid)) {
+		if (mtk_iommu_domain_finalise(dom, data, domid,
+					      MTK_M4U_TO_TAB(fwspec->ids[0]))) {
 			ret = -ENODEV;
 			goto out_unlock;
 		}
 		dom->data = data;
-		dom->tab_id = MTK_M4U_TO_TAB(fwspec->ids[0]);
+		/* dom->tab_id was set by finalise(): the page table owner's id */
 		pr_info("%s, set mtk_iommu_domain, data:(%d,%d), tab_id:%d\n",
 			__func__, data->plat_data->iommu_type,
 			data->plat_data->iommu_id, dom->tab_id);
