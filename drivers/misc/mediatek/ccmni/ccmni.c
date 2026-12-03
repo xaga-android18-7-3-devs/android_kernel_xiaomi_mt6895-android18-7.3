@@ -77,14 +77,18 @@ static struct ctl_table tcp_pacing_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_minmax,
 	},
-	{}
+	/*
+	 * Do NOT add an empty terminating entry: register_sysctl() is handed
+	 * ARRAY_SIZE(tcp_pacing_table), so a trailing empty entry is treated as
+	 * a real one ("procname is null") and the whole registration fails.
+	 */
 };
 static struct ctl_table_header *sysctl_header;
 static int register_tcp_pacing_sysctl(void)
 {
 	sysctl_header = register_sysctl("net", tcp_pacing_table);
 	if (sysctl_header == NULL) {
-		pr_info("CCCI:CCMNI:register tcp_pacing failed\n");
+		pr_err("CCCI:CCMNI:register tcp_pacing failed\n");
 		return -1;
 	}
 	return 0;
@@ -1198,6 +1202,14 @@ static inline void ccmni_dev_init(int md_id, struct net_device *dev)
 	dev->addr_len = 0;        /* hasn't ethernet header */
 	dev->priv_destructor = free_netdev;
 	dev->netdev_ops = &ccmni_netdev_ops;
+	/*
+	 * 5.10 used the android_vh_ipv6_gen_linklocal_addr vendor hook to keep
+	 * IPv6 link-local addresses off the ccmni devices (the modem supplies
+	 * its own addressing).  That hook is gone in 7.3; IFF_NO_ADDRCONF is
+	 * the upstream equivalent and only suppresses automatic addrconf,
+	 * addresses and routes added by RIL over netlink are unaffected.
+	 */
+	dev->priv_flags |= IFF_NO_ADDRCONF;
 	eth_random_addr((u8 *) dev->dev_addr);
 }
 
@@ -1219,8 +1231,13 @@ static int ccmni_init(int md_id, struct ccmni_ccci_ops *ccci_info)
 	struct ccmni_instance *ccmni_irat_src = NULL;
 	struct net_device *dev = NULL;
 
+	/*
+	 * The tcp_pacing_shift knob is a tuning aid only; a missing sysctl must
+	 * not stop us from creating the ccmni net devices, otherwise the data
+	 * path ends up with ports that were never initialised.
+	 */
 	if (register_tcp_pacing_sysctl() == -1)
-		return 0;
+		CCMNI_INF_MSG(md_id, "tcp pacing sysctl unavailable, continue\n");
 	sysctl_tcp_pacing_shift = 6;
 
 	if (md_id < 0 || md_id >= MAX_MD_NUM) {
