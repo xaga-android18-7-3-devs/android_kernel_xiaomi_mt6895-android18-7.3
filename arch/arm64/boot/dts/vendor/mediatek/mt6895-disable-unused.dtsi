@@ -86,49 +86,15 @@
 			power-domains = <&scpsys MT6895_POWER_DOMAIN_MM_INFRA>;
 	};
 
-	disable-unused-clk-afe {
-		compatible = "mediatek,clk-disable-unused";
-		clocks =
-			<&afe_clk CLK_AFE_AFE>,
-			<&afe_clk CLK_AFE_22M>,
-			<&afe_clk CLK_AFE_24M>,
-			<&afe_clk CLK_AFE_APLL2_TUNER>,
-			<&afe_clk CLK_AFE_APLL_TUNER>,
-			<&afe_clk CLK_AFE_TDM>,
-			<&afe_clk CLK_AFE_ADC>,
-			<&afe_clk CLK_AFE_DAC>,
-			<&afe_clk CLK_AFE_DAC_PREDIS>,
-			<&afe_clk CLK_AFE_TML>,
-			<&afe_clk CLK_AFE_NLE>,
-			<&afe_clk CLK_AFE_GENERAL3_ASRC>,
-			<&afe_clk CLK_AFE_CONNSYS_I2S_ASRC>,
-			<&afe_clk CLK_AFE_GENERAL1_ASRC>,
-			<&afe_clk CLK_AFE_GENERAL2_ASRC>,
-			<&afe_clk CLK_AFE_DAC_HIRES>,
-			<&afe_clk CLK_AFE_ADC_HIRES>,
-			<&afe_clk CLK_AFE_ADC_HIRES_TML>,
-			<&afe_clk CLK_AFE_ADDA6_ADC>,
-			<&afe_clk CLK_AFE_ADDA6_ADC_HIRES>,
-			<&afe_clk CLK_AFE_3RD_DAC>,
-			<&afe_clk CLK_AFE_3RD_DAC_PREDIS>,
-			<&afe_clk CLK_AFE_3RD_DAC_TML>,
-			<&afe_clk CLK_AFE_3RD_DAC_HIRES>,
-			<&afe_clk CLK_AFE_I2S5_BCLK>,
-			<&afe_clk CLK_AFE_I2S6_BCLK>,
-			<&afe_clk CLK_AFE_I2S7_BCLK>,
-			<&afe_clk CLK_AFE_I2S8_BCLK>,
-			<&afe_clk CLK_AFE_I2S9_BCLK>,
-			<&afe_clk CLK_AFE_ETDM_IN0_BCLK>,
-			<&afe_clk CLK_AFE_ETDM_OUT0_BCLK>,
-			<&afe_clk CLK_AFE_I2S1_BCLK>,
-			<&afe_clk CLK_AFE_I2S2_BCLK>,
-			<&afe_clk CLK_AFE_I2S3_BCLK>,
-			<&afe_clk CLK_AFE_I2S4_BCLK>,
-			<&afe_clk CLK_AFE_ETDM_IN1_BCLK>,
-			<&afe_clk CLK_AFE_ETDM_OUT1_BCLK>;
-			power-domains = <&scpsys MT6895_POWER_DOMAIN_AUDIO>;
-			#set-syscore-device;
-	};
+	/*
+	 * The AFE audio clocks are deliberately left out of the unused-clock
+	 * sweep: the MT6895 AFE owns AUDIO_TOP_CON0/1/2 and programs those
+	 * PDN bits itself (mt6895-afe-clk.c and the AFE DAPM clock supplies).
+	 * The sweep did an enable+disable per clock, and its final "disable"
+	 * left every AFE gate powered down with no consumer left to power it
+	 * back up, which silences both the I2S/smartpa speaker path and the
+	 * ADDA headphone path.
+	 */
 
 	disable-unused-clk-ccu {
 		compatible = "mediatek,clk-disable-unused";

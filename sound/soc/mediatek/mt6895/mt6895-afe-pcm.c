@@ -123,6 +123,7 @@ void mt6895_fe_shutdown(struct snd_pcm_substream *substream,
 	}
 }
 
+
 int mt6895_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 		      struct snd_soc_dai *dai)
 {
@@ -7110,8 +7111,6 @@ static int mt6895_afe_pcm_dev_probe(struct platform_device *pdev)
 	/* init arm_smccc_smc call */
 	arm_smccc_smc(MTK_SIP_AUDIO_CONTROL, MTK_AUDIO_SMC_OP_INIT,
 		      0, 0, 0, 0, 0, 0, &smccc_res);
-	dev_info(dev, "%s(), AUDIO OP_INIT smc res.a0=0x%lx\n",
-		 __func__, (unsigned long)smccc_res.a0);
 #endif
 
 	/* init sub_dais */
@@ -7172,17 +7171,6 @@ static int mt6895_afe_pcm_dev_probe(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_MTK_ULTRASND_PROXIMITY)
 	ultra_set_dsp_afe(afe);
 #endif
-	/*
-	 * Keep the AFE powered at all times. Each runtime resume performs a
-	 * full regcache_sync() of ~1.7k registers plus SPM SMC calls while
-	 * each suspend gates the clocks; userspace probing every PCM back
-	 * to back (e.g. PipeWire "Pro Audio" profile) turns that into a
-	 * resume/suspend storm where opens fail and devices flap. The
-	 * downstream Android HAL effectively keeps the domain busy as well;
-	 * idle power can be optimised later with autosuspend tuning.
-	 */
-	pm_runtime_get_sync(&pdev->dev);
-
 	return 0;
 
 err_pm_disable:

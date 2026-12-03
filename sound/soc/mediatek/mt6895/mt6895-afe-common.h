@@ -11,6 +11,7 @@
 #include <sound/soc.h>
 #include <linux/list.h>
 #include <linux/regmap.h>
+#include <mt-plat/aee.h>
 #include "mt6895-reg.h"
 #include "../common/mtk-base-afe.h"
 
@@ -185,13 +186,6 @@ struct mt6895_afe_private {
 	int voip_rx_state;
 	/* xrun assert */
 	int xrun_assert[MT6895_MEMIF_NUM];
-
-	/* MTKAIF pad state: pinctrl_select_state() is exclusive, so the
-	 * shared CLK/SYNC/MOSI lanes must stay muxed while either the
-	 * downlink (playback) or uplink (capture) direction is active.
-	 */
-	bool mtkaif_dl_active;
-	bool mtkaif_ul_active;
 
 	/* dai */
 	bool dai_on[MT6895_DAI_NUM];

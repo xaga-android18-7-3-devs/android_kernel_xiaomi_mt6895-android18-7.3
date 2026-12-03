@@ -114,100 +114,6 @@ static const struct snd_soc_dapm_widget mt6895_mt6368_widgets[] = {
 	SND_SOC_DAPM_SPK(EXT_SPK_AMP_W_NAME, mt6895_mt6368_spk_amp_event),
 };
 
-/*
- * Default stream routing. On downstream the Android audio HAL enables the
- * interconnection kcontrols per stream; with no HAL on mainline, apply the
- * defaults ourselves after the card is registered so FE opens find their
- * backends (DPCM walks only connected DAPM paths).
- */
-static const char *const mt6895_mt6368_default_routes[] = {
-	"I2S3_CH1 DL2_CH1",	/* DL2 -> I2S3 -> TFA9874 speakers */
-	"I2S3_CH2 DL2_CH2",
-	"ADDA_DL_CH1 DL1_CH1",	/* DL1 -> ADDA_DL -> MT6368 headphone */
-	"ADDA_DL_CH2 DL1_CH2",
-	"UL1_CH1 ADDA_UL_CH1",	/* MTKAIF mic -> UL1 capture */
-	"UL1_CH2 ADDA_UL_CH1",
-};
-
-
-/*
- * Default codec input path for the built-in mic. The MT6368 register
- * reset defaults leave the ADC input muxes disconnected (PGA_L_Mux=None,
- * ADC_L_Mux=Idle), so the capture DAPM path can never reach an input
- * endpoint and the whole chain stays unpowered (UL SRC off, MTKAIF pins
- * unmuxed, codec TX off) -> arecord yields pure zeros. The Android HAL
- * sets these values per stream; with no HAL on mainline apply the stock
- * values (verified against the Android twin during recording) once at
- * card registration, mirroring mt6895_mt6368_default_routes above.
- */
-static const struct {
-	const char *name;
-	long value;
-} mt6895_mt6368_default_mic[] = {
-	{ "MISO0_MUX", 0 },		/* UL1_CH1 */
-	{ "MISO1_MUX", 0 },		/* UL1_CH1 */
-	{ "ADC_L_Mux", 2 },		/* Left Preamplifier */
-	{ "PGA_L_Mux", 1 },		/* AIN0 */
-	{ "PGA1 Volume", 3 },
-};
-
-static void noinline mt6895_mt6368_set_default_ctl(struct snd_soc_card *card,
-					  const char *name, long value)
-{
-	struct snd_ctl_elem_value val;
-	struct snd_ctl_elem_info info;
-	struct snd_kcontrol *kctl;
-
-	kctl = snd_soc_card_get_kcontrol(card, name);
-	if (!kctl || !kctl->put) {
-		dev_warn(card->dev, "%s: kcontrol %s missing\n",
-			 __func__, name);
-		return;
-	}
-
-	memset(&info, 0, sizeof(info));
-	if (kctl->info)
-		kctl->info(kctl, &info);
-
-	memset(&val, 0, sizeof(val));
-	val.id.numid = kctl->id.numid;
-	if (info.type == SNDRV_CTL_ELEM_TYPE_ENUMERATED)
-		val.value.enumerated.item[0] = value;
-	else
-		val.value.integer.value[0] = value;
-	kctl->put(kctl, &val);
-}
-
-static int mt6895_mt6368_late_probe(struct snd_soc_card *card)
-{
-	struct snd_ctl_elem_value val;
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(mt6895_mt6368_default_routes); i++) {
-		struct snd_kcontrol *kctl =
-			snd_soc_card_get_kcontrol(card,
-					mt6895_mt6368_default_routes[i]);
-
-		if (!kctl || !kctl->put) {
-			dev_warn(card->dev, "%s: kcontrol %s missing\n",
-				 __func__, mt6895_mt6368_default_routes[i]);
-			continue;
-		}
-
-		memset(&val, 0, sizeof(val));
-		val.id.numid = kctl->id.numid;
-		val.value.integer.value[0] = 1;
-		kctl->put(kctl, &val);
-	}
-
-	for (i = 0; i < ARRAY_SIZE(mt6895_mt6368_default_mic); i++)
-		mt6895_mt6368_set_default_ctl(card,
-				mt6895_mt6368_default_mic[i].name,
-				mt6895_mt6368_default_mic[i].value);
-
-	return 0;
-}
-
 static const struct snd_soc_dapm_route mt6895_mt6368_routes[] = {
 	{EXT_SPK_AMP_W_NAME, NULL, "LINEOUT L"},
 	{EXT_SPK_AMP_W_NAME, NULL, "Headphone L Ext Spk Amp"},
@@ -869,19 +775,14 @@ static struct snd_soc_dai_link mt6895_mt6368_dai_links[] = {
 		SND_SOC_DAILINK_REG(playback1),
 	},
 	{
-		.name = "Capture_1",
-		.stream_name = "Capture_1",
+		.name = "Playback_12",
+		.stream_name = "Playback_12",
 		.trigger = {SND_SOC_DPCM_TRIGGER_PRE,
 			    SND_SOC_DPCM_TRIGGER_PRE},
 		.dynamic = 1,
-		.capture_only = 1,
-		SND_SOC_DAILINK_REG(capture1),
+		.playback_only = 1,
+		SND_SOC_DAILINK_REG(playback12),
 	},
-	/*
-	 * Speaker stream: DL2 -> I2S3 -> TFA9874. Living on its own memif
-	 * lets PipeWire expose Speakers and Headphone (DL1 -> ADDA_DL) as
-	 * two independent sinks, like separate HDA pins on x86.
-	 */
 	{
 		.name = "Playback_2",
 		.stream_name = "Playback_2",
@@ -890,15 +791,6 @@ static struct snd_soc_dai_link mt6895_mt6368_dai_links[] = {
 		.dynamic = 1,
 		.playback_only = 1,
 		SND_SOC_DAILINK_REG(playback2),
-	},
-	{
-		.name = "Playback_12",
-		.stream_name = "Playback_12",
-		.trigger = {SND_SOC_DPCM_TRIGGER_PRE,
-			    SND_SOC_DPCM_TRIGGER_PRE},
-		.dynamic = 1,
-		.playback_only = 1,
-		SND_SOC_DAILINK_REG(playback12),
 	},
 	{
 		.name = "Playback_3",
@@ -962,6 +854,15 @@ static struct snd_soc_dai_link mt6895_mt6368_dai_links[] = {
 		.dynamic = 1,
 		.playback_only = 1,
 		SND_SOC_DAILINK_REG(playback9),
+	},
+	{
+		.name = "Capture_1",
+		.stream_name = "Capture_1",
+		.trigger = {SND_SOC_DPCM_TRIGGER_PRE,
+			    SND_SOC_DPCM_TRIGGER_PRE},
+		.dynamic = 1,
+		.capture_only = 1,
+		SND_SOC_DAILINK_REG(capture1),
 	},
 	{
 		.name = "Capture_2",
@@ -1446,7 +1347,6 @@ static struct snd_soc_card mt6895_mt6368_soc_card = {
 	.num_dapm_widgets = ARRAY_SIZE(mt6895_mt6368_widgets),
 	.dapm_routes = mt6895_mt6368_routes,
 	.num_dapm_routes = ARRAY_SIZE(mt6895_mt6368_routes),
-	.late_probe = mt6895_mt6368_late_probe,
 };
 
 /*

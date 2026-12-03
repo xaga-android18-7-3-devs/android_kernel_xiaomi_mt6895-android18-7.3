@@ -276,12 +276,22 @@ static int mtk_dai_pcm_hw_params(struct snd_pcm_substream *substream,
 	unsigned int rate_reg = mt6895_rate_transform(afe->dev, rate, dai->id);
 	unsigned int pcm_con = 0;
 
-	dev_info(afe->dev, "%s(), id %d, stream %d, rate %d, rate_reg %d\n",
+	struct snd_soc_dapm_widget *pw =
+		snd_soc_dai_get_widget_playback(dai);
+	struct snd_soc_dapm_widget *cw =
+		snd_soc_dai_get_widget_capture(dai);
+
+	dev_info(afe->dev, "%s(), id %d, stream %d, rate %d, rate_reg %d, widget active p %d, c %d\n",
 		 __func__,
 		 dai->id,
 		 substream->stream,
 		 rate,
-		 rate_reg);
+		 rate_reg,
+		 pw ? pw->active : -1,
+		 cw ? cw->active : -1);
+
+	if ((pw && pw->active) || (cw && cw->active))
+		return 0;
 
 	switch (dai->id) {
 	case MT6895_DAI_PCM_1:

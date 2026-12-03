@@ -590,23 +590,36 @@ static const struct snd_kcontrol_new mt6895_afe_speech_controls[] = {
 		       speech_property_get, speech_property_set),
 };
 
-/* VOW barge in control (stubbed for mainline bring-up) */
+/* VOW barge in control */
 static int mt6895_afe_vow_barge_in_get(struct snd_kcontrol *kcontrol,
-       struct snd_ctl_elem_value *ucontrol)
+				       struct snd_ctl_elem_value *ucontrol)
 {
-ucontrol->value.integer.value[0] = 0;
+	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
+	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+	int id;
 
-return 0;
+	id = MT6895_BARGE_IN_MEMIF;
+	ucontrol->value.integer.value[0] = afe->memif[id].vow_barge_in_enable;
+
+	return 0;
 }
 
 static int mt6895_afe_vow_barge_in_set(struct snd_kcontrol *kcontrol,
-       struct snd_ctl_elem_value *ucontrol)
+				       struct snd_ctl_elem_value *ucontrol)
 {
-pr_info("%s(), %d\n", __func__, (int)ucontrol->value.integer.value[0]);
+	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
+	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+	int id;
+	int val;
 
-return 0;
+	id = MT6895_BARGE_IN_MEMIF;
+	val = ucontrol->value.integer.value[0];
+	dev_info(afe->dev, "%s(), %d\n", __func__, val);
+
+	afe->memif[id].vow_barge_in_enable = (val > 0) ? true : false;
+
+	return 0;
 }
-
 
 static const struct snd_kcontrol_new mt6895_afe_barge_in_controls[] = {
 	SOC_SINGLE_EXT("Vow_bargein_echo_ref", SND_SOC_NOPM, 0, 0x1, 0,
