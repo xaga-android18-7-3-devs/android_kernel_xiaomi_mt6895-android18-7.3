@@ -9,7 +9,6 @@
 
 #include <linux/device.h>
 #include <linux/of_address.h>
-/* mainline port: removed linux/dma-iommu.h */
 #include <linux/pm_runtime.h>
 #include <linux/remoteproc.h>
 #include "mtk_imgsys-dip.h"

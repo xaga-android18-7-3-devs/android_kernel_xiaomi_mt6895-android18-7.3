@@ -7,6 +7,9 @@
  */
 
 #include <linux/platform_device.h>
+#include <linux/hashtable.h>
+#include <linux/of_platform.h>
+#include <linux/vmalloc.h>
 #include <linux/module.h>
 #include <linux/of_device.h>
 #include <linux/pm_runtime.h>
@@ -19,11 +22,7 @@
 #include <media/v4l2-ioctl.h>
 #include <media/v4l2-subdev.h>
 #include <media/v4l2-event.h>
-/* mainline port: removed linux/dma-iommu.h */
 #include <linux/dma-mapping.h>
-#include <linux/vmalloc.h>
-#include <linux/hashtable.h>
-#include <linux/of_platform.h>
 #include "mtk_imgsys-dev.h"
 #include "mtk_imgsys-hw.h"
 #include "mtk-hcp.h"
@@ -73,7 +72,7 @@ static int mtk_imgsys_subdev_s_stream(struct v4l2_subdev *sd,
 }
 
 static int mtk_imgsys_subdev_get_fmt(struct v4l2_subdev *sd,
-				  struct v4l2_subdev_state *state,
+				  struct v4l2_subdev_state *cfg,
 				  struct v4l2_subdev_format *fmt)
 {
 	struct mtk_imgsys_pipe *imgsys_pipe = mtk_imgsys_subdev_to_pipe(sd);
@@ -84,7 +83,7 @@ static int mtk_imgsys_subdev_get_fmt(struct v4l2_subdev *sd,
 	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE) {
 		fmt->format = imgsys_pipe->nodes[pad].pad_fmt;
 	} else {
-		mf = v4l2_subdev_state_get_format(state, pad);
+		mf = v4l2_subdev_state_get_format(cfg, pad);
 		fmt->format = *mf;
 	}
 
@@ -97,7 +96,7 @@ static int mtk_imgsys_subdev_get_fmt(struct v4l2_subdev *sd,
 }
 
 static int mtk_imgsys_subdev_set_fmt(struct v4l2_subdev *sd,
-				  struct v4l2_subdev_state *state,
+				  struct v4l2_subdev_state *cfg,
 				  struct v4l2_subdev_format *fmt)
 {
 	struct mtk_imgsys_pipe *imgsys_pipe = mtk_imgsys_subdev_to_pipe(sd);
@@ -109,7 +108,7 @@ static int mtk_imgsys_subdev_set_fmt(struct v4l2_subdev *sd,
 		fmt->format.width, fmt->format.height);
 
 	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY)
-		mf = v4l2_subdev_state_get_format(state, pad);
+		mf = v4l2_subdev_state_get_format(cfg, pad);
 	else
 		mf = &imgsys_pipe->nodes[pad].pad_fmt;
 
@@ -138,7 +137,7 @@ static int mtk_imgsys_subdev_set_fmt(struct v4l2_subdev *sd,
 }
 
 static int mtk_imgsys_subdev_get_selection(struct v4l2_subdev *sd,
-					struct v4l2_subdev_state *state,
+					struct v4l2_subdev_state *cfg,
 					struct v4l2_subdev_selection *sel)
 {
 	struct v4l2_rect *try_sel, *r;
@@ -159,7 +158,7 @@ static int mtk_imgsys_subdev_get_selection(struct v4l2_subdev *sd,
 
 	switch (sel->target) {
 	case V4L2_SEL_TGT_CROP:
-		try_sel = v4l2_subdev_state_get_crop(state, sel->pad);
+		try_sel = v4l2_subdev_state_get_crop(cfg, sel->pad);
 		/* effective resolution */
 		r = &imgsys_pipe->nodes[sel->pad].crop;
 		break;
@@ -180,7 +179,7 @@ static int mtk_imgsys_subdev_get_selection(struct v4l2_subdev *sd,
 }
 
 static int mtk_imgsys_subdev_set_selection(struct v4l2_subdev *sd,
-					struct v4l2_subdev_state *state,
+					struct v4l2_subdev_state *cfg,
 					struct v4l2_subdev_selection *sel)
 {
 	struct v4l2_rect *rect, *try_sel;
@@ -201,7 +200,7 @@ static int mtk_imgsys_subdev_set_selection(struct v4l2_subdev *sd,
 
 	switch (sel->target) {
 	case V4L2_SEL_TGT_CROP:
-		try_sel = v4l2_subdev_state_get_crop(state, sel->pad);
+		try_sel = v4l2_subdev_state_get_crop(cfg, sel->pad);
 		rect = &imgsys_pipe->nodes[sel->pad].crop;
 		break;
 	default:
@@ -266,15 +265,6 @@ static int mtk_imgsys_vb2_meta_buf_prepare(struct vb2_buffer *vb)
 			__func__, pipe->desc->name, node->desc->name,
 			vb->planes[0].length, fmt->fmt.meta.buffersize);
 		return -EINVAL;
-	}
-
-	/* mainline port: MMAP meta buffers never get va_daddr set (only the
-	 * DMABUF path does), but desc mode needs the descriptor's kernel VA. */
-	if (vb->memory == VB2_MEMORY_MMAP) {
-		struct mtk_imgsys_dev_buffer *dev_buf =
-			mtk_imgsys_vb2_buf_to_dev_buf(vb);
-
-		dev_buf->va_daddr[0] = (u64)vb2_plane_vaddr(vb, 0);
 	}
 #ifdef SIZE_CHECK
 	if (vb->planes[0].bytesused != fmt->fmt.meta.buffersize) {
@@ -437,13 +427,6 @@ static void mtk_imgsys_vb2_buf_queue(struct vb2_buffer *vb)
 	struct mtk_imgsys_pipe *pipe = vb2_get_drv_priv(vb->vb2_queue);
 	int buf_count;
 
-	/* XAGA trace: did userspace queue a DIP buffer? */
-	pr_info("XAGA-IMG buf_queue node=%s port=%u fmt=0x%x pipe=%s req=%d\n",
-		node->desc->name, node->desc->dma_port,
-		node->vdev_fmt.fmt.pix_mp.pixelformat ? node->vdev_fmt.fmt.pix_mp.pixelformat
-						      : node->vdev_fmt.fmt.meta.dataformat,
-		pipe->desc->name, vb->request ? 1 : 0);
-
 	dev_buf->dev_fmt = node->dev_q.dev_fmt;
 	//support std mode dynamic change buf info & fmt
 	//get default node info to devbuf for desc mode(+)
@@ -584,9 +567,6 @@ static int mtk_imgsys_vb2_start_streaming(struct vb2_queue *vq,
 	struct mtk_imgsys_video_device *node = mtk_imgsys_vbq_to_node(vq);
 	int ret;
 
-	/* XAGA trace: userspace started this DIP queue with N buffers queued */
-	pr_info("XAGA-IMG start_streaming node=%s count=%u\n",
-		node->desc->name, count);
 
 	if (!pipe->nodes_streaming) {
 		ret = media_pipeline_start(&node->vdev.entity.pads[0], &pipe->pipeline);
@@ -944,10 +924,7 @@ static int mtk_imgsys_vidioc_qbuf(struct file *file, void *priv,
 	imgsys_req = mtk_imgsys_media_req_to_imgsys_req(req);
 	imgsys_req->tstate.time_qbuf = ktime_get_boottime_ns()/1000;
 	media_request_put(req);
-	/* mainline port: single-planar types (e.g. META_OUTPUT) carry their fd
-	 * in the b.m.fd union member, so b.m.planes is not a valid pointer. */
-	if (!is_desc_fmt(node->dev_q.dev_fmt) &&
-	    V4L2_TYPE_IS_MULTIPLANAR(buf->type)) {
+	if (!is_desc_fmt(node->dev_q.dev_fmt)) {
 		user_ptr =
 			(((unsigned long)(buf->m.planes[0].reserved[0]) << 32) |
 			((unsigned long)buf->m.planes[0].reserved[1]));
@@ -1493,18 +1470,12 @@ static int mtkdip_ioc_add_kva(struct v4l2_subdev *subdev, void *arg)
 		fd_info->fds_size[i] = dmabuf->size;
 
 		dma_buf_begin_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
-		if (dma_buf_vmap(dmabuf, &buf_va_info->map)) {
-			dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
-			dma_buf_put(dmabuf);
-			vfree(buf_va_info);
-			continue;
-		}
-		buf_va_info->kva = (u64)buf_va_info->map.vaddr; /* mainline port: iosys_map */
+		buf_va_info->kva = (u64)imgsys_dma_buf_vmap(dmabuf);
 		buf_va_info->dma_buf_putkva = dmabuf;
 
 		attach = dma_buf_attach(dmabuf, imgsys_pipe->imgsys_dev->dev);
 		if (IS_ERR(attach)) {
-			dma_buf_vunmap(dmabuf, &buf_va_info->map);
+			imgsys_dma_buf_vunmap(dmabuf, (void *)buf_va_info->kva);
 			dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
 			dma_buf_put(dmabuf);
 			vfree(buf_va_info);
@@ -1514,7 +1485,7 @@ static int mtkdip_ioc_add_kva(struct v4l2_subdev *subdev, void *arg)
 
 		sgt = dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
 		if (IS_ERR(sgt)) {
-			dma_buf_vunmap(dmabuf, &buf_va_info->map);
+			imgsys_dma_buf_vunmap(dmabuf, (void *)buf_va_info->kva);
 			dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
 			dma_buf_detach(dmabuf, attach);
 			dma_buf_put(dmabuf);
@@ -1578,7 +1549,7 @@ static int mtkdip_ioc_del_kva(struct v4l2_subdev *subdev, void *arg)
 		mutex_unlock(&(kva_list->mymutex));
 
 		dmabuf = buf_va_info->dma_buf_putkva;
-		dma_buf_vunmap(dmabuf, &buf_va_info->map);
+		imgsys_dma_buf_vunmap(dmabuf, (void *)buf_va_info->kva);
 		dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
 
 		dma_buf_unmap_attachment(buf_va_info->attach, buf_va_info->sgt,
@@ -1668,46 +1639,6 @@ static int mtkdip_ioc_add_iova(struct v4l2_subdev *subdev, void *arg)
 		}
 
 		dma_addr = sg_dma_address(sgt->sgl);
-
-		/*
-		 * XAGA: the vendor HAL addresses engine DMA with physical
-		 * addresses (they fall inside the display CMA region), which the
-		 * stock kernel can do because it maps these buffers 1:1 in the
-		 * M4U.  Map them at their physical address here as well, so the
-		 * addresses it programs resolve to the memory it means instead
-		 * of faulting on every frame.
-		 */
-
-		/*
-		 * XAGA: record the physical range of the buffer so the packet
-		 * parser's addresses can be checked against what the HAL
-		 * actually registered (a value that matches nothing here is a
-		 * stale address, not a mapping problem).
-		 */
-		{
-			struct scatterlist *sg;
-			phys_addr_t first = 0;
-			size_t total = 0;
-			int si;
-
-			for_each_sg(sgt->sgl, sg, sgt->nents, si) {
-				if (!first)
-					first = sg_phys(sg);
-				total += sg->length;
-			}
-			pr_info("XAGA-REGBUF fd=%d pa=0x%llx size=0x%zx nents=%d iova=0x%llx\n",
-				kfd[i], (u64)first, total, sgt->nents,
-				(u64)dma_addr);
-		}
-
-		/*
-		 * XAGA: what userspace considers a DIP buffer, and the IOVA the
-		 * kernel actually assigned to it.  Comparing this against the
-		 * addresses the engine is told to fetch from is how we catch a
-		 * disagreement between the vendor HAL's memory layout and ours.
-		 */
-		pr_info("XAGA-ADDIOVA u=%d/%d fd=%d size=0x%llx iova=0x%llx\n",
-			i, fd_tbl->fd_num, kfd[i], (u64)dmabuf->size, (u64)dma_addr);
 
 		fd_iova = vzalloc(sizeof(*fd_iova));
 		fd_iova->ionfd = kfd[i];
@@ -1861,8 +1792,7 @@ long mtk_imgsys_subdev_ioctl(struct v4l2_subdev *subdev, unsigned int cmd,
 								void *arg)
 {
 
-	/* XAGA trace: every imgsys subdev ioctl the HAL issues */
-	pr_info("XAGA-IMG ioctl cmd=0x%x\n", cmd);
+	pr_debug("%s cmd: %d\n", __func__, cmd);
 
 	switch (cmd) {
 	case MTKDIP_IOC_ADD_KVA:
@@ -1983,13 +1913,7 @@ static int mtk_imgsys_vb2_request_validate(struct media_request *req)
 	imgsys_req->used = true;
 	mtk_imgsys_pipe_debug_job(pipe, imgsys_req);
 
-	{
-		int vret = vb2_request_validate(req);
-
-		pr_info("%s: vb2_request_validate=%d (buf_count=%d)\n",
-			__func__, vret, buf_count);
-		return vret;
-	}
+	return vb2_request_validate(req);
 }
 
 static void mtk_imgsys_vb2_request_queue(struct media_request *req)
@@ -1999,13 +1923,6 @@ static void mtk_imgsys_vb2_request_queue(struct media_request *req)
 					mtk_imgsys_media_req_to_imgsys_req(req);
 	struct mtk_imgsys_pipe *pipe = imgsys_req->imgsys_pipe;
 	unsigned long flag;
-
-	/* XAGA trace: did userspace queue a DIP media request? */
-	pr_info("XAGA-IMG req_queue pipe=%s singdev=%d desc=%d ctrlmeta=%p sigdevn=%p\n",
-		pipe->desc->name, is_singledev_mode(imgsys_req),
-		is_desc_mode(imgsys_req) ? 1 : 0,
-		imgsys_req->buf_map[MTK_IMGSYS_VIDEO_NODE_CTRLMETA_OUT],
-		imgsys_req->buf_map[MTK_IMGSYS_VIDEO_NODE_SIGDEV_NORM_OUT]);
 
 	spin_lock_irqsave(&pipe->pending_job_lock, flag);
 	list_add_tail(&imgsys_req->list, &pipe->pipe_job_pending_list);
@@ -2028,9 +1945,6 @@ static void mtk_imgsys_vb2_request_queue(struct media_request *req)
 int mtk_imgsys_v4l2_fh_open(struct file *filp)
 {
 	struct mtk_imgsys_user *user;
-
-	/* XAGA trace: did userspace open a DIP video node? */
-	pr_info("XAGA-IMG fh_open %s\n", current->comm);
 	struct mtk_imgsys_pipe *pipe = video_drvdata(filp);
 	//struct mtk_imgsys_video_device *node = mtk_imgsys_file_to_node(filp);
 	struct mtk_imgsys_dev *imgsys_dev = pipe->imgsys_dev;
@@ -2123,7 +2037,7 @@ static int mtk_imgsys_video_device_v4l2_register(struct mtk_imgsys_pipe *pipe,
 	node->vdev_fmt.type = node->desc->buf_type;
 	mtk_imgsys_pipe_load_default_fmt(pipe, node, &node->vdev_fmt);
 
-	/* Mainline port: 7.2's media_entity_pads_init() validates pad flags. */
+	/* 7.3: the pad flag must be valid *before* pads_init() validates it */
 	node->vdev_pad.flags = V4L2_TYPE_IS_OUTPUT(node->desc->buf_type) ?
 		MEDIA_PAD_FL_SOURCE : MEDIA_PAD_FL_SINK;
 
@@ -2141,6 +2055,7 @@ static int mtk_imgsys_video_device_v4l2_register(struct mtk_imgsys_pipe *pipe,
 	vbq->supports_requests = true;
 	vbq->buf_struct_size = sizeof(struct mtk_imgsys_dev_buffer);
 	vbq->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	vbq->min_queued_buffers = 0;
 	vbq->drv_priv = pipe;
 	vbq->lock = &node->dev_q.lock;
 
@@ -2155,22 +2070,6 @@ static int mtk_imgsys_video_device_v4l2_register(struct mtk_imgsys_pipe *pipe,
 
 	snprintf(vdev->name, sizeof(vdev->name), "%s %s", pipe->desc->name,
 		 node->desc->name);
-	/*
-	 * XAGA: the vendor kernel's media_entity.name was a 32-byte array, so
-	 * any name longer than that was stored truncated to 31 characters.  The
-	 * userspace imgsys HAL (libimgsys_v4l2.so) compares the names it reads
-	 * from the media device against compile-time constants that are
-	 * truncated the same way - e.g. it expects
-	 * "MTK-ISP-DIP-V4L2 IMGSTATO Outpu" (31 chars), not the full 32-char
-	 * "...IMGSTATO Output".  Our 7.2 kernel stores the full name
-	 * (media_entity.name is a const char * there), so the lookup for the
-	 * IMGSTATO node fails and ImageScene::Init() leaves that port's device
-	 * pointer NULL, which then faults in ImagePort::SetMonitor().
-	 * Truncate to 31 characters to restore the vendor ABI.  Names shorter
-	 * than 32 characters are unaffected.
-	 */
-	if (strlen(vdev->name) > 31)
-		vdev->name[31] = '\0';
 	vdev->entity.name = vdev->name;
 	vdev->entity.function = MEDIA_ENT_F_IO_V4L;
 	vdev->entity.ops = NULL;
@@ -2334,8 +2233,12 @@ int mtk_imgsys_pipe_v4l2_register(struct mtk_imgsys_pipe *pipe,
 		ret = -ENOMEM;
 		goto err_release_ctrl;
 	}
-	/* Mainline port: 7.2's media_entity_pads_init() rejects a pad whose flags
-	 * do not have exactly one of SINK|SOURCE, so set them before the call. */
+	/*
+	 * 7.3 API adaptation: media_entity_pads_init() now rejects pads whose
+	 * flags are not exactly one of SINK/SOURCE.  The vendor driver filled
+	 * the flags after this call, which 5.10 tolerated (it validated nothing)
+	 * but 7.3 turns into -EINVAL, failing the whole imgsys probe.
+	 */
 	for (i = 0; i < pipe->desc->total_queues; i++)
 		pipe->subdev_pads[i].flags =
 			V4L2_TYPE_IS_OUTPUT(pipe->nodes[i].desc->buf_type) ?
@@ -2616,13 +2519,10 @@ static int __maybe_unused mtk_imgsys_pm_suspend(struct device *dev)
 	struct mtk_imgsys_dev *imgsys_dev = dev_get_drvdata(dev);
 	int ret, num;
 
-	/* XAGA: must exceed CMDQ_TIMEOUT_DEFAULT (1000 ms); see
-	 * mtk_imgsys_hw_flush_pipe_jobs().
-	 */
 	ret = wait_event_timeout
 		(imgsys_dev->flushing_waitq,
 		 !(num = atomic_read(&imgsys_dev->num_composing)),
-		 msecs_to_jiffies(2500));
+		 msecs_to_jiffies(1000 / 30 * DIP_COMPOSING_MAX_NUM * 3));
 	if (!ret && num) {
 		dev_info(dev, "%s: flushing SCP job timeout, num(%d)\n",
 			__func__, num);
@@ -2782,7 +2682,7 @@ static int mtk_imgsys_probe(struct platform_device *pdev)
 			devm_kzalloc(imgsys_dev->dev, sizeof(*pdev->dev.dma_parms), GFP_KERNEL);
 	}
 	if (pdev->dev.dma_parms) {
-		/* mainline port: dma_set_max_seg_size() returns void */
+		/* 7.3: dma_set_max_seg_size() returns void */
 		dma_set_max_seg_size(imgsys_dev->dev, (unsigned int)DMA_BIT_MASK(34));
 	}
 
@@ -2910,7 +2810,7 @@ err_release_working_buf_pool:
 	return ret;
 }
 
-static void mtk_imgsys_remove(struct platform_device *pdev) /* mainline port: .remove returns void */
+static void mtk_imgsys_remove(struct platform_device *pdev)
 {
 	struct mtk_imgsys_dev *imgsys_dev = dev_get_drvdata(&pdev->dev);
 
@@ -3003,7 +2903,9 @@ static struct platform_driver mtk_imgsys_driver = {
 
 module_platform_driver(mtk_imgsys_driver);
 
+/* 7.3: dma-buf exports live in the DMA_BUF symbol namespace */
+MODULE_IMPORT_NS("DMA_BUF");
+
 MODULE_AUTHOR("Frederic Chen <frederic.chen@mediatek.com>");
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("Mediatek DIP driver");
-MODULE_IMPORT_NS("DMA_BUF");

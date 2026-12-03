@@ -8,22 +8,18 @@
  */
 
 #include <linux/device.h>
-#include <linux/vmalloc.h>
-#include <linux/hashtable.h>
-#include <linux/iommu.h>
-/* mainline port: removed linux/dma-iommu.h */
 #include <linux/freezer.h>
 #include <linux/pm_runtime.h>
 #include <linux/remoteproc.h>
+#include <linux/hashtable.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/spinlock.h>
-#include <asm/cacheflush.h>
 #include <linux/wait.h>
 #include <media/v4l2-event.h>
 #include "mtk_imgsys-dev.h"
 #include "mtk_imgsys-hw.h"
 #include "mtk-hcp.h"
-#include "mtk-hcp_isp71.h"
 #include "mtk_imgsys-sys.h"
 #include "mtk_imgsys-cmdq.h"
 #include "mtk_imgsys-module.h"
@@ -33,31 +29,6 @@
 #include <linux/remoteproc/mtk_scp.h>
 #endif
 
-/* XAGA canary: catches DMA writes that run past the imgsys working-buffer pool.
- * The tail is allocated inside the same dma_alloc_coherent block so an overrun
- * past the working area lands in memory we own instead of foreign RAM.
- */
-#define XAGA_CANARY_SIZE (256 * 1024)
-static void *xaga_canary_vaddr;
-static phys_addr_t xaga_canary_phys;
-
-void xaga_pool_check_canary(const char *where)
-{
-	u8 *p = (u8 *)xaga_canary_vaddr;
-	int i;
-
-	if (!p)
-		return;
-	for (i = 0; i < XAGA_CANARY_SIZE; i++) {
-		if (p[i] != 0xA5) {
-			pr_err("XAGA-CANARY clobbered at %s offset=0x%x phys=0x%llx val=0x%02x\n",
-			       where, i,
-			       (unsigned long long)(xaga_canary_phys + i), p[i]);
-			return;
-		}
-	}
-	pr_info("XAGA-CANARY intact (%s)\n", where);
-}
 static struct gce_timeout_work imgsys_timeout_winfo[VIDEO_MAX_FRAME];
 static int imgsys_timeout_idx;
 static struct info_list_t frm_info_list = {
@@ -160,7 +131,6 @@ int mtk_imgsys_hw_working_buf_pool_init(struct mtk_imgsys_dev *imgsys_dev)
 		dev_info(imgsys_dev->dev,
 			"memory alloc size %ld failed\n",
 			imgsys_dev->working_buf_mem_size);
-			 (unsigned long long)xaga_canary_phys, XAGA_CANARY_SIZE);
 		return -ENOMEM;
 	}
 
@@ -216,49 +186,6 @@ int mtk_imgsys_hw_working_buf_pool_init(struct mtk_imgsys_dev *imgsys_dev)
 #endif
 	working_buf_paddr = imgsys_dev->working_buf_mem_scp_daddr;
 #endif
-
-	/*
-	 * XAGA: in the configuration this port builds, neither the
-	 * MTK_CM4_SUPPORT branch nor the USE_KERNEL_ION_BUFFER branch above is
-	 * compiled, so nothing ever allocates the pool's backing memory.  Every
-	 * entry then keeps buffer.vaddr == 0 and frameparam.vaddr == 0 (the
-	 * DIP_*_SZ offsets are 0 too), which makes the singledev descriptor map
-	 * a no-op and leaves the request with nothing to submit.  Back the pool
-	 * here, on the imgsys device, so those fields become real.  Guarded so
-	 * it does nothing wherever an earlier branch already allocated.
-	 */
-	if (!imgsys_dev->working_buf_mem_vaddr) {
-		imgsys_dev->working_buf_mem_size = DIP_SUB_FRM_DATA_NUM *
-			working_buf_size + DIP_SCP_WORKINGBUF_OFFSET;
-		imgsys_dev->working_buf_mem_vaddr =
-			dma_alloc_coherent(imgsys_dev->dev,
-					   imgsys_dev->working_buf_mem_size + XAGA_CANARY_SIZE,
-					   &imgsys_dev->working_buf_mem_scp_daddr,
-					   GFP_KERNEL);
-		if (!imgsys_dev->working_buf_mem_vaddr) {
-			dev_info(imgsys_dev->dev,
-				 "XAGA: pool alloc 0x%x failed\n",
-				 imgsys_dev->working_buf_mem_size);
-			return -ENOMEM;
-		}
-		imgsys_dev->working_buf_mem_isp_daddr =
-			imgsys_dev->working_buf_mem_scp_daddr;
-		dev_info(imgsys_dev->dev,
-			 "XAGA: pool backed vaddr=0x%llx scp_daddr=0x%llx size=0x%x\n",
-			 (unsigned long long)(uintptr_t)imgsys_dev->working_buf_mem_vaddr,
-			 (unsigned long long)imgsys_dev->working_buf_mem_scp_daddr,
-			 imgsys_dev->working_buf_mem_size);
-		/* XAGA: the tail of this allocation is a canary for DMA overruns. */
-		xaga_canary_vaddr = (u8 *)imgsys_dev->working_buf_mem_vaddr +
-				    imgsys_dev->working_buf_mem_size;
-		xaga_canary_phys = imgsys_dev->working_buf_mem_scp_daddr +
-				   imgsys_dev->working_buf_mem_size;
-		memset(xaga_canary_vaddr, 0xA5, XAGA_CANARY_SIZE);
-		dev_info(imgsys_dev->dev,
-			 "XAGA: canary armed phys=0x%llx size=0x%x\n",
-			 (unsigned long long)xaga_canary_phys, XAGA_CANARY_SIZE);
-	}
-
 	dev_dbg(imgsys_dev->dev,
 		"%s: working_buf_mem: vaddr(0x%llx), scp_daddr(%pad)\n",
 		__func__,
@@ -331,7 +258,6 @@ int mtk_imgsys_hw_working_buf_pool_init(struct mtk_imgsys_dev *imgsys_dev)
 
 	return 0;
 }
-
 
 void mtk_imgsys_hw_working_buf_pool_release(struct mtk_imgsys_dev *imgsys_dev)
 {
@@ -733,23 +659,6 @@ static void imgsys_cmdq_timeout_cb_func(struct cmdq_cb_data data,
 	pipe = (struct mtk_imgsys_pipe *)frm_info_cb->pipe;
 	if (!pipe->streaming) {
 		pr_info("%s pipe already streamoff\n", __func__);
-
-		/*
-		 * XAGA: the DIP HW-event timeout only surfaces *after* the pipe
-		 * has been torn down, so the normal dump below is skipped and we
-		 * lose the register state that names the stuck DMA port.  Capture
-		 * it here for HW hangs, while the engine registers are readable.
-		 */
-		req = (struct mtk_imgsys_request *)(frm_info_cb->req);
-		if (req && req->imgsys_pipe) {
-			imgsys_dev = req->imgsys_pipe->imgsys_dev;
-			if (imgsys_dev && imgsys_dev->dump) {
-				imgsys_modules = imgsys_dev->modules;
-				imgsys_dev->dump(imgsys_dev, imgsys_modules,
-					imgsys_dev->num_mods,
-					frm_info_cb->user_info[fail_subfidx].hw_comb);
-			}
-		}
 
 		return;
 	}
@@ -1792,13 +1701,6 @@ static void imgsys_set_smvr(struct mtk_imgsys_request *req,
 	else
 		devbuf = req->buf_map[b];
 
-	/* Mainline port: a request without a control-meta/single-device buffer is
-	 * legal; default to non-SMVR instead of dereferencing NULL. */
-	if (!devbuf || !devbuf->dev_fmt) {
-		ipi->smvr_mode = false;
-		return;
-	}
-
 	switch (devbuf->dev_fmt->format) {
 	case V4L2_META_FMT_MTISP_DESC_NORM:
 	case V4L2_META_FMT_MTISP_SDNORM:
@@ -1923,142 +1825,21 @@ static void imgsys_composer_workfunc(struct work_struct *work)
 		ipi_param.frm_param.offset = (u32)(buf->frameparam.vaddr -
 			mtk_hcp_get_reserve_mem_virt(DIP_MEM_FOR_HW_ID));
 #endif
-	} else {
+	} else
 		ipi_param.frm_param.offset = (u32)(buf->frameparam.vaddr -
 			mtk_hcp_get_hwid_mem_virt(imgsys_dev->scp_pdev));
-		/* mainline: img_sw_buffer.fd is the "User Daemon access" handle.
-		 * Without it the daemon maps fd 0 and frmparam_baseva stays 0. */
-		ipi_param.frm_param.fd =
-			isp71_get_reserve_mem_fd(IMG_MEM_FOR_HW_ID);
-	}
 
-	pr_info("%s:req-fd:%d, frm.vaddr:0x%llx,hwid_virt:0x%llx, offset:0x%x, fd:%d, hwfd:%d scp:0x%llx cm12=0x%x idx=%d no=%d\n",
-		__func__,
+	dev_dbg(imgsys_dev->dev, "req-fd:%d, va:0x%llx,sva:0x%llx, offset:%d, fd:%d\n",
 		req->tstate.req_fd,
 		buf->frameparam.vaddr,
 		mtk_hcp_get_hwid_mem_virt(imgsys_dev->scp_pdev),
-		ipi_param.frm_param.offset, ipi_param.frm_param.fd,
-		isp71_get_reserve_mem_fd(IMG_MEM_FOR_HW_ID),
-		(u64)buf->frameparam.scp_daddr,
-		*(u32 *)((u8 *)buf->frameparam.vaddr + 0x2afe54),
-		0, 0);
+		ipi_param.frm_param.offset, ipi_param.frm_param.fd);
 #endif
-
-	/*
-	 * XAGA: the display collapses ~30 ms after this point, so log the
-	 * imgsys clock tree (rates prove each gate is actually running) for the
-	 * first couple of frames only, before the box goes down.
-	 */
-	{
-		static int clk_dumps;
-		int ci;
-
-		if (clk_dumps < 2) {
-			clk_dumps++;
-			for (ci = 0; ci < imgsys_dev->num_clks; ci++)
-				pr_info("XAGA-IMGCLK[%d/%d] %s rate=%lu\n", ci,
-					imgsys_dev->num_clks,
-					imgsys_dev->clks[ci].id,
-					imgsys_dev->clks[ci].clk ?
-						clk_get_rate(imgsys_dev->clks[ci].clk) : 0UL);
-		}
-	}
 
 	mutex_lock(&imgsys_dev->hw_op_lock);
 	atomic_inc(&imgsys_dev->num_composing);
 
 	req->tstate.time_ipisendStart = ktime_get_boottime_ns()/1000;
-
-	/* mainline: the kernel maps the working block cached, so flush the frame
-	 * params to DRAM before handing off to the userspace daemon (which maps
-	 * the same dma-buf and must observe the descriptor/fd writes).
-	 * dcache_clean_poc() takes an inclusive start and an *exclusive end*
-	 * address, not a length. */
-	dcache_clean_poc((unsigned long)buf->frameparam.vaddr,
-			 (unsigned long)buf->frameparam.vaddr +
-			 sizeof(struct img_ipi_frameparam));
-
-	/*
-	 * XAGA address audit: classify every address in the DMA descriptor that
-	 * is about to be handed to the engines.
-	 *
-	 * reserved[0] is overloaded in this driver - it carries a struct dma_buf *
-	 * out of mtk_imgsys_desc_fill_dmabuf() (process context) and is rewritten
-	 * as a device IOVA by mtk_imgsys_desc_iova() (workqueue).  Whichever form
-	 * is present here is what the hardware DMAs to, so anything that is not a
-	 * mapped IOVA of this domain is a silent write into memory we do not own:
-	 * the SMMU only faults on unmapped IOVAs, never on a valid mapping that
-	 * points at somebody else's buffer.
-	 *
-	 * "kernel VA" entries are the leaked pointer form; on mt6895 the IOVA
-	 * space is 34-bit (IOVA_34_EN), so 0xffff0002xxxxxxxx truncates to
-	 * 0x2xxxxxxxx (~10 GB) - inside DRAM, which is exactly how this corrupts
-	 * RAM with no trace at all.
-	 */
-	{
-		static int fp_dumps;
-		struct img_ipi_frameparam *fp = buf->frameparam.vaddr;
-		int di, dt, dp, shown = 0, bad = 0, mapped = 0, total = 0;
-		struct iommu_domain *xdom =
-			iommu_get_domain_for_dev(imgsys_dev->dev);
-
-		if (fp && fp_dumps < 8) {
-			fp_dumps++;
-			for (di = 0; di < IMG_MAX_HW_DMAS; di++) {
-				u32 tn = fp->dmas[di].fparams_tnum;
-				u32 np;
-
-				if (!tn)
-					continue;
-				if (tn > TIME_MAX)
-					tn = TIME_MAX;
-				for (dt = 0; dt < tn; dt++) {
-					struct buf_info *bi =
-						&fp->dmas[di].fparams[dt][0].bufs[0];
-
-					np = bi->buf.num_planes;
-					if (np > 8)
-						np = 8;
-					for (dp = 0; dp < np; dp++) {
-						u64 iv = (u64)bi->buf.planes[dp].reserved[0];
-						u64 pa = 0;
-						int is_bad = 0;
-						const char *cls = "mapped";
-
-						total++;
-						if (!iv) {
-							cls = "ZERO";
-							is_bad = 1;
-						} else if ((iv >> 48) == 0xffff) {
-							cls = "KERNEL-VA";
-							is_bad = 1;
-						} else {
-							pa = xdom ? (u64)iommu_iova_to_phys(
-									xdom, (dma_addr_t)iv) : 0;
-							if (!pa) {
-								cls = "UNMAPPED";
-								is_bad = 1;
-							}
-						}
-						if (!is_bad) {
-							mapped++;
-							continue;
-						}
-						bad++;
-						if (shown < 16) {
-							pr_err("XAGA-BADADDR: dma[%d] t[%d] p[%d] fd=%d val=0x%llx class=%s pa=0x%llx\n",
-							       di, dt, dp,
-							       bi->buf.planes[dp].m.dma_buf.fd,
-							       iv, cls, pa);
-							shown++;
-						}
-					}
-				}
-			}
-			pr_err("XAGA-BADADDR: req_fd=%d dom=%p total=%d mapped=%d bad=%d\n",
-			       req->tstate.req_fd, xdom, total, mapped, bad);
-		}
-	}
 
 	ret = imgsys_send(imgsys_dev->scp_pdev, HCP_DIP_FRAME_ID,
 		&ipi_param, sizeof(ipi_param),
@@ -2106,18 +1887,10 @@ static int mtk_imgsys_hw_flush_pipe_jobs(struct mtk_imgsys_pipe *pipe)
 	pipe->num_jobs = 0;
 	spin_unlock_irqrestore(&pipe->running_job_lock, flag);
 
-	/*
-	 * XAGA: wait longer than the GCE hardware-event timeout
-	 * (CMDQ_TIMEOUT_DEFAULT = 1000 ms).  The old 800 ms
-	 * (1000/30 * DIP_COMPOSING_MAX_NUM * 3) expired *before* the stuck DIP
-	 * command could time out, so this flush aborted, the stream-off then
-	 * unmapped the dma-bufs while the GCE was still running, and the
-	 * resulting IOMMU fault (pa=0) wedged the bus/display.
-	 */
 	ret = wait_event_timeout
 		(pipe->imgsys_dev->flushing_waitq,
 		 !(num = atomic_read(&pipe->imgsys_dev->num_composing)),
-		 msecs_to_jiffies(2500));
+		 msecs_to_jiffies(1000 / 30 * DIP_COMPOSING_MAX_NUM * 3));
 	if (!ret && num) {
 		dev_info(pipe->imgsys_dev->dev,
 			"%s: flushing is aborted, num(%d)\n",
@@ -2276,7 +2049,6 @@ static int mtk_imgsys_hw_connect(struct mtk_imgsys_dev *imgsys_dev)
 			return -EBUSY;
 		}
 
-
 		mtk_hcp_purge_msg(imgsys_dev->scp_pdev);
 
 		/* IMGSYS HW INIT */
@@ -2306,15 +2078,6 @@ static int mtk_imgsys_hw_connect(struct mtk_imgsys_dev *imgsys_dev)
 		}
 #endif
 		mtk_hcp_get_init_info(imgsys_dev->scp_pdev, &info);
-		/*
-		 * XAGA: do NOT override info.hw_buf_fd/size here.  The vendor
-		 * kernel hands the daemon the buffer the HAL chose
-		 * (get_first_sd_buf() above), and the vendor userspace composes
-		 * its addresses around that buffer.  Substituting a
-		 * kernel-allocated dma-heap block made the daemon map different
-		 * memory than the HAL was addressing, which is what put the DIP
-		 * path's write/move operands into unrelated DRAM.
-		 */
 		info.sec_tag = imgsys_dev->imgsys_pipe[0].init_info.sec_tag;
 		info.full_wd = imgsys_dev->imgsys_pipe[0].init_info.sensor.full_wd;
 		info.full_ht = imgsys_dev->imgsys_pipe[0].init_info.sensor.full_ht;
@@ -2373,25 +2136,9 @@ static void mtk_imgsys_hw_disconnect(struct mtk_imgsys_dev *imgsys_dev)
 	struct img_init_info info;
 	u32 user_cnt = 0;
 
-	/*
-	 * XAGA: send the deinit asynchronously.
-	 *
-	 * This used to pass wait=1, i.e. block on the userspace ACK for up to
-	 * HCP_TIMEOUT_MS.  At teardown the HAL is closing /dev/mtk_hcp, so the
-	 * ACK never comes and the path stalls:
-	 *
-	 *   mtk_hcp ... hcp_send_internal hcp id:9 ack time out !
-	 *   imgsys-cmdq worker exited / imgsys_queue_disable /
-	 *   imgsys_cmdq_streamoff
-	 *
-	 * and the box then goes unresponsive (observed: ssh times out and the
-	 * device resets) after simply force-stopping the camera app.  The
-	 * deinit notification is best-effort by nature - deliver it and move
-	 * on, do not wait for the peer that may already be gone.
-	 */
 	ret = imgsys_send(imgsys_dev->scp_pdev, HCP_IMGSYS_DEINIT_ID,
 			(void *)&info, sizeof(info),
-			0, 0);
+			0, 1);
 
 	mtk_hcp_unregister(imgsys_dev->scp_pdev, HCP_DIP_INIT_ID);
 	mtk_hcp_unregister(imgsys_dev->scp_pdev, HCP_DIP_FRAME_ID);
@@ -2472,9 +2219,6 @@ int mtk_imgsys_hw_streamon(struct mtk_imgsys_pipe *pipe)
 int mtk_imgsys_hw_streamoff(struct mtk_imgsys_pipe *pipe)
 {
 	struct mtk_imgsys_dev *imgsys_dev = pipe->imgsys_dev;
-	xaga_pool_check_canary("streamoff");
-
-	pr_info("XAGA-HB imgsys hw_streamoff enter\n");
 	struct mtk_imgsys_dma_buf_iova_get_info *iova_info, *tmp;
 	int ret;
 
@@ -2514,14 +2258,7 @@ int mtk_imgsys_hw_streamoff(struct mtk_imgsys_pipe *pipe)
 		dev_info(imgsys_dev->dev, "%s: dip_hw disconnected, stream cnt(%d)\n",
 			__func__, imgsys_dev->imgsys_stream_cnt);
 
-		/* XAGA: releasing every mapped KVA here raced the DIP's writes
-		 * (XAGA-ACCT reported put-without-get; DMA-API flagged a sync
-		 * direction mismatch).  Skip the flush so no buffer is freed
-		 * while its IOVA may still be programmed. */
-		if (0)
-			flush_fd_kva_list(imgsys_dev);
-		pr_info("XAGA: skip kva flush at streamoff (mappings kept)\n");
-
+		flush_fd_kva_list(imgsys_dev);
 
 		list_for_each_entry_safe(iova_info, tmp,
 					&pipe->iova_cache.list, list_entry) {
@@ -2556,18 +2293,6 @@ static void iova_worker(struct work_struct *work)
 
 	req = container_of(work, struct mtk_imgsys_request, iova_work);
 	req->tstate.time_iovaworkp = ktime_get_boottime_ns()/1000;
-
-	/*
-	 * XAGA diagnostic: the worker dereferences
-	 * req->working_buf->frameparam.vaddr, which we have seen as 0 (fault at
-	 * that field's own offset, 0x2afe54).  Print the request identity and the
-	 * buffer state on entry, so it is clear whether the worker is running for
-	 * a request whose hw_enqueue() has not provided a buffer yet.
-	 */
-	pr_info("XAGA-IOVA enter: req=%p working_buf=%p frameparam=0x%llx\n",
-		req, req->working_buf,
-		(unsigned long long)(req->working_buf ?
-			req->working_buf->frameparam.vaddr : ~0ULL));
 
 	IMGSYS_SYSTRACE_BEGIN("ReqFd:%d\n", req->tstate.req_fd);
 
@@ -2612,27 +2337,15 @@ void mtk_imgsys_hw_enqueue(struct mtk_imgsys_dev *imgsys_dev,
 	/* TODO: use user fd + offset */
 	buf = mtk_imgsys_hw_working_buf_alloc(req->imgsys_pipe->imgsys_dev);
 	if (!buf) {
-		/* XAGA: pr_info, not dev_dbg - a NULL allocation here is exactly the
-		 * case that leaves the request without a frameparam, and it was
-		 * invisible at default log level. */
-		pr_info("%s:%s:req(0x%llx): no free working buffer available\n",
+		dev_dbg(req->imgsys_pipe->imgsys_dev->dev,
+			"%s:%s:req(0x%llx): no free working buffer available\n",
 			__func__, req->imgsys_pipe->desc->name, req);
 		return;
 	}
 	req->working_buf = buf;
-
-	/*
-	 * XAGA diagnostic: the singledev map path dereferences
-	 * buf->frameparam.vaddr, which the worker observed as 0 (fault at
-	 * offsetof(..., frameparam.vaddr) = 0x2afe54).  Print what the freshly
-	 * allocated pool buffer actually carries, and under which mode, so we
-	 * can tell "pool never backed it" from "wrong object used".
-	 */
-	pr_info("XAGA-ENQ %s: single=%d req=%p buf=%p buffer.vaddr=0x%llx frameparam.vaddr=0x%llx\n",
-		__func__, is_singledev_mode(req), req, buf,
-		(unsigned long long)buf->buffer.vaddr,
-		(unsigned long long)buf->frameparam.vaddr);
-	{ static unsigned int xaga_ck; if ((xaga_ck++ % 100) == 0) xaga_pool_check_canary("enqueue"); }
+#ifndef USE_KERNEL_ION_BUFFER
+	buf->frameparam.vaddr = 0;
+#endif
 
 	if (is_singledev_mode(req))
 		mtk_imgsys_singledevice_ipi_params_config(req);

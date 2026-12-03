@@ -41,9 +41,6 @@ struct imgsys_dbg_engine_t {
 };
 
 void imgsys_dl_debug_dump(struct mtk_imgsys_dev *imgsys_dev, unsigned int hw_comb);
-void imgsys_debug_probe_pqdip(struct mtk_imgsys_dev *imgsys_dev, const char *tag);
-void imgsys_debug_probe_pqdip_poll(struct mtk_imgsys_dev *imgsys_dev, const char *tag,
-				   unsigned int usec, unsigned int step_us);
 void imgsys_debug_dump_routine(struct mtk_imgsys_dev *imgsys_dev,
 	const struct module_ops *imgsys_modules, int imgsys_module_num,
 	unsigned int hw_comb);

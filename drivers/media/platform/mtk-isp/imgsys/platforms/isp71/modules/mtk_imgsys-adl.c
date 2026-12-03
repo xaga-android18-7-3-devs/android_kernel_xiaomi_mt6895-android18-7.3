@@ -11,7 +11,6 @@
 // kernel header file
 #include <linux/device.h>
 #include <linux/of_address.h>
-/* mainline port: removed linux/dma-iommu.h */
 #include <linux/pm_runtime.h>
 #include <linux/remoteproc.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
@@ -29,15 +28,6 @@ static void __iomem *g_adl_b_va;
 enum imgsys_smc_control {
 	IMGSYS_ADL_SET_DOMAIN
 };
-
-/*
- * mainline port: MTK_SIP_IMGSYS_CONTROL is a vendor-only SIP function ID that
- * is not part of the upstream mtk_sip_svc.h. Define it locally so the SMC
- * call is preserved.
- */
-#ifndef MTK_SIP_IMGSYS_CONTROL
-#define MTK_SIP_IMGSYS_CONTROL		MTK_SIP_SMC_CMD(0x532)
-#endif
 
 void imgsys_adl_init(struct mtk_imgsys_dev *imgsys_dev)
 {

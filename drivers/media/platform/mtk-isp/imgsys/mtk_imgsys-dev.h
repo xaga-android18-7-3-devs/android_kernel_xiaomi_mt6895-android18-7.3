@@ -15,7 +15,28 @@
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
+#include <linux/dma-buf.h>
 #include <linux/iosys-map.h>
+
+/*
+ * 7.3 API adaptation: dma_buf_vmap()/dma_buf_vunmap() take a struct iosys_map
+ * instead of returning/accepting a bare vaddr.  Keep the vendor call sites
+ * (which store a plain void * / unsigned long kva) unchanged here.
+ */
+static inline void *imgsys_dma_buf_vmap(struct dma_buf *dmabuf)
+{
+	struct iosys_map map;
+	int ret = dma_buf_vmap(dmabuf, &map);
+
+	return ret ? ERR_PTR(ret) : map.vaddr;
+}
+
+static inline void imgsys_dma_buf_vunmap(struct dma_buf *dmabuf, void *vaddr)
+{
+	struct iosys_map map = IOSYS_MAP_INIT_VADDR(vaddr);
+
+	dma_buf_vunmap(dmabuf, &map);
+}
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
 #include <linux/remoteproc.h>
@@ -665,8 +686,6 @@ void mtk_imgsys_sd_desc_map_iova(struct mtk_imgsys_request *req);
 bool is_batch_mode(struct mtk_imgsys_request *req);
 #endif
 
-/* XAGA: map a buffer at its own physical address too (see .c) */
-
 void mtk_imgsys_put_dma_buf(struct dma_buf *dma_buf,
 				struct dma_buf_attachment *attach,
 				struct sg_table *sgt);
@@ -784,7 +803,6 @@ DECLARE_VLIST(swfrm_info_t);
 struct buf_va_info_t {
 	int buf_fd;
 	unsigned long kva;
-	struct iosys_map map; /* mainline port: dma_buf_vmap/vunmap handle */
 	void *dma_buf_putkva;
 	struct dma_buf_attachment *attach;
 	struct sg_table *sgt;

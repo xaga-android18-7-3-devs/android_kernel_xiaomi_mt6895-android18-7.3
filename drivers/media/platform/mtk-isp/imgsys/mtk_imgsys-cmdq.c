@@ -10,7 +10,6 @@
 #include <linux/vmalloc.h>
 #include <linux/soc/mediatek/mtk-cmdq-ext.h>
 #include <linux/pm_opp.h>
-#include <linux/iommu.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 #include "mtk_imgsys-engine.h"
@@ -18,9 +17,6 @@
 #include "mtk_imgsys-cmdq-ext.h"
 #include "mtk_imgsys-cmdq-plat.h"
 #include "mtk_imgsys-trace.h"
-#include "mtk_imgsys-debug.h"
-#include "mtk-hcp_isp71.h"
-#include "modules/mtk_imgsys-pqdip.h"
 #include "mtk-interconnect.h"
 #if IMGSYS_SECURE_ENABLE
 #include "cmdq-sec.h"
@@ -62,19 +58,10 @@ static u32 is_sec_task_create;
 #endif
 static struct imgsys_event_history event_hist[IMGSYS_CMDQ_SYNC_POOL_NUM];
 
-/* XAGA: devices whose IOMMU domains the packet parser consults */
-static struct device *xaga_sys_dev;
-static struct device *xaga_scp_dev;
-
 void imgsys_cmdq_init(struct mtk_imgsys_dev *imgsys_dev, const int nr_imgsys_dev)
 {
 	struct device *dev = imgsys_dev->dev;
 	u32 idx = 0;
-
-	/* XAGA: the packet parser needs the IOMMU domain to tell a mapped IOVA
-	 * from a physical address that would fault or hit another buffer. */
-	xaga_sys_dev = imgsys_dev->dev;
-	xaga_scp_dev = imgsys_dev->scp_pdev ? &imgsys_dev->scp_pdev->dev : NULL;
 
 	pr_info("%s: +, dev(0x%x), num(%d)\n", __func__, dev, nr_imgsys_dev);
 
@@ -555,20 +542,6 @@ void imgsys_cmdq_task_cb(struct cmdq_cb_data data)
 
 	cb_param = (struct mtk_imgsys_cb_param *)data.data;
 	cb_param->err = data.err;
-	/* XAGA: PQDIP_A state when the GCE reports the task (completion or HW event timeout) */
-	{
-		char ptag[48];
-
-		snprintf(ptag, sizeof(ptag), "gce-cb err%d", data.err);
-		imgsys_debug_probe_pqdip(cb_param->imgsys_dev, ptag);
-		if (data.err != 0) {
-			/* Only the module that actually ran: safe while the pipe is still streaming
-			 * (the aggregate dump walks gated modules and stalls the bus).
-			 */
-			imgsys_pqdip_debug_dump(cb_param->imgsys_dev,
-						IMGSYS_ENG_PQDIP_A);
-		}
-	}
 	cb_param->cmdqTs.tsCmdqCbStart = ktime_get_boottime_ns()/1000;
 
 	pr_debug(
@@ -989,159 +962,6 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 					pkt_ts_ofst += pkt_ts_num;
 				}
 
-				/*
-				 * XAGA: is the region the userspace PQDIP driver puts its CQ/TDR in
-				 * (the HCP reserve, CQ at +0x1E00000) actually mapped in the IMGSYS
-				 * IOMMU domain?  The vendor maps its working buffer with
-				 * dma_map_page_attrs(imgsys_dev->dev, ...); our port substitutes the
-				 * HCP reserve and takes the HCP dma address, which may not be a valid
-				 * IOVA for the engines.
-				 */
-				{
-					struct iommu_domain *xdom =
-						iommu_get_domain_for_dev(imgsys_dev->dev);
-					u64 xbase =
-						(u64)imgsys_dev->working_buf_mem_isp_daddr;
-
-					dev_info(imgsys_dev->dev,
-						 "XAGA-PQDIPMAP dom=%p isp_base=0x%llx size=0x%zx "
-						 "base_pa=0x%llx cq1e_pa=0x%llx tdr1c_pa=0x%llx\n",
-						 xdom, xbase,
-						 (size_t)imgsys_dev->working_buf_mem_size,
-						 (u64)(xdom ? iommu_iova_to_phys(xdom, xbase) : 0),
-						 (u64)(xdom ? iommu_iova_to_phys(xdom, xbase + 0x1E00000ULL) : 0),
-						 (u64)(xdom ? iommu_iova_to_phys(xdom, xbase + 0x1C00000ULL) : 0));
-					/*
-					 * XAGA: whose command stream does the engine actually
-					 * read?  The vendor PQDIP userspace driver places its
-					 * CQ/TDR at fixed offsets inside the HCP pool (CQ at
-					 * +0x1E00000, TDR at +0x1C00000 from the pool base).
-					 * If the pool IOVA is not backed by one contiguous
-					 * physical block, those offsets land in the middle of
-					 * some *other* buffer: the engine executes whatever is
-					 * there, and a garbage command stream makes it DMA to
-					 * arbitrary (still-mapped, therefore fault-free)
-					 * addresses.  Compare the bytes at both candidates.
-					 */
-					{
-						static unsigned int cqcall;
-						void *wva = imgsys_dev->working_buf_mem_vaddr;
-						void *cqa = isp71_get_reserve_mem_virt(PQDIP_MEM_C_ID);
-						void *tda = isp71_get_reserve_mem_virt(PQDIP_MEM_T_ID);
-
-						cqcall++;
-						/*
-						 * XAGA: dump at increasing milestones, not just
-						 * at stream-on, so we can see whether userspace
-						 * ever writes a command stream - and where.  The
-						 * engine fetches its CQ from inside the pool
-						 * (pool+0x1E00000 / +0x1C00000); if those stay
-						 * zero while the separate PQDIP reserves get
-						 * content, the CQ is being placed where the
-						 * engine does not look.
-						 */
-						if ((cqcall <= 2 || cqcall == 20 || cqcall == 200 ||
-						     cqcall == 2000 || (cqcall % 5000) == 0) &&
-						    imgsys_dev->working_buf_mem_size >= 0x1E00020) {
-							const u32 *p;
-
-							dev_info(imgsys_dev->dev,
-								 "XAGA-CQDUMP[%u] pool_va=%p cq_va=%p tdr_va=%p cq_dma=0x%llx tdr_dma=0x%llx pool_size=0x%x\n",
-								 cqcall,
-								 wva, cqa, tda,
-								 (u64)isp71_get_reserve_mem_dma(PQDIP_MEM_C_ID),
-								 (u64)isp71_get_reserve_mem_dma(PQDIP_MEM_T_ID),
-								 imgsys_dev->working_buf_mem_size);
-							if (wva) {
-								p = (const u32 *)((char *)wva + 0x1E00000);
-								dev_info(imgsys_dev->dev,
-									 "XAGA-CQDUMP @pool+0x1E00000: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-									 p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
-								p = (const u32 *)((char *)wva + 0x1C00000);
-								dev_info(imgsys_dev->dev,
-									 "XAGA-CQDUMP @pool+0x1C00000: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-									 p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
-							}
-							if (cqa) {
-								p = (const u32 *)cqa;
-								dev_info(imgsys_dev->dev,
-									 "XAGA-CQDUMP @realCQ: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-									 p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
-							}
-							if (tda) {
-								p = (const u32 *)tda;
-								dev_info(imgsys_dev->dev,
-									 "XAGA-CQDUMP @realTDR: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-									 p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
-							}
-						}
-					}
-					/*
-					 * The userspace PQDIP driver mmaps its CQ/TDR from the HCP
-					 * pool, not from the working buffer, and the engines read that
-					 * CQ directly.  Sweep the pool span and report which 1 MB
-					 * slots the IMGSYS domain cannot translate.
-					 */
-					/*
-					 * The userspace PQDIP driver's CQ/TDR come from the
-					 * PQDIP_MEM_C_ID / PQDIP_MEM_T_ID reserves (their sizes are
-					 * exactly 0x130000 / 0x1f0000).  The engine fetches that CQ
-					 * directly, so those two regions must translate in the IMGSYS
-					 * domain as well.
-					 */
-					{
-						const unsigned int ids[] = {
-							PQDIP_MEM_C_ID, PQDIP_MEM_T_ID,
-							IMG_MEM_FOR_HW_ID, DIP_MEM_C_ID,
-							DIP_MEM_T_ID, WPE_MEM_C_ID
-						};
-						int ii;
-
-						for (ii = 0; ii < (int)ARRAY_SIZE(ids); ii++) {
-							phys_addr_t d = isp71_get_reserve_mem_dma(ids[ii]);
-							phys_addr_t szz = isp71_get_reserve_mem_size(ids[ii]);
-
-							if (!d)
-								continue;
-							dev_info(imgsys_dev->dev,
-								 "XAGA-PQDIPRSV id=%u dma=0x%llx size=0x%llx pa=0x%llx\n",
-								 ids[ii], (u64)d, (u64)szz,
-								 (u64)(xdom ? iommu_iova_to_phys(xdom, (u64)d) : 0));
-						}
-					}
-					if (xdom) {
-						u64 lo = xbase & ~0x1FFFFFFULL;
-						u64 hi = xbase + (u64)imgsys_dev->working_buf_mem_size;
-						u64 a;
-						int holes = 0, tot = 0;
-
-						for (a = lo; a < hi; a += 0x100000ULL) {
-							u64 pa = (u64)iommu_iova_to_phys(xdom, a);
-
-							tot++;
-							if (!pa) {
-								holes++;
-								if (holes <= 24)
-									dev_info(imgsys_dev->dev,
-										 "XAGA-PQDIPMAP hole iova=0x%llx\n", a);
-							}
-						}
-						dev_info(imgsys_dev->dev,
-							 "XAGA-PQDIPMAP sweep lo=0x%llx hi=0x%llx slots=%d holes=%d\n",
-							 lo, hi, tot, holes);
-					}
-				}
-
-				/* XAGA: PQDIP_A state just before the start write enters the GCE */
-				{
-					char ptag[48];
-
-					snprintf(ptag, sizeof(ptag),
-						 "pre-flush frm%d/%d blk%d", frm_idx,
-						 frm_num, blk_idx);
-					imgsys_debug_probe_pqdip(imgsys_dev, ptag);
-				}
-
 				/* flush synchronized, block API */
 				cb_param->cmdqTs.tsFlushStart = ktime_get_boottime_ns()/1000;
 				IMGSYS_SYSTRACE_BEGIN(
@@ -1155,9 +975,6 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 
 				ret_flush = cmdq_pkt_flush_async(pkt, imgsys_cmdq_task_cb,
 								(void *)cb_param);
-				/* XAGA: the packet is in flight now - watch the done bit for 30 ms */
-				imgsys_debug_probe_pqdip_poll(imgsys_dev,
-							     "post-flush", 30000, 50);
 				IMGSYS_SYSTRACE_END();
 				if (ret_flush < 0)
 					pr_info(
@@ -1212,57 +1029,6 @@ int imgsys_cmdq_parser(struct swfrm_info_t *frm_info, struct cmdq_pkt *pkt,
 			pr_debug(
 				"%s: WRITE with addr(0x%08lx) value(0x%08x) mask(0x%08x)\n",
 				__func__, cmd->u.address, cmd->u.value, cmd->u.mask);
-			/*
-			 * XAGA: the packet is composed by userspace and the kernel writes it
-			 * verbatim.  A value that looks like a 32-bit physical address (and is
-			 * not the small-I/O register value the module blocks use) means an
-			 * engine is about to be pointed at raw RAM - the failure mode that
-			 * clobbers unrelated memory.  Dump the first writes of the frame and
-			 * flag anything in the physical-looking range.
-			 */
-			{
-				static int xaga_wr;
-				if (xaga_wr < 48) {
-					xaga_wr++;
-					pr_info("XAGA-GCEPKT w[%d] addr=0x%08lx val=0x%08x mask=0x%08x\n",
-						xaga_wr, cmd->u.address, cmd->u.value, cmd->u.mask);
-				}
-				/* Only address-shaped values matter: module registers carry
-				 * bitfields like 0x80402010 / 0xdc020b22, while a DMA base is
-				 * page (or at least 64K) aligned.  Keep both classes separate so
-				 * the log is not drowned in false positives. */
-				if ((u64)cmd->u.value >= 0x40000000ULL &&
-				    (u64)cmd->u.value < 0x100000000ULL) {
-					/*
-					 * XAGA: a page-aligned 32-bit value written to a
-					 * DMA base register is only a problem if it is not
-					 * a mapped IOVA in the domain of the engine that
-					 * consumes it.  Resolve it in both candidate
-					 * domains so the log says which of the two failure
-					 * modes this is:
-					 *   MAPPED   -> the engine DMAs into that physical
-					 *               page, i.e. somebody else's buffer
-					 *               (silent corruption, no fault);
-					 *   unmapped -> the engine's access faults and
-					 *               the pipeline stalls.
-					 */
-					struct iommu_domain *d_sys = xaga_sys_dev ?
-						iommu_get_domain_for_dev(xaga_sys_dev) : NULL;
-					struct iommu_domain *d_me = xaga_scp_dev ?
-						iommu_get_domain_for_dev(xaga_scp_dev) : NULL;
-					u64 pa_sys = d_sys ? (u64)iommu_iova_to_phys(d_sys,
-							(dma_addr_t)cmd->u.value) : 0;
-					u64 pa_me = d_me ? (u64)iommu_iova_to_phys(d_me,
-							(dma_addr_t)cmd->u.value) : 0;
-
-					pr_warn("XAGA-GCEPKT-PA! addr=0x%08lx val=0x%08x mask=0x%08x sys=%s(pa=0x%llx) scp=%s(pa=0x%llx)\n",
-						cmd->u.address, cmd->u.value, cmd->u.mask,
-						d_sys ? (pa_sys ? "MAPPED" : "unmapped") : "nodom",
-						pa_sys,
-						d_me ? (pa_me ? "MAPPED" : "unmapped") : "nodom",
-						pa_me);
-				}
-			}
 			cmdq_pkt_write(pkt, NULL, (dma_addr_t)cmd->u.address,
 					cmd->u.value, cmd->u.mask);
 			break;
@@ -1405,9 +1171,6 @@ void imgsys_cmdq_setevent(u64 u_id)
 			__func__, u_id, event_id, event_val);
 	}
 }
-
-/* camsys is a separate module and signals the DIP through this helper */
-EXPORT_SYMBOL_GPL(imgsys_cmdq_setevent);
 
 void imgsys_cmdq_clearevent(int event_id)
 {

@@ -11,7 +11,6 @@
 // kernel header file
 #include <linux/device.h>
 #include <linux/of_address.h>
-/* mainline port: removed linux/dma-iommu.h */
 #include <linux/pm_runtime.h>
 #include <linux/remoteproc.h>
 #include <dt-bindings/memory/mtk-memory-port.h>
@@ -830,27 +829,6 @@ void imgsys_traw_debug_dump(struct mtk_imgsys_dev *imgsys_dev,
 	char DbgStr[128];
 
 	pr_info("%s: +\n", __func__);
-
-	/*
-	 * XAGA: one-shot.
-	 *
-	 * This dump emits ~100 pr_info lines per call - the register sweeps
-	 * below plus one line per debug command in dump_dma/dump_cq/drzh2n/
-	 * smto.  The kernel console on this device is tty0, so on a DIP
-	 * timeout the flood blocks the console for seconds at a time and
-	 * wedges the box (observed: 419 dump lines in the final second
-	 * before a hang, with the camsys side still perfectly healthy).
-	 * Keep the first dump for diagnosis and stay quiet after that.
-	 */
-	{
-		static bool dumped;
-
-		if (dumped) {
-			pr_info("%s: already dumped, skipping\n", __func__);
-			return;
-		}
-		dumped = true;
-	}
 
 	/* ltraw */
 	if (engine & IMGSYS_ENG_LTR) {

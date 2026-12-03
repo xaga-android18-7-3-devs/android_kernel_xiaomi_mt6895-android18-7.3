@@ -9,14 +9,9 @@
 #include <linux/dma-buf.h>
 #include <linux/dma-direction.h>
 #include <linux/dma-mapping.h>
-#include <linux/hashtable.h>
-#include <linux/iommu.h>
-#include <linux/iosys-map.h>
-#include <linux/workqueue.h>
-#include <linux/slab.h>
-#include <linux/math64.h>
-#include <linux/vmalloc.h>
 #include <linux/platform_device.h>
+#include <linux/hashtable.h>
+#include <linux/vmalloc.h>
 #include <media/videobuf2-dma-contig.h>
 #include <media/v4l2-event.h>
 #include "mtk_imgsys-dev.h"
@@ -370,16 +365,7 @@ static u32 dip_mdp_fmt_get_stride(struct v4l2_pix_format_mplane *mfmt,
 }
 #else
 {
-	/* mainline port: the MDP_COLOR tables are not ported, so derive a plain
-	 * bytes-per-line stride from the format's row depth.  Without this the
-	 * video-node formats that use the MDP path get sizeimage 0 and REQBUFS
-	 * fails. */
-	u32 bpp = fmt->row_depth[plane];
-
-	if (!bpp)
-		return 0;
-
-	return ALIGN(DIV_ROUND_UP(mfmt->width * bpp, 8), 16);
+	return 0;
 }
 #endif
 
@@ -526,15 +512,8 @@ mtk_imgsys_pipe_find_fmt(struct mtk_imgsys_pipe *pipe,
 
 bool is_desc_mode(struct mtk_imgsys_request *req)
 {
-	/* Mainline port: a request that carries only video buffers (no control
-	 * meta) is legal; treat it as std mode instead of dereferencing NULL. */
-	struct mtk_imgsys_dev_buffer *meta =
-		req->buf_map[MTK_IMGSYS_VIDEO_NODE_CTRLMETA_OUT];
-
-	if (!meta || !meta->dev_fmt)
-		return 0;
-
-	return (meta->dev_fmt->format == V4L2_META_FMT_MTISP_DESC) ? 1 : 0;
+	return (req->buf_map[MTK_IMGSYS_VIDEO_NODE_CTRLMETA_OUT]->dev_fmt->format
+		== V4L2_META_FMT_MTISP_DESC) ? 1 : 0;
 }
 
 int is_singledev_mode(struct mtk_imgsys_request *req)
@@ -568,104 +547,6 @@ bool is_desc_fmt(const struct mtk_imgsys_dev_format *dev_fmt)
 
 	return !std_fmt;
 }
-/*
- * XAGA dma_buf lifetime accounting.
- *
- * The DIP path hands buffer references between a process-context stage
- * (mtk_imgsys_desc_fill_dmabuf() -> dma_buf_get()), a workqueue stage
- * (mtk_imgsys_desc_iova() -> mtk_imgsys_get_iova()) and a completion stage
- * (mtk_imgsys_iova_map_tbl_unmap() -> mtk_imgsys_put_dma_buf()).  A reference
- * dropped twice - or parked in dev_buf->iova_map_table without ever having
- * been taken - frees the buffer while the DIP is still DMAing into its IOVA.
- * That is invisible to the SMMU (the mapping stays valid) and shows up only as
- * random RAM corruption, a garbled display and a spinning CPU.  Count
- * gets/puts per buffer and shout when the books do not balance.
- *
- * Invariant: gets >= puts + (maps - unmaps).
- */
-#define XAGA_ACCT_SLOTS		256
-#define XAGA_ACCT_MAX_REPORTS	64
-
-struct xaga_acct_entry {
-	struct dma_buf *db;
-	int gets;	/* dma_buf_get() taken by this driver */
-	int puts;	/* dma_buf_put() done by this driver */
-	int maps;	/* references parked in dev_buf->iova_map_table */
-	int unmaps;	/* references drained from that table */
-};
-
-static struct xaga_acct_entry xaga_acct[XAGA_ACCT_SLOTS];
-static DEFINE_SPINLOCK(xaga_acct_lock);
-static unsigned int xaga_acct_reports;
-
-static struct xaga_acct_entry *xaga_acct_find(struct dma_buf *db)
-{
-	int i, slot = -1;
-
-	for (i = 0; i < XAGA_ACCT_SLOTS; i++) {
-		if (xaga_acct[i].db == db)
-			return &xaga_acct[i];
-		if (slot < 0 && !xaga_acct[i].db)
-			slot = i;
-	}
-	if (slot < 0)
-		return NULL;
-	xaga_acct[slot].db = db;
-	return &xaga_acct[slot];
-}
-
-static void xaga_acct_event(struct dma_buf *db, const char *tag, int kind)
-{
-	unsigned long flags;
-	struct xaga_acct_entry *e;
-	int gets = 0, puts = 0, live = 0;
-
-	if (IS_ERR_OR_NULL(db))
-		return;
-
-	spin_lock_irqsave(&xaga_acct_lock, flags);
-	e = xaga_acct_find(db);
-	if (e) {
-		switch (kind) {
-		case 0: e->gets++; break;
-		case 1: e->puts++; break;
-		case 2: e->maps++; break;
-		case 3: e->unmaps++; break;
-		}
-		gets = e->gets;
-		puts = e->puts;
-		live = e->maps - e->unmaps;
-	}
-	spin_unlock_irqrestore(&xaga_acct_lock, flags);
-
-	if (e && (puts + live) > gets && xaga_acct_reports < XAGA_ACCT_MAX_REPORTS) {
-		xaga_acct_reports++;
-		pr_err("XAGA-ACCT[%s] UNBALANCED db=%p gets=%d puts=%d parked=%d -> %d reference(s) released that were never taken (buffer may be freed while the DIP still writes to its IOVA)\n",
-		       tag, db, gets, puts, live, (puts + live) - gets);
-	}
-}
-
-static void xaga_acct_get(struct dma_buf *db, const char *tag)
-{
-	xaga_acct_event(db, tag, 0);
-}
-
-static void xaga_acct_put(struct dma_buf *db, const char *tag)
-{
-	xaga_acct_event(db, tag, 1);
-}
-
-static void xaga_acct_map(struct dma_buf *db, const char *tag)
-{
-	xaga_acct_event(db, tag, 2);
-}
-
-static void xaga_acct_unmap(struct dma_buf *db, const char *tag)
-{
-	xaga_acct_event(db, tag, 3);
-}
-
-
 static u64 mtk_imgsys_get_iova(struct dma_buf *dma_buf, s32 ionFd,
 				struct mtk_imgsys_dev *imgsys_dev,
 				struct mtk_imgsys_dev_buffer *dev_buf)
@@ -689,7 +570,6 @@ static u64 mtk_imgsys_get_iova(struct dma_buf *dma_buf, s32 ionFd,
 			cache = true;
 			dma_addr = iova_info->dma_addr;
 			dma_buf_put(dma_buf);
-			xaga_acct_put(dma_buf, "iova-cache-hit");
 			break;
 		}
 	}
@@ -742,10 +622,6 @@ static u64 mtk_imgsys_get_iova(struct dma_buf *dma_buf, s32 ionFd,
 		spin_lock(&dev_buf->iova_map_table.lock);
 		list_add_tail(&ion->list_entry, &dev_buf->iova_map_table.list);
 		spin_unlock(&dev_buf->iova_map_table.lock);
-
-		/* XAGA: also make the buffer reachable at its physical address */
-		/* the reference taken by the caller is now parked in this entry */
-		xaga_acct_map(dma_buf, "iova-map");
 	}
 
 	return dma_addr;
@@ -757,7 +633,6 @@ err_map:
 err_attach:
 	pr_info("err_attach");
 	dma_buf_put(dma_buf);
-	xaga_acct_put(dma_buf, "iova-error");
 
 	return 0;
 }
@@ -767,17 +642,14 @@ void mtk_imgsys_put_dma_buf(struct dma_buf *dma_buf,
 				struct sg_table *sgt)
 {
 	if (!IS_ERR(dma_buf)) {
-
 		dma_buf_unmap_attachment(attach, sgt,
 			DMA_BIDIRECTIONAL);
 		dma_buf_detach(dma_buf, attach);
 		dma_buf_put(dma_buf);
-		xaga_acct_unmap(dma_buf, "iova-unmap");
-		xaga_acct_put(dma_buf, "iova-unmap");
 	}
 }
 
-void *get_kva(struct mtk_imgsys_dev_buffer *buf, struct iosys_map *map)
+void *get_kva(struct mtk_imgsys_dev_buffer *buf)
 {
 	struct dma_buf *dmabuf;
 	void *vaddr;
@@ -794,16 +666,9 @@ void *get_kva(struct mtk_imgsys_dev_buffer *buf, struct iosys_map *map)
 		pr_info("dmabuf %lx", dmabuf);
 		goto ERROR_PUT;
 	}
-	xaga_acct_get(dmabuf, "kva");
 
 	dma_buf_begin_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
-	if (dma_buf_vmap(dmabuf, map)) { /* mainline port: iosys_map */
-		dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
-		dma_buf_put(dmabuf);
-		pr_info("%s: dma_buf_vmap fail", __func__);
-		return NULL;
-	}
-	vaddr = map->vaddr;
+	vaddr = imgsys_dma_buf_vmap(dmabuf);
 	desc = (struct header_desc *)vaddr;
 
 	if (IS_ERR(vaddr))
@@ -820,7 +685,6 @@ ERROR:
 	pr_info("%s:8", __func__);
 ERROR_PUT:
 	dma_buf_put(dmabuf);
-	xaga_acct_put(dmabuf, "kva-error");
 	pr_info("%s:9", __func__);
 
 	return NULL;
@@ -832,13 +696,12 @@ static void put_kva(struct buf_va_info_t *buf_va_info)
 
 	dmabuf = buf_va_info->dma_buf_putkva;
 	if (!IS_ERR(dmabuf)) {
-		dma_buf_vunmap(dmabuf, &buf_va_info->map);
+		imgsys_dma_buf_vunmap(dmabuf, (void *)buf_va_info->kva);
 		dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
 		dma_buf_unmap_attachment(buf_va_info->attach, buf_va_info->sgt,
 			DMA_BIDIRECTIONAL);
 		dma_buf_detach(dmabuf, buf_va_info->attach);
 		dma_buf_put(dmabuf);
-		xaga_acct_put(dmabuf, "put_kva");
 	}
 }
 
@@ -895,14 +758,6 @@ static void mtk_imgsys_desc_fill_dmabuf(struct mtk_imgsys_pipe *pipe,
 	struct v4l2_ext_plane *plane;
 
 	for (i = 0; i < FRAME_BUF_MAX; i++) {
-		/* XAGA: num_planes comes from the userspace-shared descriptor; planes[] is only
-		 * IMGBUF_MAX_PLANES (3) long, so clamp it or the loop walks past the array and
-		 * treats neighbouring descriptor words as fds/pointers. */
-		if (fparams->bufs[i].buf.num_planes > IMGBUF_MAX_PLANES) {
-			pr_warn("%s: bufs[%d] num_planes=%u > %d, clamping\n", __func__, i,
-				fparams->bufs[i].buf.num_planes, IMGBUF_MAX_PLANES);
-			fparams->bufs[i].buf.num_planes = IMGBUF_MAX_PLANES;
-		}
 		for (j = 0; j < fparams->bufs[i].buf.num_planes; j++) {
 			plane = &fparams->bufs[i].buf.planes[j];
 			if (plane->m.dma_buf.fd == 0)
@@ -919,22 +774,8 @@ static void mtk_imgsys_desc_fill_dmabuf(struct mtk_imgsys_pipe *pipe,
 
 			plane->reserved[0] = (u64)dbuf;
 			plane->reserved[1] = (u64)dbuf->size;
-			xaga_acct_get(dbuf, "fill");
-			if (isMENode) {
+			if (isMENode)
 				dma_buf_put(dbuf);
-				xaga_acct_put(dbuf, "fill-ME");
-				/*
-				 * XAGA: for the ME node the reference is dropped
-				 * here, so reserved[0] is a BORROWED pointer from
-				 * now on.  Anything that later feeds it to
-				 * mtk_imgsys_get_iova() (which consumes exactly one
-				 * reference on every path) over-puts it and frees
-				 * the buffer while the engines still DMA into it.
-				 */
-				dev_dbg(dev,
-					"%s: ME node fd=%d dbuf=%p reference released (borrowed)\n",
-					__func__, plane->m.dma_buf.fd, dbuf);
-			}
 			dev_dbg(dev,
 				"%s - bufs[%d].buf.planes[%d]: fd(%d), dmabuf(%llx)\n",
 				__func__, i, j,
@@ -949,7 +790,6 @@ static void mtk_imgsys_kva_cache(struct mtk_imgsys_dev_buffer *dev_buf)
 	struct list_head *ptr = NULL;
 	bool find = false;
 	struct buf_va_info_t *buf_va_info;
-	struct iosys_map kva_map; /* mainline port: dma_buf_vmap/vunmap handle */
 
 	mutex_lock(&(fd_kva_info_list.mymutex));
 	list_for_each(ptr, &(fd_kva_info_list.mylist)) {
@@ -969,7 +809,7 @@ static void mtk_imgsys_kva_cache(struct mtk_imgsys_dev_buffer *dev_buf)
 				dev_buf->va_daddr[0]);
 	} else {
 		mutex_unlock(&(fd_kva_info_list.mymutex));
-		dev_buf->va_daddr[0] = (u64)get_kva(dev_buf, &kva_map);
+		dev_buf->va_daddr[0] = (u64)get_kva(dev_buf);
 
 		buf_va_info = (struct buf_va_info_t *)
 			vzalloc(sizeof(vlist_type(struct buf_va_info_t)));
@@ -980,7 +820,6 @@ static void mtk_imgsys_kva_cache(struct mtk_imgsys_dev_buffer *dev_buf)
 		}
 		buf_va_info->buf_fd = dev_buf->vbb.vb2_buf.planes[0].m.fd;
 		buf_va_info->kva = dev_buf->va_daddr[0];
-		buf_va_info->map = kva_map;
 		buf_va_info->dma_buf_putkva = (void *)dev_buf->dma_buf_putkva;
 
 		mutex_lock(&(fd_kva_info_list.mymutex));
@@ -997,120 +836,6 @@ static void mtk_imgsys_kva_cache(struct mtk_imgsys_dev_buffer *dev_buf)
 	}
 }
 
-/*
- * XAGA-PROBE: sample the content of an ISP output buffer a few seconds after
- * it was handed to the driver, so we can tell whether the DMA engines actually
- * wrote pixels into the buffer userspace receives.  The dma_buf reference is
- * taken here (process context, valid fd table) and dropped in the work item.
- */
-struct xaga_probe_work {
-	struct delayed_work dwork;
-	struct dma_buf *db;
-	const char *tag;
-	int fd;
-};
-
-static void xaga_probe_fn(struct work_struct *work)
-{
-	struct xaga_probe_work *p = container_of(to_delayed_work(work),
-					struct xaga_probe_work, dwork);
-	struct iosys_map map;
-	unsigned int i, n, nz = 0, zero = 0;
-	u8 mn = 0xff, mx = 0;
-	u64 sum = 0;
-	u8 *v;
-
-	n = (unsigned int)min_t(u64, (u64)p->db->size, 8ull << 20);
-	if (dma_buf_begin_cpu_access(p->db, DMA_FROM_DEVICE) == 0) {
-		if (dma_buf_vmap(p->db, &map) == 0) {
-			v = map.vaddr;
-			for (i = 0; i < n; i++) {
-				u8 b = v[i];
-
-				if (!b) {
-					zero++;
-					continue;
-				}
-				nz++;
-				sum += b;
-				if (b < mn)
-					mn = b;
-				if (b > mx)
-					mx = b;
-			}
-			pr_info("XAGA-PROBE[%s] fd=%d size=%llu scanned=%u nz=%u zero=%u min=%u max=%u avg=%llu head=%02x%02x%02x%02x %02x%02x%02x%02x\n",
-				p->tag, p->fd, (u64)p->db->size, n, nz, zero,
-				mn, mx, nz ? div_u64(sum, nz) : 0,
-				v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
-			dma_buf_vunmap(p->db, &map);
-		} else {
-			pr_info("XAGA-PROBE[%s] fd=%d vmap BUSY\n", p->tag, p->fd);
-		}
-		dma_buf_end_cpu_access(p->db, DMA_FROM_DEVICE);
-	} else {
-		pr_info("XAGA-PROBE[%s] fd=%d begin_cpu_access failed\n",
-			p->tag, p->fd);
-	}
-	dma_buf_put(p->db);
-	kfree(p);
-}
-
-static DEFINE_SPINLOCK(xaga_probe_lock);
-static int xaga_probe_fds[64];
-static int xaga_probe_nfd;
-static int xaga_probe_total;
-
-static void __maybe_unused xaga_probe_take(int fd, const char *tag)
-{
-	struct xaga_probe_work *p;
-	struct dma_buf *db;
-	unsigned long flags;
-	int k, dup = 0;
-
-	if (fd <= 0 || xaga_probe_total >= 16)
-		return;
-
-	spin_lock_irqsave(&xaga_probe_lock, flags);
-	for (k = 0; k < xaga_probe_nfd; k++) {
-		if (xaga_probe_fds[k] == fd) {
-			dup = 1;
-			break;
-		}
-	}
-	if (!dup) {
-		if (xaga_probe_nfd >= 64) {
-			spin_unlock_irqrestore(&xaga_probe_lock, flags);
-			return;
-		}
-		xaga_probe_fds[xaga_probe_nfd++] = fd;
-		xaga_probe_total++;
-	}
-	spin_unlock_irqrestore(&xaga_probe_lock, flags);
-	if (dup)
-		return;
-
-	db = dma_buf_get(fd);
-	if (IS_ERR_OR_NULL(db)) {
-		pr_info("XAGA-PROBE[%s] fd=%d get failed\n", tag, fd);
-		return;
-	}
-	if (db->size < (256u << 10)) {
-		dma_buf_put(db);
-		return;
-	}
-	p = kzalloc(sizeof(*p), GFP_KERNEL);
-	if (!p) {
-		dma_buf_put(db);
-		return;
-	}
-	p->db = db;
-	p->tag = tag;
-	p->fd = fd;
-	INIT_DELAYED_WORK(&p->dwork, xaga_probe_fn);
-	schedule_delayed_work(&p->dwork, msecs_to_jiffies(5000));
-	pr_info("XAGA-PROBE[%s] armed fd=%d size=%llu\n", tag, fd, (u64)db->size);
-}
-
 static void mtk_imgsys_desc_iova(struct mtk_imgsys_pipe *pipe,
 				struct frameparams *fparams,
 				struct mtk_imgsys_dev_buffer *dev_buf)
@@ -1121,46 +846,15 @@ static void mtk_imgsys_desc_iova(struct mtk_imgsys_pipe *pipe,
 
 	IMGSYS_SYSTRACE_BEGIN("%s\n", __func__);
 
-	dev_dbg(dev, "%s: enter fparams=%p FRAME_BUF_MAX=%d\n",
-		__func__, fparams, FRAME_BUF_MAX);
 	for (i = 0; i < FRAME_BUF_MAX; i++) {
-		if (fparams->bufs[i].buf.num_planes > IMGBUF_MAX_PLANES) {
-			pr_warn("%s: bufs[%d] num_planes=%u > %d, clamping\n", __func__, i,
-				fparams->bufs[i].buf.num_planes, IMGBUF_MAX_PLANES);
-			fparams->bufs[i].buf.num_planes = IMGBUF_MAX_PLANES;
-		}
 		for (j = 0; j < fparams->bufs[i].buf.num_planes; j++) {
 			if (fparams->bufs[i].buf.planes[j].m.dma_buf.fd == 0)
 				continue;
 
-			/*
-			 * XAGA: this function runs from iova_worker(), i.e. a
-			 * workqueue kernel thread.  A workqueue has no user fd
-			 * table (current->files == NULL), so dma_buf_get(fd) here
-			 * returns -EBADF for *every* fd, always - every DIP plane
-			 * then kept a bogus descriptor address, the ME/DIP job
-			 * never completed and GCE timed out on SW event 514
-			 * (imgsys_cmdq_task_cb "SW event timeout"), which the
-			 * vendor HAL turns into an unrecoverable ImgStream error
-			 * and a HAL restart.
-			 *
-			 * The fd must be resolved where the fd is still valid, in
-			 * the enqueue/ioctl path: mtk_imgsys_desc_fill_dmabuf()
-			 * already did dma_buf_get() there and cached the owned
-			 * struct dma_buf * in reserved[0].  Consume that pointer
-			 * (do NOT look the fd up again) and hand it to
-			 * get_iova(), which takes over the reference - it consumes
-			 * exactly one reference on every path (dma_buf_put() on a
-			 * cache hit, otherwise it is kept in the iova cache).
-			 * This mirrors the downstream driver.
-			 */
-			dmabuf = (struct dma_buf *)(uintptr_t)
-				fparams->bufs[i].buf.planes[j].reserved[0];
+			dmabuf = (struct dma_buf *)fparams->bufs[i].buf.planes[j].reserved[0];
 			if (IS_ERR_OR_NULL(dmabuf)) {
-				pr_info("%s: no cached dmabuf, fd=%d reserved[0]=0x%llx\n",
-					__func__,
-					fparams->bufs[i].buf.planes[j].m.dma_buf.fd,
-					fparams->bufs[i].buf.planes[j].reserved[0]);
+				pr_info("%s bad dmabuf(0x%llx)", __func__,
+									dmabuf);
 				continue;
 			}
 			fparams->bufs[i].buf.planes[j].reserved[0] =
@@ -1199,13 +893,8 @@ static void mtk_imgsys_desc_fill_ipi_param(struct mtk_imgsys_pipe *pipe,
 		} else
 			dev_buf->va_daddr[0] = req->buf_va_daddr +
 			dev_buf->dataofst;
-	} else if (!dev_buf->va_daddr[0]) {
-		/* mainline port: MMAP buffers never go through the dmabuf kva
-		 * cache and their buf_prepare is not run for request buffers, so
-		 * take the kernel VA here. */
-		dev_buf->va_daddr[0] =
-			(u64)vb2_plane_vaddr(&dev_buf->vbb.vb2_buf, 0);
 	}
+	/* TODO:  MMAP imgbuffer path vaddr = 0 */
 
 	dev_dbg(dev,
 		"%s : scp_daddr(0x%llx),isp_daddr(0x%llx),va_daddr(0x%llx)\n",
@@ -1216,10 +905,7 @@ static void mtk_imgsys_desc_fill_ipi_param(struct mtk_imgsys_pipe *pipe,
 
 	/*getKVA*/
 	if (!dev_buf->va_daddr[0]) {
-		pr_info("%s:%s fail!! desc_dma is NULL (mem=%d vaddr=0x%llx) !",
-			__func__, pipe->desc->name,
-			dev_buf->vbb.vb2_buf.memory,
-			(u64)vb2_plane_vaddr(&dev_buf->vbb.vb2_buf, 0));
+		pr_info("%s fail!! desc_dma is NULL !", __func__);
 		return;
 	}
 	//init map table list for each devbuf
@@ -1474,15 +1160,6 @@ void mtk_imgsys_desc_map_iova(struct mtk_imgsys_request *req)
 		if (!buf_dma)
 			continue;
 
-		/* XAGA: identify which request DMA slot carries a zero IOVA -
-		 * a zero here makes the DIP read from IOVA 0 (IOMMU fault on
-		 * LARB10 port16) and stall the whole pipeline. */
-		pr_info("%s: buf[%d] %s fmt=0x%x isp=0x%llx va=0x%llx scp=0x%llx ofst=0x%x\n",
-			__func__, i, pipe->desc->name,
-			buf_dma->dev_fmt ? buf_dma->dev_fmt->format : 0,
-			(u64)buf_dma->isp_daddr[0], (u64)buf_dma->va_daddr[0],
-			(u64)buf_dma->scp_daddr[0], buf_dma->dataofst);
-
 		if (!buf_dma->va_daddr[0]) {
 			pr_info("%s fail!! desc_dma is NULL !", __func__);
 			return;
@@ -1545,52 +1222,6 @@ void mtk_imgsys_sd_desc_map_iova(struct mtk_imgsys_request *req)
 		desc_sd_norm =
 			(struct singlenode_desc_norm *)buf_sd->va_daddr[0];
 		break;
-	}
-
-	/*
-	 * XAGA diagnostic: dump the descriptor the HAL queued before walking it.
-	 * The first dwords hold offsets/sizes, and a bogus value used as an
-	 * address is what produced the iova_worker oops (fault at 0x2afe54).
-	 * Read-only: no behaviour change.
-	 */
-	{
-		u32 *dw = (u32 *)buf_sd->va_daddr[0];
-
-		pr_info("XAGA-SDDESC fmt=0x%x va=0x%llx dip_param=%p sd=%d dw=%08x %08x %08x %08x %08x %08x %08x %08x\n",
-			buf_sd->dev_fmt->format,
-			(unsigned long long)buf_sd->va_daddr[0],
-			dip_param, desc_sd ? 1 : 0,
-			dw[0], dw[1], dw[2], dw[3],
-			dw[4], dw[5], dw[6], dw[7]);
-	}
-
-	/*
-	 * XAGA: the reference reports tuning_tnum/ctrl_tnum of 1/1, 4/4, 8/8 and
-	 * 12/12 across a session (from its XAGA-DIPMETA print).  Read the same
-	 * two fields out of the norm descriptor here so the two kernels can be
-	 * compared like for like.
-	 */
-	if (desc_sd_norm)
-		pr_info("XAGA-DIPMETA fmt=0x%x va=0x%llx tuning_tnum=%u ctrl_tnum=%u\n",
-			buf_sd->dev_fmt->format,
-			(unsigned long long)buf_sd->va_daddr[0],
-			desc_sd_norm->tuning_meta.fparams_tnum,
-			desc_sd_norm->ctrl_meta.fparams_tnum);
-
-	/*
-	 * XAGA: the singledev map writes the built descriptors into the request's
-	 * frame-param (dip_param = req->working_buf->frameparam.vaddr).  When that
-	 * buffer is not backed (vaddr == 0 - the configuration this port builds
-	 * does not allocate kernel-owned working-buffer memory), every
-	 * &dip_param->... below is a NULL + deep-offset dereference and the
-	 * workqueue oopses (fault seen at 0x2afe54, inside the 2.86 MB
-	 * img_ipi_frameparam).  The vendor never reaches this path without an
-	 * allocated working buffer, so skip it loudly rather than crash.
-	 */
-	if (!dip_param) {
-		pr_info("XAGA-SDDESC %s: no working frameparam (vaddr=0), skipping desc map\n",
-			__func__);
-		return;
 	}
 
 	for (i = 0; i < IMG_MAX_HW_DMAS; i++) {
@@ -1796,14 +1427,6 @@ void mtk_imgsys_std_ipi_params_config(struct mtk_imgsys_request *req)
 			&dip_param->ctrl_meta,
 			buf_ctrlmeta);
 
-		pr_info("%s: ctrl_meta fd=%d va=0x%llx off_ctrlmeta=%ld cm12=0x%x cm16=0x%x cm36=0x%x\n",
-			__func__,
-			dip_param->ctrl_meta.fparams[0][0].bufs[0].buf.planes[0].m.dma_buf.fd,
-			buf_ctrlmeta->va_daddr[0],
-			(long)((u8 *)&dip_param->ctrl_meta - (u8 *)dip_param),
-			*(u32 *)((u8 *)&dip_param->ctrl_meta + 12),
-			*(u32 *)((u8 *)&dip_param->ctrl_meta + 16),
-			*(u32 *)((u8 *)&dip_param->ctrl_meta + 36));
 	}
 	for (i = 0; i < pipe->desc->total_queues; i++) {
 		if ((i == MTK_IMGSYS_VIDEO_NODE_TUNING_OUT) ||

@@ -7,14 +7,10 @@
  */
 
 #include <linux/device.h>
-#include <linux/module.h>
 #include <linux/of_address.h>
-/* mainline port: removed linux/dma-iommu.h */
 #include <linux/pm_runtime.h>
 #include <linux/remoteproc.h>
 #include "mtk_imgsys-engine.h"
-#include <linux/delay.h>
-#include <linux/sched/clock.h>
 #include "mtk_imgsys-debug.h"
 #include "smi.h"
 
@@ -279,114 +275,6 @@ void imgsys_main_uninit(struct mtk_imgsys_dev *imgsys_dev)
 	pr_debug("%s: -.\n", __func__);
 }
 
-/*
- * XAGA: the register dump of a timed-out job is not safe to run by default.
- *
- * It fires from the CMDQ timeout callback, when the pipeline may already have
- * streamed off, so the modules it walks can be clock- and power-gated.  The
- * very first register read then stalls on the interconnect and the whole box
- * stops - no lockup backtrace, no further printk.  Observed twice: the log
- * ends exactly on the "imgsys_module_num: 7" line printed just before the
- * per-module dumps are called, with the imgsys CMDQ dump still completing
- * normally right before it.
- *
- * Keep the dump available for bring-up, but make it opt-in.
- */
-bool imgsys_dump_on_timeout;
-module_param(imgsys_dump_on_timeout, bool, 0644);
-MODULE_PARM_DESC(imgsys_dump_on_timeout,
-	"dump imgsys registers when a job times out (default off: the blocks may be powered down and the register sweep hangs the bus)");
-EXPORT_SYMBOL_GPL(imgsys_dump_on_timeout);
-
-/*
- * XAGA: targeted completion probe.
- *
- * The full dump below must stay opt-in (walking gated modules stalls the bus).  This reads
- * ONLY PQDIP_A, and only from points where a job is live - right before the packet is
- * flushed and in the GCE callback - so the block is guaranteed powered.  It answers what
- * the CMDQ dump cannot: is the frame-done status bit in PQDIP_A+0x04 already set BEFORE the
- * start write (a stale bit, which makes the packet poll pass instantly and the WFE then
- * wait forever), or does it appear only after the start (engine ran, so the missing piece is
- * the GCE event line)?
- */
-static void __iomem *pqdip_a_probe_base;
-
-/*
- * XAGA: catch a transient PQDIP completion.
- *
- * The GCE waits for event 179 with a WFE whose result is a single edge; if the engine
- * finished before the GCE reached the wait, the pulse is gone and the WFE times out even
- * though the frame was processed.  Polling the INT1 status bit (+0x04) tightly right after
- * the start write tells the two cases apart: a transition 0 -> 2 -> 0 means "completed, the
- * event was missed"; a constant 0 means the engine really stalled.
- */
-void imgsys_debug_probe_pqdip_poll(struct mtk_imgsys_dev *imgsys_dev, const char *tag,
-				   unsigned int usec, unsigned int step_us)
-{
-	u32 first, prev, now;
-	unsigned int i, n;
-	unsigned long t0, t1;
-
-	if (!pqdip_a_probe_base)
-		pqdip_a_probe_base = of_iomap(imgsys_dev->dev->of_node,
-					      REG_MAP_E_PQDIP_A);
-	if (!pqdip_a_probe_base)
-		return;
-
-	n = step_us ? (usec / step_us) : 1;
-	first = prev = ioread32(pqdip_a_probe_base + 0x04);
-	t0 = local_clock();
-	for (i = 0; i < n; i++) {
-		udelay(step_us);
-		now = ioread32(pqdip_a_probe_base + 0x04);
-		if (now != prev) {
-			t1 = local_clock();
-			dev_info(imgsys_dev->dev,
-				 "XAGA-PQDIPPOLL[%s] +04 %08x -> %08x at %u us after start\n",
-				 tag, prev, now,
-				 (unsigned int)((t1 - t0) / 1000));
-			prev = now;
-		}
-	}
-	dev_info(imgsys_dev->dev,
-		 "XAGA-PQDIPPOLL[%s] +04 first=%08x last=%08x (%u samples / %u us)\n",
-		 tag, first, prev, n, usec);
-}
-EXPORT_SYMBOL_GPL(imgsys_debug_probe_pqdip_poll);
-
-void imgsys_debug_probe_pqdip(struct mtk_imgsys_dev *imgsys_dev, const char *tag)
-{
-	if (!pqdip_a_probe_base)
-		pqdip_a_probe_base = of_iomap(imgsys_dev->dev->of_node,
-					      REG_MAP_E_PQDIP_A);
-	if (!pqdip_a_probe_base) {
-		dev_info(imgsys_dev->dev,
-			 "XAGA-PQDIP[%s] no register mapping\n", tag);
-		return;
-	}
-	/* the WPEPQ direct-link mux lives in the WPE block (vendor debug reads it the same way) */
-	if (!wpedip1RegBA)
-		wpedip1RegBA = of_iomap(imgsys_dev->dev->of_node,
-					REG_MAP_E_WPE1_DIP1);
-	dev_info(imgsys_dev->dev,
-		 "XAGA-PQDIPMUX[%s] WPE1_DIP1_A8=0x%08x DIP_TOP_A8=0x%08x TOP+mux?=0x%08x\n",
-		 tag, wpedip1RegBA ? ioread32(wpedip1RegBA + 0xA8) : 0xdeadbeef,
-		 dipRegBA ? ioread32(dipRegBA + 0xA8) : 0xdeadbeef,
-		 imgsysmainRegBA ? ioread32(imgsysmainRegBA + 0xA8) : 0xdeadbeef);
-	dev_info(imgsys_dev->dev,
-		 "XAGA-PQDIP[%s] +00=0x%08x +04=0x%08x +08=0x%08x +10=0x%08x +50=0x%08x +68=0x%08x CQ200=0x%08x CQ204=0x%08x CQ208=0x%08x\n",
-		 tag, ioread32(pqdip_a_probe_base + 0x00),
-		 ioread32(pqdip_a_probe_base + 0x04),
-		 ioread32(pqdip_a_probe_base + 0x08),
-		 ioread32(pqdip_a_probe_base + 0x10),
-		 ioread32(pqdip_a_probe_base + 0x50),
-		 ioread32(pqdip_a_probe_base + 0x68),
-		 ioread32(pqdip_a_probe_base + 0x200),
-		 ioread32(pqdip_a_probe_base + 0x204),
-		 ioread32(pqdip_a_probe_base + 0x208));
-}
-EXPORT_SYMBOL_GPL(imgsys_debug_probe_pqdip);
-
 void imgsys_debug_dump_routine(struct mtk_imgsys_dev *imgsys_dev,
 	const struct module_ops *imgsys_modules,
 	int imgsys_module_num, unsigned int hw_comb)
@@ -398,13 +286,6 @@ void imgsys_debug_dump_routine(struct mtk_imgsys_dev *imgsys_dev,
 	dev_info(imgsys_dev->dev,
 			"%s: hw comb set: 0x%lx\n",
 			__func__, hw_comb);
-
-	if (!imgsys_dump_on_timeout) {
-		dev_info(imgsys_dev->dev,
-			 "%s: register dump skipped (set imgsys_dump_on_timeout=1 to enable)\n",
-			 __func__);
-		return;
-	}
 
 	imgsys_dl_debug_dump(imgsys_dev, hw_comb);
 

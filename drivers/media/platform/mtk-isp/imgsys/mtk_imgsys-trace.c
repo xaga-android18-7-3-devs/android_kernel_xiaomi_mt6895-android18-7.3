@@ -7,21 +7,13 @@
  */
 
 #include "mtk_imgsys-trace.h"
-#include <linux/trace_printk.h>
 
 int imgsys_ftrace_en;
 module_param(imgsys_ftrace_en, int, 0644);
 
 static noinline int tracing_mark_write(const char *buf)
 {
-	/* mainline port: trace_puts() only exists with CONFIG_TRACING; keep
-	 * the systrace string assembly and drop the ftrace sink otherwise.
-	 */
-#ifdef CONFIG_TRACING
 	trace_puts(buf);
-#else
-	(void)buf;
-#endif
 	return 0;
 }
 
