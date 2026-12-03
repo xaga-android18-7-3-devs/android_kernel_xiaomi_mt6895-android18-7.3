@@ -656,7 +656,19 @@ static const struct mtk_imgsys_video_device_desc traw_setting[] = {
 	},
 	{
 		.id = MTK_IMGSYS_VIDEO_NODE_ID_IMGSTATO_CAPTURE,
-		.name = "IMGSTATO Output",
+		/*
+		 * "Outpu", not "Output": this name is truncated downstream.
+		 * The vdev name is "MTK-ISP-DIP-V4L2 " + name, i.e. exactly
+		 * 32 characters for IMGSTATO, and vendor 5.10 sizes
+		 * struct video_device.name at 32, so snprintf() kept only 31
+		 * and dropped the final 't'.  On 7.3 that array is 64 bytes,
+		 * so the 't' now survives -- but the closed source HAL has
+		 * the truncated string compiled in ("MTK-ISP-DIP-V4L2
+		 * IMGSTATO Outpu") and looks the entity up by that name, so
+		 * MediaDevice::GetEntity() misses and ImagePort::Init()
+		 * leaves its node NULL.  Keep the vendor spelling.
+		 */
+		.name = "IMGSTATO Outpu",
 		.cap = V4L2_CAP_VIDEO_CAPTURE_MPLANE | V4L2_CAP_STREAMING,
 		.buf_type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
 		.smem_alloc = 0,
