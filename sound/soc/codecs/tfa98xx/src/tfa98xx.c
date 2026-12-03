@@ -32,21 +32,8 @@
 #include "tfa_dsp_fw.h"
 #include <mtk-sp-spk-amp.h>
 
-/*
- * On downstream these forward to the MTK ADSP via audio_ipi; when the ADSP is
- * absent or in standby mtk-dsp-common.c returns -1 and playback proceeds with
- * the on-amp CoolDSP only. Replicate that behaviour without the ADSP stack.
- */
-static int mtk_spk_send_ipi_buf_to_dsp(void *data_buffer, uint32_t data_size)
-{
-return -1;
-}
-
-static int mtk_spk_recv_ipi_buf_from_dsp(int8_t *buffer, int16_t size,
- uint32_t *buf_len)
-{
-return -1;
-}
+extern int mtk_spk_send_ipi_buf_to_dsp(void *data_buffer, uint32_t data_size);
+extern int mtk_spk_recv_ipi_buf_from_dsp(int8_t *buffer,int16_t size,uint32_t *buf_len);
 
 #undef pr_info
 #undef pr_err
