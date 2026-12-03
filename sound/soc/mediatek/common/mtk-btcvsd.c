@@ -9,6 +9,8 @@
 #include <linux/module.h>
 #include <linux/of_address.h>
 #include <linux/sched/clock.h>
+#include <linux/irq.h>
+#include <linux/interrupt.h>
 
 #include <sound/soc.h>
 
@@ -1297,15 +1299,38 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 	if (irq_id <= 0)
 		return irq_id < 0 ? irq_id : -ENXIO;
 
-	ret = devm_request_irq(dev, irq_id, mtk_btcvsd_snd_irq_handler,
-			       IRQF_TRIGGER_LOW, "BTCVSD_ISR_Handle",
-			       (void *)btcvsd);
+	/*
+	 * The trigger type must be one the interrupt controller can program.
+	 * GIC SPIs only accept IRQ_TYPE_LEVEL_HIGH or IRQ_TYPE_EDGE_RISING;
+	 * requesting IRQF_TRIGGER_LOW (as the 5.10 vendor driver did) makes
+	 * __irq_set_trigger() -> gic_set_type() fail with -EINVAL, so this
+	 * probe never succeeded.  That used to be harmless because 5.10's ASoC
+	 * silently ignored a missing platform component, but 7.3's
+	 * soc_dai_link_sanity_check() defers the whole card while the BTCVSD
+	 * component is missing, which kept the sound card from registering at
+	 * all.  Take the type from the DT like the rest of the vendor stack.
+	 *
+	 * Keep the line masked until a SCO stream actually starts: the CVSD
+	 * block is unclocked here and a level-high line must not be armed yet.
+	 * mtk_btcvsd_snd_set_state() unmasks it through irq_disabled.
+	 */
+	{
+		unsigned int trig = irq_get_trigger_type(irq_id);
+
+		if (trig != IRQ_TYPE_LEVEL_HIGH && trig != IRQ_TYPE_EDGE_RISING)
+			trig = IRQ_TYPE_LEVEL_HIGH;
+
+		ret = devm_request_irq(dev, irq_id, mtk_btcvsd_snd_irq_handler,
+				       trig | IRQF_NO_AUTOEN,
+				       "BTCVSD_ISR_Handle", (void *)btcvsd);
+	}
 	if (ret) {
 		dev_err(dev, "could not request_irq for BTCVSD_ISR_Handle\n");
 		return ret;
 	}
 
 	btcvsd->irq_id = irq_id;
+	btcvsd->irq_disabled = 1;
 
 	/* iomap */
 	btcvsd->bt_pkv_base = of_iomap(dev->of_node, 0);

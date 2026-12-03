@@ -1492,7 +1492,6 @@ static int mt6895_mt6368_dev_probe(struct platform_device *pdev)
 {
 	struct snd_soc_card *card = &mt6895_mt6368_soc_card;
 	struct device_node *platform_node, *spk_node;
-	struct device_node *headset_codec_node;
 	int ret, i;
 	struct snd_soc_dai_link *dai_link;
 
@@ -1514,18 +1513,17 @@ static int mt6895_mt6368_dev_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	/* get codec node: downstream names PMIC sub-devices after their
-	 * compatible ("mt6368-sound") so COMP_CODEC(DEVICE_MT6368_NAME) matches
-	 * by component name there; mainline DT population names the device
-	 * after its node path instead. Resolve the codec by of_node.
+	/*
+	 * The headset codec is matched by component name, exactly like the
+	 * 5.10 vendor tree: the PMIC MFD creates its sub-devices named after
+	 * the compatible string, so the static COMP_CODEC(DEVICE_MT6368_NAME)
+	 * in the dai_link already matches "mt6368-sound".  Do not rewrite it.
+	 *
+	 * "mediatek,headset-codec" deliberately points at the accdet node, not
+	 * at the codec node, so it must not be used as the codec's of_node:
+	 * doing that made snd_soc_bind_card() defer this card forever on
+	 * "Primary Codec" and no sound card was ever registered.
 	 */
-	headset_codec_node = of_parse_phandle(pdev->dev.of_node,
-					      "mediatek,headset-codec", 0);
-	if (!headset_codec_node) {
-		dev_err(&pdev->dev,
-			"Property 'mediatek,headset-codec' missing or invalid\n");
-		return -EINVAL;
-	}
 
 	/* get speaker codec node */
 	spk_node = of_get_child_by_name(pdev->dev.of_node,
@@ -1559,17 +1557,6 @@ static int mt6895_mt6368_dev_probe(struct platform_device *pdev)
 					"Speaker Codec Ref get_dai_link fail: %d\n", ret);
 				goto err_codecs;
 			}
-		} else if (!strcmp(dai_link->name, "Primary Codec") ||
-			   !strcmp(dai_link->name, "Primary Codec CH34")) {
-			/*
-			 * Downstream PMIC MFD names its sub-devices after the
-			 * compatible string ("mt6368-sound"), so the hardcoded
-			 * COMP_CODEC(DEVICE_MT6368_NAME) matches by component
-			 * name there. With mainline DT population the device
-			 * keeps its node-path name; resolve by of_node instead.
-			 */
-			dai_link->codecs->name = NULL;
-dai_link->codecs->of_node = headset_codec_node;
 		}
 	}
 
