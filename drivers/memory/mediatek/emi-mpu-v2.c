@@ -117,6 +117,21 @@ static void clear_violation(
 		mpu->clear_miumpu_reg_cnt, miu_mpu_base);
 }
 
+/*
+ * Violation storm protection (porting aid).
+ *
+ * A single misbehaving bus master can raise this interrupt continuously; on
+ * the mt6895 port an apusys-related master produces tens of thousands of
+ * violations per second, and each one dumps ~500 bytes to the console plus a
+ * full modem dumper pass.  That is enough to overrun the ramoops console ring
+ * ("pstore: backend (ramoops) writing error (-28)") and destroy the very boot
+ * log needed to find the culprit, so past the first few occurrences only a
+ * periodic one-liner is emitted and the modem dumper is not re-invoked.
+ */
+#define EMIMPU_VIO_LOG_MAX	3
+#define EMIMPU_VIO_LOG_EVERY	1000
+static unsigned int emimpu_vio_seen;
+
 static void emimpu_vio_dump(struct work_struct *work)
 {
 	struct emi_mpu *mpu;
@@ -125,7 +140,7 @@ static void emimpu_vio_dump(struct work_struct *work)
 	if (!mpu)
 		return;
 
-	if (mpu->vio_msg)
+	if (mpu->vio_msg && emimpu_vio_seen <= EMIMPU_VIO_LOG_MAX)
 		aee_kernel_exception("EMIMPU_V2", mpu->vio_msg);
 
 	mpu->in_msg_dump = 0;
@@ -250,7 +265,14 @@ static irqreturn_t emimpu_violation_irq(int irq, void *dev_id)
 		 * Have a hook function in the EMI MPU ISR for this
 		 * purpose.
 		 */
-		if (mpu->md_handler) {
+		/*
+		 * A violation storm is possible (one broken master can fire this
+		 * interrupt tens of thousands of times a second), and both the
+		 * modem dumper and the console write below are expensive.  Only
+		 * report the first few in full; past that just count, so the
+		 * console ring keeps the boot timeline that explains the storm.
+		 */
+		if (mpu->md_handler && emimpu_vio_seen < EMIMPU_VIO_LOG_MAX) {
 			strscpy(md_str, "emi-mpu-v2.c", 13);
 			strncat(md_str, mpu->vio_msg, sizeof(md_str) - strlen(md_str) - 1);
 			mpu->md_handler(md_str);
@@ -274,7 +296,13 @@ clear_violation:
 	}
 
 	if (nr_vio) {
-		pr_info("%s: %s", __func__, mpu->vio_msg);
+		emimpu_vio_seen += nr_vio;
+		if (emimpu_vio_seen <= EMIMPU_VIO_LOG_MAX) {
+			pr_info("%s: %s", __func__, mpu->vio_msg);
+		} else if (!(emimpu_vio_seen % EMIMPU_VIO_LOG_EVERY)) {
+			pr_info("%s: still violating, %u violations total\n",
+				__func__, emimpu_vio_seen);
+		}
 		mpu->in_msg_dump = 1;
 		schedule_work(&emimpu_work);
 	}
