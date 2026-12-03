@@ -4020,12 +4020,11 @@ mtk_camsys_raw_prepare_frame_done(struct mtk_raw_device *raw_dev,
 						state_req->sync_id);
 				}
 
-				if (state_req->sync_id != -1) {
-					imgsys_cmdq_setevent(state_req->sync_id);
-					dev_dbg(cam->dev,
-						"[SWD] release DIP sync_id:%lld\n",
-						state_req->sync_id);
-				}
+				// vendor leaves the camsys->imgsys sync_id release disabled;
+				// keep it that way (imgsys_cmdq_setevent() is not exported, and
+				// enabling it changes the P1->DIP handshake).
+				// if (state_req->sync_id != -1)
+				//	imgsys_cmdq_setevent(state_req->sync_id);
 			}
 		}
 	}
