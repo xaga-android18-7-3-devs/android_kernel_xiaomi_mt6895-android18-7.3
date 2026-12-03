@@ -1046,8 +1046,7 @@ err_node_put:
 	return -EINVAL;
 }
 
-static int lm3644_probe(struct i2c_client *client,
-			const struct i2c_device_id *devid)
+static int lm3644_probe(struct i2c_client *client)
 {
 	struct lm3644_flash *flash;
 	struct lm3644_platform_data *pdata = dev_get_platdata(&client->dev);
@@ -1106,7 +1105,7 @@ static int lm3644_probe(struct i2c_client *client,
 	flash->need_cooler = 0;
 	flash->target_current = LM3644_FLASH_BRT_MAX;
 	flash->ori_current = 0;
-	flash->cdev = thermal_of_cooling_device_register(client->dev.of_node,
+	flash->cdev = thermal_of_cooling_device_register(client->dev.of_node, 0,
 			"flashlight_cooler", flash, &lm3644_cooling_ops);
 	if (IS_ERR(flash->cdev))
 		pr_info("register thermal failed\n");

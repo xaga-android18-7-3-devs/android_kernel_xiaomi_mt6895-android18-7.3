@@ -836,8 +836,7 @@ err_node_put:
 	return -EINVAL;
 }
 
-static int ktd2687_probe(struct i2c_client *client,
-			const struct i2c_device_id *devid)
+static int ktd2687_probe(struct i2c_client *client)
 {
 	struct ktd2687_flash *flash;
 	struct ktd2687_platform_data *pdata = dev_get_platdata(&client->dev);

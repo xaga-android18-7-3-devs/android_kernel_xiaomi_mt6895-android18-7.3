@@ -1,6 +1,12 @@
+# The BSP Kconfig these entries came from depends on VIDEO_V4L2 (~the 5.10
+# v4l2-core helper symbol). It was removed in 7.3, where VIDEO_DEV is the
+# public symbol and carries the same guarantees (it selects VIDEO_V4L2
+# internals itself), so depending on the dead symbol silently disabled the
+# whole v4l2 flashlight group.
+
 config MTK_VIDEO_LM3644
 	tristate "LM3644 dual flash driver support"
-	depends on I2C && VIDEO_V4L2 && MEDIA_CONTROLLER
+	depends on I2C && VIDEO_DEV && MEDIA_CONTROLLER
 	depends on MEDIA_CAMERA_SUPPORT
 	select REGMAP_I2C
 	help
@@ -11,7 +17,7 @@ config MTK_VIDEO_LM3644
 
 config MTK_VIDEO_KTD2687
 	tristate "KTD2687 dual flash driver support"
-        depends on I2C && VIDEO_V4L2 && MEDIA_CONTROLLER
+        depends on I2C && VIDEO_DEV && MEDIA_CONTROLLER
         depends on MEDIA_CAMERA_SUPPORT
         select REGMAP_I2C
         help
@@ -22,7 +28,7 @@ config MTK_VIDEO_KTD2687
 
 config MTK_VIDEO_KTD2687_LEFT
         tristate "KTD2687 dual flash driver support"
-        depends on I2C && VIDEO_V4L2 && MEDIA_CONTROLLER
+        depends on I2C && VIDEO_DEV && MEDIA_CONTROLLER
         depends on MEDIA_CAMERA_SUPPORT
         select REGMAP_I2C
         help
@@ -33,7 +39,7 @@ config MTK_VIDEO_KTD2687_LEFT
 
 config MTK_VIDEO_KTD2687_RIGHT
         tristate "KTD2687 dual flash driver support"
-        depends on I2C && VIDEO_V4L2 && MEDIA_CONTROLLER
+        depends on I2C && VIDEO_DEV && MEDIA_CONTROLLER
         depends on MEDIA_CAMERA_SUPPORT
         select REGMAP_I2C
         help
@@ -44,22 +50,11 @@ config MTK_VIDEO_KTD2687_RIGHT
 
 config MTK_VIDEO_SY7806
 	tristate "SY7806 dual flash driver support"
-	depends on I2C && VIDEO_V4L2 && MEDIA_CONTROLLER
+	depends on I2C && VIDEO_DEV && MEDIA_CONTROLLER
 	depends on MEDIA_CAMERA_SUPPORT
 	select REGMAP_I2C
 	help
 	  This is a driver for the sy7806 dual flash controllers. It controls
-	  flash, torch LEDs.
-
-	  Say M here if you want to compile this driver as a module.
-
-config MTK_VIDEO_KTD2687
-	tristate "KTD2687 dual flash driver support"
-	depends on I2C && VIDEO_V4L2 && MEDIA_CONTROLLER
-	depends on MEDIA_CAMERA_SUPPORT
-	select REGMAP_I2C
-	help
-	  This is a driver for the ktd2687 dual flash controllers. It controls
 	  flash, torch LEDs.
 
 	  Say M here if you want to compile this driver as a module.
