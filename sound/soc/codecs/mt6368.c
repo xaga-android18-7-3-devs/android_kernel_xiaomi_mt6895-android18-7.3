@@ -3248,6 +3248,37 @@ static int mt_dc_trim_event(struct snd_soc_dapm_widget *w,
 }
 
 /* DAPM Widgets */
+static int mt6368_vaud18_event(struct snd_soc_dapm_widget *w,
+			       struct snd_kcontrol *kcontrol, int event)
+{
+	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
+	struct mt6368_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+
+	dev_dbg(priv->dev, "%s(), event 0x%x\n", __func__, event);
+
+	switch (event) {
+	case SND_SOC_DAPM_PRE_PMU:
+		/* The MT6368 audio LDO is only ever programmed by the HP DC
+		 * trim in this driver; the PMIC regulator supply that should
+		 * also control it does not reach the bit on this platform,
+		 * which leaves the codec's audio block unpowered and the
+		 * headphone DAC/MTKAIF RX dead.  Program it here so it is on
+		 * whenever the downlink path runs, like the vendor setup.
+		 */
+		regmap_update_bits(priv->regmap, MT6368_LDO_VAUD18_CON0,
+				   RG_LDO_VAUD18_EN_MASK_SFT,
+				   1 << RG_LDO_VAUD18_EN_SFT);
+		break;
+	case SND_SOC_DAPM_POST_PMD:
+		regmap_update_bits(priv->regmap, MT6368_LDO_VAUD18_CON0,
+				   RG_LDO_VAUD18_EN_MASK_SFT,
+				   0 << RG_LDO_VAUD18_EN_SFT);
+		break;
+	}
+
+	return 0;
+}
+
 static const struct snd_soc_dapm_widget mt6368_dapm_widgets[] = {
 	/* Global Supply*/
 	SND_SOC_DAPM_SUPPLY_S("CLK_BUF", SUPPLY_SEQ_CLK_BUF,
@@ -3385,6 +3416,10 @@ static const struct snd_soc_dapm_widget mt6368_dapm_widgets[] = {
 	/* DL Supply */
 	SND_SOC_DAPM_SUPPLY("DL Power Supply", SND_SOC_NOPM,
 			    0, 0, NULL, 0),
+	SND_SOC_DAPM_SUPPLY_S("VAUD18_CTL", SUPPLY_SEQ_DL_LDO,
+			      SND_SOC_NOPM, 0, 0,
+			      mt6368_vaud18_event,
+			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
 
 	SND_SOC_DAPM_SUPPLY_S("ESD_RESIST", SUPPLY_SEQ_DL_ESD_RESIST,
 			      SND_SOC_NOPM,
@@ -3849,6 +3884,7 @@ static const struct snd_soc_dapm_route mt6368_dapm_routes[] = {
 	/* DL Supply */
 	{"DL Power Supply", NULL, "CLK_BUF"},
 	{"DL Power Supply", NULL, "mt6368_vaud18"},
+	{"DL Power Supply", NULL, "VAUD18_CTL"},
 	{"DL Power Supply", NULL, "AUDGLB"},
 	{"DL Power Supply", NULL, "CLKSQ Audio"},
 	{"DL Power Supply", NULL, "AUDNCP_CK"},
