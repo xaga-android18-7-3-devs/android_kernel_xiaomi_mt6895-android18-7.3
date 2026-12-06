@@ -102,6 +102,8 @@ static void set_all_muxes(struct mmdvfs_drv_data *drv_data, u32 opp_level)
 	for (i = 0; i < num_muxes; i++) {
 		mux = drv_data->muxes[i].mux;
 		clk_src = drv_data->muxes[i].clk_src[opp_level];
+		if (IS_ERR_OR_NULL(mux) || IS_ERR_OR_NULL(clk_src))
+			continue;
 		err = clk_prepare_enable(mux);
 		if (err) {
 			pr_notice("prepare mux(%s) fail:%d opp_level:%d\n",
@@ -126,6 +128,8 @@ static void set_all_hoppings(struct mmdvfs_drv_data *drv_data, u32 opp_level)
 	for (i = 0; i < num_hoppings; i++) {
 		hopping = drv_data->hoppings[i].hopping_clk;
 		hopping_rate = drv_data->hoppings[i].hopping_rate[opp_level];
+		if (IS_ERR_OR_NULL(hopping))
+			continue;
 		err = clk_prepare_enable(hopping);
 		if (err) {
 			pr_notice("prepare hopping(%s) fail:%d opp_level:%d\n",
@@ -464,6 +468,10 @@ static int mmdvfs_probe(struct platform_device *pdev)
 		}
 		drv_data->muxes[num_mux].mux = devm_clk_get(dev, mux_name);
 		drv_data->muxes[num_mux].mux_name = mux_name;
+		if (IS_ERR(drv_data->muxes[num_mux].mux))
+			pr_notice("mmdvfs: mux clock '%s' unavailable (%ld)\n",
+				  mux_name,
+				  PTR_ERR(drv_data->muxes[num_mux].mux));
 		snprintf(prop_name, sizeof(prop_name) - 1,
 			 "mediatek,mux_%s", mux_name);
 		num_clksrc = 0;
@@ -475,6 +483,10 @@ static int mmdvfs_probe(struct platform_device *pdev)
 			}
 			drv_data->muxes[num_mux].clk_src[num_clksrc] =
 				devm_clk_get(dev, clksrc_name);
+			if (IS_ERR(drv_data->muxes[num_mux].clk_src[num_clksrc]))
+				pr_notice("mmdvfs: src clock '%s' unavailable (%ld)\n",
+					  clksrc_name,
+					  PTR_ERR(drv_data->muxes[num_mux].clk_src[num_clksrc]));
 			num_clksrc++;
 		}
 		num_mux++;
@@ -489,6 +501,10 @@ static int mmdvfs_probe(struct platform_device *pdev)
 		}
 		drv_data->hoppings[num_hopping].hopping_clk =
 					devm_clk_get(dev, hopping_name);
+		if (IS_ERR(drv_data->hoppings[num_hopping].hopping_clk))
+			pr_notice("mmdvfs: hopping clock '%s' unavailable (%ld)\n",
+				  hopping_name,
+				  PTR_ERR(drv_data->hoppings[num_hopping].hopping_clk));
 		drv_data->hoppings[num_hopping].hopping_name = hopping_name;
 		snprintf(prop_name, sizeof(prop_name) - 1,
 			 "mediatek,hopping_%s", hopping_name);

@@ -7,13 +7,11 @@
 #define __MTK_CAM_RAW_H
 
 #include <linux/kfifo.h>
-#include <linux/minmax.h>
 #include <media/v4l2-subdev.h>
 #include "mtk_cam-video.h"
 #include "mtk_camera-v4l2-controls.h"
 
 struct mtk_cam_request_stream_data;
-struct mtk_cam_working_buf_entry;
 
 #define RAW_PIPELINE_NUM 3
 #define SCQ_DEADLINE_MS  15 // ~1/2 frame length
@@ -395,113 +393,6 @@ void apply_cq(struct mtk_raw_device *dev,
 	      unsigned int cq_size, unsigned int cq_offset,
 	      unsigned int sub_cq_size, unsigned int sub_cq_offset);
 
-/*
- * Minimal kernel-side CQ table (format reversed from the vendor composer
- * libccd.so, see isp/ghidra/ccd-findings.md).
- *
- * The CQ work buffer holds TWO areas:
- *   - descriptors growing upward from the start of the buffer,
- *   - u32 register values packed downward from the end of the buffer.
- * Each descriptor is 12 bytes: { u32 ctrl; u64 values_iova; }
- *   ctrl[15:0]  = first CAM register address bits [15:0]
- *   ctrl[24:16] = value count MINUS ONE (0..0x1fe; vendor
- *                 cq_append_desc: (count*0x10000 + 0x1ff0000) &
- *                 0x1ff0000 == (count-1)<<16) — consecutive regs
- *                 reg, reg+4..
- *   ctrl[26:25] = type (01 = write values, 11 = end-of-table)
- *   ctrl[31:27] = register address bits [20:16]
- *   values_iova = bus address of the first u32 value word.
- * The table ends with an END descriptor: ctrl = 0x06000000 + 8 zero bytes.
- * (Vendor: cq_append_desc / cq_append_desc_end / cq_composer_init.)
- * Register addresses are ABSOLUTE physical addresses; for the raw-A pipe
- * the vendor finalize encodes 0x1a030000 + module + reg, so ctrl[31:27]
- * = 3 and ctrl[15:0] = bits[15:0] of that space (verified against
- * DAT_0010db78 and the camsv set_tg_* tables, which also use absolute
- * addresses, e.g. 0x1a110100 for CAMSV TG_SEN_MODE).
- */
-struct mtk_cq_desc {
-	u32 ctrl;
-	u64 values_iova;
-} __packed;
-
-#define MTK_CQ_DESC_TYPE_MASK		0x6000000
-#define MTK_CQ_DESC_TYPE_END		0x6000000
-/* Ground truth (Android capture 2026-09-10, crdroid vendor kernel apply
- * trace): every write descriptor the working Android composer emits looks
- * like 0x18040700 — ctrl[26:25] = 00, NOT 01. bit25 is never set.
- *   desc0 = 0x18040700, values_iova=0x3_f380ff90
- *   desc1 = 0x18020724, values_iova=0x3_f380ffa4 (delta 0x14 = 5 words)
- * => ctrl[24:16] = (value count - 1); desc1 count 2 -> 3 values, and the
- *    value area deltas confirm count = N-1.
- * Earlier mainline "bit25 required"/"count" conclusions came from mixed
- * experiments and were wrong.
- */
-#define MTK_CQ_DESC_COUNT_MASK		0x1ff0000
-#define MTK_CQ_DESC_COUNT_S		16
-#define MTK_CQ_DESC_ADDR_H_S		27
-
-struct mtk_cq_builder {
-	struct mtk_cq_desc *desc;	/* descriptor write ptr (upward) */
-	u32 *values_end;		/* one past last value slot (downward) */
-	u32 *values;			/* current value write ptr */
-	dma_addr_t desc_iova;		/* iova of buffer start */
-	dma_addr_t values_end_iova;	/* iova of buffer end */
-};
-
-static inline void mtk_cq_desc_addr(struct mtk_cq_desc *d, u32 reg_addr)
-{
-	d->ctrl = (reg_addr & 0xffff) |
-		  (((reg_addr >> 16) & 0x1f) << MTK_CQ_DESC_ADDR_H_S);
-}
-
-/* append N consecutive registers (reg_base, reg_base+4, ...) with values
- * copied into the downward value area. Returns number of values written
- * (0 if the two areas collided).
- */
-static inline int mtk_cq_append(struct mtk_cq_builder *b, u32 reg_base,
-				const u32 *values, int n)
-{
-	int remaining = n;
-	u32 reg = reg_base;
-	int i;
-
-	while (remaining > 0) {
-		int chunk = min(remaining, 0x1ff);
-		u64 values_iova;
-
-		b->values -= chunk;
-		if ((u8 *)b->values < (u8 *)b->desc)
-			return 0;
-		for (i = 0; i < chunk; i++)
-			b->values[i] = values[n - remaining + i];
-
-		values_iova = b->values_end_iova -
-			      (u32)((b->values_end - b->values) * sizeof(u32));
-		mtk_cq_desc_addr(b->desc, reg);
-		/* ctrl[24:16] = (NUMBER OF VALUES - 1). Ground truth from the
-		 * Android apply hexdump: desc0 ctrl=0x18040700 (field 4) owns
-		 * 5 values (delta to desc1's values_iova is exactly 0x14);
-		 * desc1 ctrl=0x18020724 (field 2) owns 3 values (delta 0xc).
-		 * The earlier "field = N" change came from probing the
-		 * non-writable 0x488c register and was wrong.
-		 */
-		b->desc->ctrl |= (chunk - 1) << MTK_CQ_DESC_COUNT_S;
-		b->desc->values_iova = values_iova;
-		b->desc++;
-
-		reg += chunk * 4;
-		remaining -= chunk;
-	}
-	return n;
-}
-
-static inline void mtk_cq_desc_end(struct mtk_cq_builder *b)
-{
-	b->desc->ctrl = MTK_CQ_DESC_TYPE_END;
-	b->desc->values_iova = 0;
-	b->desc++;
-}
-
 void trigger_rawi(struct mtk_raw_device *dev, struct mtk_cam_ctx *ctx,
 		signed int hw_scene);
 
@@ -564,8 +455,6 @@ int
 mtk_cam_translation_fault_callback(int port,
 				dma_addr_t mva,
 				void *data);
-void
-mtk_cam_translation_fault_hook(int larb, int port, u64 iova);
 #endif
 
 extern struct platform_driver mtk_cam_raw_driver;

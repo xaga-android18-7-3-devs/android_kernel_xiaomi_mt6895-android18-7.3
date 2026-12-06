@@ -3,7 +3,6 @@
 // Copyright (c) 2019 MediaTek Inc.
 
 #include "mtk_cam-feature.h"
-#include "mtk_cam-seninf.h"
 
 /**
  * TODO: phase out mtk_cam_is_[feature] since it can't be

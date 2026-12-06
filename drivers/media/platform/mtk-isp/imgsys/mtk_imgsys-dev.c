@@ -600,9 +600,16 @@ static u64 mtk_imgsys_get_iova(struct dma_buf *dma_buf, s32 ionFd,
 
 	dma_addr = sg_dma_address(sgt->sgl);
 
-	dev_dbg(imgsys_dev->dev,
-		"%s - sg_dma_address : ionFd(%d)-dma_addr:%lx\n",
-		__func__, ionFd, dma_addr);
+	/*
+	 * XAGA debug: record every IOVA the hardware gets pointed at, together
+	 * with the length the sg table actually covers.  If len0 is shorter
+	 * than size the block would walk past the mapped range, and if the
+	 * faulting IOVA appears here it was mapped at least once.
+	 */
+	dev_info(imgsys_dev->dev,
+		 "XAGA-IOVA map fd=%d iova=0x%llx size=0x%zx nents=%u len0=0x%x\n",
+		 ionFd, (unsigned long long)dma_addr, dma_buf->size,
+		 sgt->nents, sg_dma_len(sgt->sgl));
 
 	//add dma_buf_info_list to req for GCECB put it back
 	//add dmainfo to ionmaplist

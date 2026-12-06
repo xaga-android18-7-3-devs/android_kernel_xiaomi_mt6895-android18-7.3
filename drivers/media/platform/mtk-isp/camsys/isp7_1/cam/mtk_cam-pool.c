@@ -17,9 +17,7 @@
 #include "mtk_cam-pool.h"
 #include "mtk_heap.h"
 
-/* mainline xaga: the camera composer uses the CCD rpmsg path; CONFIG_MTK_SCP
- * is only the VCP/SCP remoteproc and must not select this file's code. */
-#if 1
+#ifndef CONFIG_MTK_SCP
 #include <linux/platform_data/mtk_ccd.h>
 #include <linux/rpmsg/mtk_ccd_rpmsg.h>
 #include <linux/remoteproc/mtk_ccd_mem.h>
@@ -67,7 +65,6 @@ int mtk_cam_working_buf_pool_init(struct mtk_cam_ctx *ctx)
 	if (dbuf)
 		mtk_dma_buf_set_name(dbuf, "CAM_MEM_MSG_ID");
 	ctx->buf_pool.msg_buf_va = smem.va;
-	ctx->buf_pool.msg_buf_iova = smem.iova;
 	ctx->buf_pool.msg_buf_fd = dmabuf_fd;
 
 	for (i = 0; i < CAM_CQ_BUF_NUM; i++) {

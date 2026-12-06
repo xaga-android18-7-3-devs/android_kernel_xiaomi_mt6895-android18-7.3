@@ -12,7 +12,6 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/vmalloc.h>
-#include <linux/iommu.h>
 
 #include <media/v4l2-device.h>
 #include <media/v4l2-event.h>
@@ -27,7 +26,6 @@
 #include "mtk_cam-pool.h"
 #include "mtk_cam-sv-regs.h"
 #include "mtk_cam-sv.h"
-#include "mtk_cam-seninf.h"
 #include "mtk_camera-v4l2-controls.h"
 #include "mtk_camera-videodev2.h"
 
@@ -44,71 +42,6 @@
 #include <dt-bindings/memory/mt6983-larb-port.h>
 #include "iommu_debug.h"
 #endif
-
-/*
- * XAGA: probe the CAMSV IMGO capture buffer through the IOMMU to check whether
- * pixel data actually lands (the vb2 node can report 0 bytes while the hardware
- * is writing). Enabled with p_sv_probe=1. Reads the buffer the IMGO BASE
- * register points at.
- */
-static int p_sv_probe;
-module_param(p_sv_probe, int, 0644);
-MODULE_PARM_DESC(p_sv_probe, "1 = probe the CAMSV IMGO buffer via the IOMMU");
-
-static void xaga_sv_probe(struct mtk_camsv_device *sv_dev)
-{
-	struct device *dma_dev = sv_dev->cam ? find_larb(&sv_dev->cam->larb, 13) : NULL;
-	struct iommu_domain *domain;
-	u32 lo, hi, xsize, ysize;
-	dma_addr_t iova;
-	phys_addr_t pa;
-	u32 *p;
-	int i, n, nz = 0, maxoff = -1;
-	int nzq[4] = { 0, 0, 0, 0 };
-	u32 csum = 0;
-
-	if (!dma_dev && sv_dev->cam)
-		dma_dev = find_larb(&sv_dev->cam->larb, 14);
-	if (!dma_dev)
-		dma_dev = sv_dev->dev;
-	domain = iommu_get_domain_for_dev(dma_dev);
-
-	lo = readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_BASE_ADDR);
-	hi = readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_BASE_ADDR_MSB) & 0xf;
-	xsize = readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_XSIZE);
-	ysize = readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_YSIZE);
-	iova = ((dma_addr_t)hi << 32) | lo;
-
-	if (!domain || !iova) {
-		dev_info(sv_dev->dev, "XAGA-SVPROBE iova=%pad dom=%d dev=%s\n",
-			 &iova, !!domain, dev_name(dma_dev));
-		return;
-	}
-	pa = iommu_iova_to_phys(domain, iova);
-	if (!pa) {
-		dev_info(sv_dev->dev, "XAGA-SVPROBE iova=%pad pa=0 dev=%s\n",
-			 &iova, dev_name(dma_dev));
-		return;
-	}
-	p = phys_to_virt(pa);
-	n = ((xsize + 1) * (ysize + 1)) / 4;
-	if (n <= 0 || n > (4 * 1024 * 1024 / 4))
-		n = 1024;
-	for (i = 0; i < n; i++) {
-		if (p[i]) {
-			nz++;
-			nzq[i * 4 / n]++;
-			maxoff = i;
-		}
-		csum += p[i];
-	}
-	dev_info(sv_dev->dev,
-		 "XAGA-SVPROBE iova=%pad pa=%pa xs=%x ys=%x nz=%d/%d q=%d/%d/%d/%d maxw=%d csum=%08x w=%08x %08x\n",
-		 &iova, &pa, xsize, ysize, nz, n,
-		 nzq[0], nzq[1], nzq[2], nzq[3], maxoff, csum, p[0], p[1]);
-}
-
-
 
 #define MTK_CAMSV_STOP_HW_TIMEOUT			(33 * USEC_PER_MSEC)
 
@@ -223,94 +156,6 @@ int mtk_camsv_translation_fault_callback(int port, dma_addr_t mva, void *data)
 }
 #endif
 
-static int p_sv_regdump;
-module_param(p_sv_regdump, int, 0644);
-MODULE_PARM_DESC(p_sv_regdump, "1 = full CAMSV register dump on state dumps");
-/* Per-request CAMSV reconfig pixel mode. 0 = upstream default (3, 8-pixel).
- * In seninf fan-out the CAMSV TG is configured with the pinned fan-out mode,
- * so the per-request PAK/IMGO reconfig must use the same value (e.g. 1). */
-static int p_sv_cal_pxl;
-module_param(p_sv_cal_pxl, int, 0644);
-MODULE_PARM_DESC(p_sv_cal_pxl, "CAMSV reconfig pixel mode override (0=3)");
-static int xaga_sv_dumped;
-
-static void xaga_sv_regdump_bank(struct device *dev, const char *tag,
-				 const char *bank, void __iomem *b)
-{
-	int i;
-
-	for (i = 0; i < 0x200; i += 0x20)
-		dev_info(dev,
-			 "XAGA-SVREG[%s] %s %03x: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-			 tag, bank, i,
-			 readl_relaxed(b + i), readl_relaxed(b + i + 4),
-			 readl_relaxed(b + i + 8), readl_relaxed(b + i + 12),
-			 readl_relaxed(b + i + 16), readl_relaxed(b + i + 20),
-			 readl_relaxed(b + i + 24), readl_relaxed(b + i + 28));
-	dev_info(dev, "XAGA-SVREG[%s] %s 240: %08x %08x\n", tag, bank,
-		 readl_relaxed(b + 0x240), readl_relaxed(b + 0x244));
-	for (i = 0x700; i < 0x760; i += 0x20)
-		dev_info(dev,
-			 "XAGA-SVREG[%s] %s %03x: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-			 tag, bank, i,
-			 readl_relaxed(b + i), readl_relaxed(b + i + 4),
-			 readl_relaxed(b + i + 8), readl_relaxed(b + i + 12),
-			 readl_relaxed(b + i + 16), readl_relaxed(b + i + 20),
-			 readl_relaxed(b + i + 24), readl_relaxed(b + i + 28));
-}
-
-static void xaga_sv_regdump(struct mtk_camsv_device *sv_dev, const char *tag)
-{
-	xaga_sv_regdump_bank(sv_dev->dev, tag, "out", sv_dev->base);
-	xaga_sv_regdump_bank(sv_dev->dev, tag, "in", sv_dev->base_inner);
-}
-
-/*
- * CAMSV receiver state dump, used to diagnose why a fan-out'd CAMSV gets no
- * VS/SOF. Dumps the outer and inner register banks.
- */
-void mtk_cam_sv_dump_state(struct mtk_camsv_device *sv_dev, const char *tag)
-{
-	if (!sv_dev)
-		return;
-
-	dev_info(sv_dev->dev,
-		 "SVDUMP[%s] id=%d outer mod_en=0x%08x tg_sen=0x%08x tg_vf=0x%08x int_en=0x%08x int_st=0x%08x seq=0x%08x\n",
-		 tag, sv_dev->id,
-		 readl_relaxed(sv_dev->base + REG_CAMSV_MODULE_EN),
-		 readl_relaxed(sv_dev->base + REG_CAMSV_TG_SEN_MODE),
-		 readl_relaxed(sv_dev->base + REG_CAMSV_TG_VF_CON),
-		 readl_relaxed(sv_dev->base + REG_CAMSV_INT_EN),
-		 readl_relaxed(sv_dev->base + REG_CAMSV_INT_STATUS),
-		 readl_relaxed(sv_dev->base + REG_CAMSV_FRAME_SEQ_NO));
-	dev_info(sv_dev->dev,
-		 "SVDUMP[%s] inner mod_en=0x%08x tg_sen=0x%08x tg_vf=0x%08x tg_path=0x%08x frm=0x%08x int_st=0x%08x seq=0x%08x\n",
-		 tag, sv_dev->id,
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_MODULE_EN),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_TG_SEN_MODE),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_TG_VF_CON),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_TG_PATH_CFG),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_TG_FRMSIZE_ST),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_INT_STATUS),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_FRAME_SEQ_NO));
-	dev_info(sv_dev->dev,
-		 "SVDUMP[%s] imgo xsize=0x%x ysize=0x%x stride=0x%x addr=0x%x_%x err=0x%x frm=0x%x/%x grab=0x%x/%x\n",
-		 tag,
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_XSIZE),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_YSIZE),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_STRIDE),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_BASE_ADDR_MSB),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_BASE_ADDR),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_IMGO_ERR_STAT),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_TG_FRMSIZE_ST),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_TG_FRMSIZE_ST_R),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_TG_SEN_GRAB_PXL),
-		 readl_relaxed(sv_dev->base_inner + REG_CAMSV_TG_SEN_GRAB_LIN));
-
-	if (p_sv_regdump)
-		xaga_sv_regdump(sv_dev, tag);
-}
-
 static const struct v4l2_mbus_framefmt sv_mfmt_default = {
 	.code = MEDIA_BUS_FMT_SBGGR10_1X10,
 	.width = DEFAULT_WIDTH,
@@ -380,7 +225,26 @@ static int mtk_camsv_sd_s_stream(struct v4l2_subdev *sd, int enable)
 	return 0;
 }
 
+static int mtk_camsv_init_cfg(struct v4l2_subdev *sd,
+		struct v4l2_subdev_state *cfg)
+{
+	struct v4l2_mbus_framefmt *mf;
+	unsigned int i;
+	struct mtk_camsv_pipeline *pipe =
+		container_of(sd, struct mtk_camsv_pipeline, subdev);
+	struct mtk_camsv *sv = pipe->sv;
 
+	for (i = 0; i < sd->entity.num_pads; i++) {
+		mf = v4l2_subdev_state_get_format(cfg, i);
+		*mf = sv_mfmt_default;
+		pipe->cfg[i].mbus_fmt = sv_mfmt_default;
+
+		dev_dbg(sv->cam_dev, "%s init pad:%d format:0x%x\n",
+			sd->name, i, mf->code);
+	}
+
+	return 0;
+}
 
 static int mtk_camsv_try_fmt(struct v4l2_subdev *sd,
 			  struct v4l2_subdev_format *fmt)
@@ -441,7 +305,6 @@ static int mtk_camsv_call_set_fmt(struct v4l2_subdev *sd,
 		container_of(sd, struct mtk_camsv_pipeline, subdev);
 	struct mtk_camsv *sv = pipe->sv;
 	struct v4l2_mbus_framefmt *mf;
-	unsigned int i;
 
 	if (!sd || !fmt) {
 		dev_dbg(sv->cam_dev, "%s: Required sd(%p), fmt(%p)\n",
@@ -464,17 +327,6 @@ static int mtk_camsv_call_set_fmt(struct v4l2_subdev *sd,
 		dev_dbg(sv->cam_dev,
 			"sd:%s pad:%d set format w/h/code %d/%d/0x%x\n",
 			sd->name, fmt->pad, mf->width, mf->height, mf->code);
-	}
-
-	/*
-	 * The source pad(s) mirror the sink format.  The sink pad carries the
-	 * sensor's media bus code, so userspace can read it back from the
-	 * source pad after negotiating only the sink (libcamera does exactly
-	 * that; without this the source reads 0x0/0x0).
-	 */
-	if (fmt->pad == MTK_CAMSV_SINK) {
-		for (i = MTK_CAMSV_SINK_NUM; i < MTK_CAMSV_PIPELINE_PADS_NUM; i++)
-			*get_sv_fmt(pipe, cfg, i, fmt->which) = *mf;
 	}
 
 	return 0;
@@ -602,8 +454,12 @@ static const struct v4l2_subdev_video_ops mtk_camsv_subdev_video_ops = {
 
 static const struct v4l2_subdev_pad_ops mtk_camsv_subdev_pad_ops = {
 	.link_validate = mtk_cam_sv_link_validate,
-		.set_fmt = mtk_camsv_set_fmt,
+	.set_fmt = mtk_camsv_set_fmt,
 	.get_fmt = mtk_camsv_get_fmt,
+};
+
+static const struct v4l2_subdev_internal_ops mtk_camsv_subdev_internal_ops = {
+	.init_state = mtk_camsv_init_cfg,
 };
 
 static const struct v4l2_subdev_ops mtk_camsv_subdev_ops = {
@@ -619,11 +475,6 @@ static const struct media_entity_operations mtk_camsv_media_entity_ops = {
 
 static const struct v4l2_ioctl_ops mtk_camsv_v4l2_vcap_ioctl_ops = {
 	.vidioc_querycap = mtk_cam_vidioc_querycap,
-	.vidioc_enum_input = mtk_cam_vidioc_enum_input,
-	.vidioc_g_input = mtk_cam_vidioc_g_input,
-	.vidioc_s_input = mtk_cam_vidioc_s_input,
-	.vidioc_g_parm = mtk_cam_vidioc_g_parm,
-	.vidioc_s_parm = mtk_cam_vidioc_s_parm,
 	.vidioc_enum_framesizes = mtk_cam_vidioc_enum_framesizes,
 	.vidioc_enum_fmt_vid_cap = mtk_cam_vidioc_enum_fmt,
 	.vidioc_g_fmt_vid_cap_mplane = mtk_cam_vidioc_g_fmt,
@@ -649,7 +500,6 @@ static const struct mtk_cam_format_desc sv_stream_out_fmts[] = {
 			.width = SV_IMG_MAX_WIDTH,
 			.height = SV_IMG_MAX_HEIGHT,
 			.pixelformat = V4L2_PIX_FMT_MTISP_SBGGR10,
-			.num_planes = 1,
 		},
 	},
 	{
@@ -800,17 +650,6 @@ mtk_cam_dev_node_desc sv_capture_queues[] = {
 		.image = true,
 		.smem_alloc = false,
 		.dma_port = MTKCAM_IPI_CAMSV_MAIN_OUT,
-		/*
-		 * XAGA: a PDAF CAMSV pipe riding on a raw ctx is drained in
-		 * lock-step with the raw requests, so its ring has to be at
-		 * least as deep as the raw one (libcamera keeps 8 capture
-		 * buffers in flight).  At 4 the CAMSV ring ran dry after four
-		 * frames, the L/R buffers of the remaining requests never
-		 * completed, the application could not re-queue and the whole
-		 * session stalled.  The CAMSV programs one DMA address per
-		 * frame, so the depth is purely a software matter.
-		 */
-		.max_buf_count = 16,
 		.fmts = sv_stream_out_fmts,
 		.num_fmts = ARRAY_SIZE(sv_stream_out_fmts),
 		.default_fmt_idx = 0,
@@ -964,12 +803,7 @@ void sv_reset(struct mtk_camsv_device *dev)
 	wmb(); /* make sure committed */
 
 RESET_FAILURE:
-	/* release the reset request so a failed reset does not wedge the
-	 * engine until the next power cycle (SW_CTL left at 1 makes every
-	 * camsv register read back 0 on the next stream-on)
-	 */
-	writel(0, dev->base + REG_CAMSV_SW_CTL);
-	wmb(); /* make sure committed */
+	return;
 }
 
 int mtk_cam_sv_pipeline_config(
@@ -1503,14 +1337,8 @@ int mtk_cam_sv_top_enable(struct mtk_camsv_device *dev)
 		CAMSV_READ_REG(dev->base + REG_CAMSV_FBC_IMGO_CTL1),
 		CAMSV_READ_REG(dev->base + REG_CAMSV_FBC_IMGO_CTL2));
 
-	/*
-	 * Start the TG only if a destination buffer is already programmed.
-	 * Otherwise the first VS arrives with IMGO base 0 and the CAMSV
-	 * overruns; enquehwbuf() will enable VF when the first buffer lands.
-	 */
 	if (CAMSV_READ_BITS(dev->base + REG_CAMSV_TG_SEN_MODE,
-		CAMSV_TG_SEN_MODE, CMOS_EN) && dev->is_enqueued &&
-	    CAMSV_READ_REG(dev->base + REG_CAMSV_IMGO_BASE_ADDR)) {
+		CAMSV_TG_SEN_MODE, CMOS_EN) && dev->is_enqueued) {
 		CAMSV_WRITE_BITS(dev->base + REG_CAMSV_TG_VF_CON,
 			CAMSV_TG_VF_CON, VFDATA_EN, 1);
 	}
@@ -1544,10 +1372,6 @@ int mtk_cam_sv_fbc_enable(
 	}
 	CAMSV_WRITE_BITS(dev->base + REG_CAMSV_FBC_IMGO_CTL1,
 		CAMSV_FBC_IMGO_CTL1, SUB_RATIO, cfg_in_param->subsample);
-	/* FBC must stay on: the camsv IMGO write path runs through the FBC
-	 * engine; with FBC_EN=0 the DMA never drains the TG FIFO (no SMI
-	 * transactions, frame 1 never completes).
-	 */
 	CAMSV_WRITE_BITS(dev->base + REG_CAMSV_FBC_IMGO_CTL1,
 		CAMSV_FBC_IMGO_CTL1, FBC_EN, 1);
 	CAMSV_WRITE_BITS(dev->base + REG_CAMSV_FBC_IMGO_CTL1,
@@ -1661,39 +1485,8 @@ int mtk_cam_sv_enquehwbuf(
 	CAMSV_WRITE_REG(dev->base + REG_CAMSV_FRAME_SEQ_NO, seq_no);
 	CAMSV_WRITE_REG(dev->base + REG_CAMSV_IMGO_BASE_ADDR, ba & 0xFFFFFFFF);
 	CAMSV_WRITE_REG(dev->base + REG_CAMSV_IMGO_BASE_ADDR_MSB, (ba >> 32) & 0xF);
-	dev_info(dev->dev, "%s: enque seq=%d ba=0x%llx\n",
-		 __func__, seq_no, (u64)ba);
 	reg.Bits.RCNT_INC1 = 1;
 	CAMSV_WRITE_REG(dev->base + REG_CAMSV_TOP_FBC_CNT_SET, reg.Raw);
-
-	/*
-	 * Only start the TG (VFDATA_EN) once a destination buffer is actually
-	 * programmed. Enabling VF with IMGO base 0 (e.g. in a mixed raw+CAMSV
-	 * ctx where CAMSV is streamed on before its buffers are queued) makes
-	 * the CAMSV overrun and stalls the shared seninf stream.
-	 *
-	 * Note the request-less path calls this before it has recorded the
-	 * plane iova (mtk_cam_vb2_buf_queue() creates the internal request at
-	 * its top, the dma_port switch fills sv_frame_params further down), so
-	 * for the very first buffer ba is 0; it is applied again right after
-	 * with a real address. Skip the 0 so VF is not armed against address 0.
-	 *
-	 * TG_VF_CON lives in the TG shadow bank: a write only stages the value
-	 * and a DB load has to copy it to the inner/active view. top_enable()
-	 * performs that load, which is enough when the buffers were queued
-	 * before STREAMON (vb2 hands those to buf_queue first, so the base
-	 * address is already programmed when top_enable() runs). In the normal
-	 * V4L2 order - STREAMON, then QBUF, which is what libcamera does - the
-	 * first buffer arrives after those loads, so the staged VFDATA_EN is
-	 * never latched and the TG never produces a VS. Latch it here.
-	 */
-	if (dev->is_enqueued && ba &&
-	    !CAMSV_READ_BITS(dev->base_inner + REG_CAMSV_TG_VF_CON,
-			     CAMSV_TG_VF_CON, VFDATA_EN)) {
-		mtk_cam_sv_vf_on(dev, 1);
-		mtk_cam_sv_toggle_db(dev);
-		mtk_cam_sv_toggle_tg_db(dev);
-	}
 
 	return ret;
 }
@@ -1734,7 +1527,7 @@ int mtk_cam_sv_cal_cfg_info(struct mtk_cam_ctx *ctx,
 	cfg_in_param.in_crop.p.y = 0;
 	cfg_in_param.in_crop.s.w = img_fmt->fmt.pix_mp.width;
 	cfg_in_param.in_crop.s.h = img_fmt->fmt.pix_mp.height;
-	cfg_in_param.pixel_mode = p_sv_cal_pxl ? p_sv_cal_pxl : 3;
+	cfg_in_param.pixel_mode = 3;
 
 	pxl = ((cfg_in_param.in_crop.s.w + cfg_in_param.in_crop.p.x) << 16) |
 			cfg_in_param.in_crop.p.x;
@@ -1895,9 +1688,6 @@ int mtk_cam_sv_apply_all_buffers(struct mtk_cam_ctx *ctx)
 				seq_no = buf_entry->s_data->frame_seq_no;
 				base_addr =
 					buf_entry->s_data->sv_frame_params.img_out.buf[0][0].iova;
-				dev_info(ctx->cam->dev,
-					"%s: apply_all seq=%d base=0x%llx\n",
-					__func__, seq_no, (u64)base_addr);
 				camsv_dev->is_enqueued = 1;
 				mtk_cam_sv_enquehwbuf(camsv_dev, base_addr, seq_no);
 				/* initial request readout will be delayed 1 frame */
@@ -1936,9 +1726,6 @@ int mtk_cam_sv_apply_next_buffer(struct mtk_cam_ctx *ctx,
 			spin_lock(&ctx->sv_using_buffer_list[i].lock);
 			if (list_empty(&ctx->sv_using_buffer_list[i].list)) {
 				spin_unlock(&ctx->sv_using_buffer_list[i].lock);
-				dev_info_ratelimited(ctx->cam->dev,
-					"SVDBG apply: using-list empty, proc=%d\n",
-					ctx->sv_processing_buffer_list[i].cnt);
 				return 0;
 			}
 			buf_entry = list_first_entry(&ctx->sv_using_buffer_list[i].list,
@@ -1970,9 +1757,6 @@ int mtk_cam_sv_apply_next_buffer(struct mtk_cam_ctx *ctx,
 					seq_no = s_data->frame_seq_no;
 					base_addr =
 						s_data->sv_frame_params.img_out.buf[0][0].iova;
-					dev_info(ctx->cam->dev,
-						"%s: apply_next seq=%d base=0x%llx\n",
-						__func__, seq_no, (u64)base_addr);
 					camsv_dev->is_enqueued = 1;
 					mtk_cam_sv_enquehwbuf(camsv_dev, base_addr, seq_no);
 					/* initial request readout will be delayed 1 frame */
@@ -2229,14 +2013,6 @@ int mtk_cam_sv_dev_stream_on(
 	}
 
 	if (streaming) {
-		/*
-		 * top_enable() only sets TG_VF_CON.VFDATA_EN when is_enqueued is
-		 * set. The CAMSV-only path sets it in mtk_cam_ctx_stream_on, but
-		 * a mixed raw+CAMSV ctx (seninf fan-out) streams CAMSV through
-		 * mtk_cam_stream_on()/the used_sv loop, which never does. Set it
-		 * here so the fan-out'd CAMSV TG actually produces VS.
-		 */
-		camsv_dev->is_enqueued = 1;
 		ret = mtk_cam_sv_top_enable(camsv_dev);
 		if (watchdog_scenario(ctx) && camsv_dev->is_enqueued &&
 			!(hw_scen & MTK_CAMSV_SUPPORTED_SPECIAL_HW_SCENARIO))
@@ -2260,73 +2036,7 @@ int mtk_cam_sv_dev_stream_on(
 
 	dev_info(dev, "camsv %d %s en(%d)\n", camsv_dev->id, __func__, streaming);
 
-	if (streaming) {
-		xaga_sv_dumped = 0;
-		mtk_cam_sv_dump_state(camsv_dev, "on");
-	}
-
 	return ret;
-}
-
-/*
- * XAGA: remove one CAMSV pipe from a ctx that keeps running (seninf fan-out:
- * the PDAF node stops while the raw node is still streaming).
- *
- * The vendor never needs this because its HAL streams and stops every node of
- * a session together, so used_sv_num is only ever cleared by ctx teardown.  A
- * plain V4L2 client may close the PDAF node on its own, and then the pipe has
- * to disappear from the ctx: leaving it in sv_pipe[]/used_sv_num keeps the
- * CAMSV TG armed with a stale DMA buffer and every later SOF re-arms it,
- * which is what wedged the raw path.
- *
- * The outstanding working buffers of that pipe are returned to the pool here;
- * the vb2 buffers themselves are completed by the pipe's request cleanup in
- * mtk_cam_vb2_stop_streaming().
- */
-void mtk_cam_sv_dev_detach(struct mtk_cam_ctx *ctx, int sv_idx)
-{
-	struct mtk_camsv_device *camsv_dev;
-	struct mtk_camsv_working_buf_entry *buf_entry, *buf_entry_prev;
-	struct mtk_camsv_working_buf_list *blist;
-	unsigned int i;
-
-	if (sv_idx < 0 || sv_idx >= ctx->used_sv_num || !ctx->sv_pipe[sv_idx])
-		return;
-
-	camsv_dev = get_camsv_dev(ctx->cam, ctx->sv_pipe[sv_idx]);
-	dev_info(ctx->cam->dev,
-		 "XAGA-SVDETACH ctx-%d sv[%d]=%d dev=%d used_sv=%u\n",
-		 ctx->stream_id, sv_idx, ctx->sv_pipe[sv_idx]->id,
-		 camsv_dev ? camsv_dev->id : -1, ctx->used_sv_num);
-
-	if (camsv_dev) {
-		mtk_cam_sv_vf_on(camsv_dev, 0);
-		mtk_cam_sv_dev_stream_on(ctx, sv_idx, 0, 1);
-	}
-
-	for (i = 0; i < 2; i++) {
-		blist = i ? &ctx->sv_processing_buffer_list[sv_idx]
-			  : &ctx->sv_using_buffer_list[sv_idx];
-
-		spin_lock(&blist->lock);
-		list_for_each_entry_safe(buf_entry, buf_entry_prev,
-					 &blist->list, list_entry) {
-			list_del(&buf_entry->list_entry);
-			blist->cnt--;
-			mtk_cam_sv_wbuf_set_s_data(buf_entry, NULL);
-			mtk_cam_sv_working_buf_put(buf_entry);
-		}
-		spin_unlock(&blist->lock);
-	}
-
-	/* keep sv_pipe[]/used_sv_dev[] compact, they are walked 0..used_sv_num */
-	for (i = sv_idx; i + 1 < ctx->used_sv_num; i++) {
-		ctx->sv_pipe[i] = ctx->sv_pipe[i + 1];
-		ctx->used_sv_dev[i] = ctx->used_sv_dev[i + 1];
-	}
-	ctx->used_sv_num--;
-	ctx->sv_pipe[ctx->used_sv_num] = NULL;
-	ctx->used_sv_dev[ctx->used_sv_num] = 0;
 }
 
 static void mtk_camsv_pipeline_queue_setup(
@@ -2361,6 +2071,7 @@ static int mtk_camsv_pipeline_register(
 
 	/* Initialize subdev */
 	v4l2_subdev_init(sd, &mtk_camsv_subdev_ops);
+	sd->internal_ops = &mtk_camsv_subdev_internal_ops;
 	sd->entity.function = MEDIA_ENT_F_PROC_VIDEO_PIXEL_FORMATTER;
 	sd->entity.ops = &mtk_camsv_media_entity_ops;
 	sd->flags = V4L2_SUBDEV_FL_HAS_DEVNODE | V4L2_SUBDEV_FL_HAS_EVENTS;
@@ -2669,26 +2380,13 @@ static irqreturn_t mtk_irq_camsv(int irq, void *data)
 	imgo_overr_status = irq_status & CAMSV_INT_IMGO_OVERR_ST;
 	drop_status = irq_status & CAMSV_INT_IMGO_DROP_ST;
 
-	dev_info_ratelimited(dev,
-		"%i status:0x%x(err:0x%x) drop:0x%x imgo_dma_err:0x%x_%x fbc:0x%x/%x (imgo:0x%x%08x) in:%d tg_sen/dcif_set/tg_vf/tg_path:0x%x_%x_%x_%x frm:0x%x/%x grab:0x%x/%x imgoerr:0x%x\n",
+	dev_dbg(dev,
+		"%i status:0x%x(err:0x%x) drop:0x%x imgo_dma_err:0x%x_%x fbc:0x%x (imgo:0x%x%08x) in:%d tg_sen/dcif_set/tg_vf/tg_path:0x%x_%x_%x_%x\n",
 		camsv_dev->id,
 		irq_status, err_status,
 		drop_status, imgo_err_status, imgo_overr_status,
-		fbc_imgo_status,
-		readl_relaxed(camsv_dev->base + REG_CAMSV_FBC_IMGO_CTL1),
-		imgo_addr_msb, imgo_addr, dequeued_imgo_seq_no_inner,
-		tg_sen_mode, dcif_set, tg_vf_con, tg_path_cfg,
-		readl_relaxed(camsv_dev->base + REG_CAMSV_TG_FRMSIZE_ST),
-		readl_relaxed(camsv_dev->base + REG_CAMSV_TG_FRMSIZE_ST_R),
-		readl_relaxed(camsv_dev->base + REG_CAMSV_TG_SEN_GRAB_PXL),
-		readl_relaxed(camsv_dev->base + REG_CAMSV_TG_SEN_GRAB_LIN),
-		readl_relaxed(camsv_dev->base + REG_CAMSV_IMGO_ERR_STAT));
-	if (p_sv_probe)
-		xaga_sv_probe(camsv_dev);
-	if (p_sv_regdump && !xaga_sv_dumped) {
-		xaga_sv_dumped = 1;
-		xaga_sv_regdump(camsv_dev, "irq");
-	}
+		fbc_imgo_status, imgo_addr_msb, imgo_addr, dequeued_imgo_seq_no_inner,
+		tg_sen_mode, dcif_set, tg_vf_con, tg_path_cfg);
 	/*
 	 * In normal case, the next SOF ISR should come after HW PASS1 DONE ISR.
 	 * If these two ISRs come together, print warning msg to hint.
@@ -3145,6 +2843,7 @@ static void mtk_camsv_remove(struct platform_device *pdev)
 	pm_runtime_disable(dev);
 
 	component_del(dev, &mtk_camsv_component_ops);
+	return;
 }
 
 static int mtk_camsv_runtime_suspend(struct device *dev)

@@ -3,13 +3,12 @@
 // Copyright (c) 2019 MediaTek Inc.
 
 #include <linux/component.h>
+#include <linux/vmalloc.h>
 #include <linux/freezer.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
-#include <linux/timer.h>
-#include <linux/vmalloc.h>
 
 #include <linux/platform_data/mtk_ccd.h>
 #include <linux/pm_runtime.h>
@@ -29,6 +28,7 @@
 #include <media/v4l2-subdev.h>
 #include <media/media-entity.h>
 #include <uapi/linux/sched/types.h>
+
 
 #include "mtk_cam.h"
 #include "mtk_cam-ctrl.h"
@@ -64,21 +64,6 @@ static unsigned int debug_ae;
 module_param(debug_ae, uint, 0644);
 MODULE_PARM_DESC(debug_ae, "activates debug ae info");
 
-/* 1 = dump libccd's composed CQ (main+sub descriptors, register + first
- * values) at the ACK, where the offsets are authoritative. */
-unsigned int p_cqdump;
-module_param(p_cqdump, uint, 0644);
-
-/*
- * XAGA: CAMSV pixel mode.  3 = 8-pixel mode (the driver's hard-coded
- * default, required by the full-width main stream), 2 = 4-pixel,
- * 1 = 2-pixel, 0 = 1-pixel.  The PDAF stream is only 580 px wide, which is
- * not a multiple of 8, so a PD capture needs a narrower mode.
- */
-int p_sv_pxl = -1;
-module_param(p_sv_pxl, int, 0644);
-MODULE_PARM_DESC(p_sv_pxl, "CAMSV seninf pixel mode: 0=1px 1=2px 2=4px 3=8px, -1=auto (PDAF pads 1px, others 8px)");
-
 /* FIXME for CIO pad id */
 #define MTK_CAM_CIO_PAD_SRC		PAD_SRC_RAW0
 #define MTK_CAM_CIO_PAD_SINK		MTK_RAW_SINK
@@ -100,17 +85,7 @@ MODULE_DEVICE_TABLE(of, mtk_cam_of_ids);
 static void mtk_cam_register_iommu_tf_callback(struct mtk_raw_device *raw)
 {
 #ifdef CAMSYS_TF_DUMP_71_1
-	extern void (*mtk_iommu_mt6895_fault_hook)(int larb, int port,
-						   u64 iova);
-
-	/* mainline: the per-port iommu callback table is a stub; use the
-	 * global hook in the ported mt6895 iommu driver so the CQ/DMA
-	 * dump runs at every mm-iommu fault.
-	 */
-	mtk_iommu_mt6895_fault_hook = mtk_cam_translation_fault_hook;
-
-	dev_info(raw->dev, "[XAGA-TF] iommu fault hook registered (raw id %d)\n",
-		 raw->id);
+	dev_dbg(raw->dev, "%s : raw->id:%d\n", __func__, raw->id);
 
 	if (raw->id == RAW_A) {
 		mtk_iommu_register_fault_callback(M4U_PORT_L16_CAM2_IMGP_R1,
@@ -343,17 +318,7 @@ void mtk_cam_s_data_update_timestamp(struct mtk_cam_buffer *buf,
 	node = mtk_cam_vbq_to_vdev(vb->vb2_queue);
 
 	buf->vbb.sequence = s_data->frame_seq_no;
-	/*
-	 * The sv frame-start path stamps s_data from a request lookup
-	 * that races buffer reuse, so the captured timestamps can go
-	 * backwards across delivered buffers. Userspace (ffmpeg/ffplay)
-	 * paces on them and stalls for seconds at a time. Buffer
-	 * completion order is monotonic, so stamp the completion time
-	 * for the sv pipes; raw pipes keep the capture-time stamp.
-	 */
-	if (!is_raw_subdev(node->uid.pipe_id))
-		vb->timestamp = ktime_get_ns();
-	else if (vb->vb2_queue->timestamp_flags & V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC)
+	if (vb->vb2_queue->timestamp_flags & V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC)
 		vb->timestamp = s_data->timestamp_mono;
 	else
 		vb->timestamp = s_data->timestamp;
@@ -408,13 +373,6 @@ static void mtk_cam_req_return_pipe_buffers(struct mtk_cam_request *req,
 		buf = mtk_cam_s_data_get_vbuf(s_data_pipe, i);
 		if (!buf)
 			continue;
-		/*
-		 * CAM_YUV image: copy it into the buffer being handed back.
-		 * Safe here because the buffer is still queued and therefore
-		 * still mapped - unlike the IRQ path, which raced teardown.
-		 */
-		if (is_raw_subdev(pipe_id) && i == MTK_RAW_MAIN_STREAM_OUT)
-			xaga_yuv_frame_copy(&buf->vbb.vb2_buf);
 		buf_ret[buf_ret_cnt++] = buf;
 		/* clean the stream data for req reinit case */
 		mtk_cam_s_data_reset_vbuf(s_data_pipe, i);
@@ -434,18 +392,6 @@ static void mtk_cam_req_return_pipe_buffers(struct mtk_cam_request *req,
 	for (i = 0; i < buf_ret_cnt; i++) {
 		buf = buf_ret[i];
 		vb = &buf->vbb.vb2_buf;
-		/*
-		 * XAGA: a request that outlived its vb2 queue (e.g. the queue was
-		 * released while the ctx still held the request) must not be
-		 * walked any further - vb2_queue is NULL and
-		 * mtk_cam_vbq_to_vdev() would dereference garbage.
-		 */
-		if (!vb->vb2_queue) {
-			dev_info(cam->dev,
-				 "%s:%s:pipe(%d) buffer without a queue, skip\n",
-				 __func__, req->req.debug_str, pipe_id);
-			continue;
-		}
 		node = mtk_cam_vbq_to_vdev(vb->vb2_queue);
 		if (node->uid.pipe_id != pipe_id) {
 			dev_info(cam->dev,
@@ -829,14 +775,8 @@ int mtk_cam_dequeue_req_frame(struct mtk_cam_ctx *ctx,
 			continue;
 		}
 
-		/*
-		 * The running list is ordered by sequence only in the HAL flow.
-		 * Internal (request-less) pool requests get re-sequenced when
-		 * reused, so scan the whole list and collect every frame the
-		 * hardware has already passed.
-		 */
 		if (s_data->frame_seq_no > dequeued_frame_seq_no)
-			continue;
+			goto STOP_SCAN;
 
 		deq_s_data[s_data_cnt++] = s_data;
 		if (s_data_cnt >= 18) {
@@ -888,7 +828,6 @@ STOP_SCAN:
 					   MTK_CAM_REQ_STATE_RUNNING,
 					   MTK_CAM_REQ_STATE_DELETING))
 				del_req = true;
-				pr_info("XAGA-DEQDEC %ps pipe=%d done=0x%x ctxpipe=0x%x campipe=0x%x del_req=%d\n", (void *)__builtin_return_address(0), pipe_id, req->done_status, ctx->streaming_pipe, ctx->cam->streaming_pipe, del_req);
 		}
 		if (is_raw_subdev(pipe_id))
 			vaddr = mtk_cam_get_vbuf_va(ctx, s_data, MTK_RAW_META_OUT_0);
@@ -957,7 +896,7 @@ STOP_SCAN:
 			}
 		}
 
-		if (del_req && !(req->flags & MTK_CAM_REQ_FLAG_NO_REQ)) {
+		if (del_req) {
 			mtk_cam_del_req_from_running(ctx, req, pipe_id);
 			dequeue_cnt++;
 		}
@@ -1282,8 +1221,6 @@ STOP_SCAN:
 			list_del(&req->list);
 			cam->running_job_count--;
 			spin_unlock(&cam->running_job_lock);
-			/* keep the IN_RUNNING flag consistent with linkage */
-			req->flags &= ~MTK_CAM_REQ_FLAG_IN_RUNNING;
 		} else {
 			dev_info(cam->dev,
 				 "%s:%s:pipe(%d):seq(%d): skip remove req from running list\n",
@@ -3290,9 +3227,9 @@ static int mtk_cam_req_update(struct mtk_cam_device *cam,
 static int mtk_cam_dev_req_is_stream_on(struct mtk_cam_device *cam,
 					struct mtk_cam_request *req)
 {
-	dev_info(cam->dev,
-		"XAGA-STRON pipe_used(0x%x), streaming_pipe(0x%x), req(%s)\n",
-		req->pipe_used, cam->streaming_pipe,
+	dev_dbg(cam->dev,
+		"%s: pipe_used(0x%x), streaming_pipe(0x%x), req(%s)\n",
+		__func__, req->pipe_used, cam->streaming_pipe,
 		req->req.debug_str);
 	return (req->pipe_used & cam->streaming_pipe) == req->pipe_used;
 }
@@ -3534,7 +3471,7 @@ void mtk_cam_dev_req_try_queue(struct mtk_cam_device *cam)
 	unsigned long flags;
 
 	if (!cam->streaming_ctx) {
-		dev_info(cam->dev, "XAGA-TRYQ streams are off\n");
+		dev_dbg(cam->dev, "streams are off\n");
 		return;
 	}
 
@@ -3565,14 +3502,8 @@ void mtk_cam_dev_req_try_queue(struct mtk_cam_device *cam)
 	}
 	spin_unlock(&cam->pending_job_lock);
 
-	if (!enqueue_req_cnt) {
-		dev_info(cam->dev,
-			 "XAGA-TRYQ none runnable (streaming_pipe=0x%x)\n",
-			 cam->streaming_pipe);
+	if (!enqueue_req_cnt)
 		return;
-	}
-	dev_info(cam->dev, "XAGA-TRYQ runnable=%d (streaming_pipe=0x%x)\n",
-		 enqueue_req_cnt, cam->streaming_pipe);
 
 	list_for_each_entry_safe(req, req_prev, &equeue_list, list) {
 		for (i = 0; i < cam->max_stream_num; i++) {
@@ -3734,7 +3665,6 @@ static struct media_request *mtk_cam_req_alloc(struct media_device *mdev)
 	spin_lock_init(&cam_req->done_status_lock);
 	mutex_init(&cam_req->fs.op_lock);
 
-	dev_info(mdev->dev, "XAGA-REQALLOC %p\n", cam_req);
 	return &cam_req->req;
 }
 
@@ -3743,16 +3673,6 @@ static void mtk_cam_req_free(struct media_request *req)
 	struct mtk_cam_request *cam_req = to_mtk_cam_req(req);
 
 	vfree(cam_req);
-}
-
-static int mtk_cam_req_validate(struct media_request *req)
-{
-	struct mtk_cam_device *cam =
-		container_of(req->mdev, struct mtk_cam_device, media_dev);
-	int ret = vb2_request_validate(req);
-
-	dev_info(cam->dev, "XAGA-VALID %s ret=%d\n", req->debug_str, ret);
-	return ret;
 }
 
 static int mtk_cam_req_chk_job_list(struct mtk_cam_device *cam,
@@ -3810,232 +3730,6 @@ static void mtk_cam_req_p_data_init(struct mtk_cam_request *req,
 static inline void mtk_cam_req_cnt_init(struct mtk_cam_request *req)
 {
 	atomic_set(&req->ref_cnt, 0);
-}
-
-static struct mtk_cam_request *mtk_cam_no_req_create(struct mtk_cam_device *cam,
-						     unsigned int pipe_id)
-{
-	struct mtk_cam_request *cam_req;
-
-	/**
-	 * Lazily create an internal request used for buffers queued
-	 * without a media request (standard v4l2 userspace). It lives
-	 * for the lifetime of the driver; it is never completed as a
-	 * media request, only its stream data is used by the frame
-	 * pipeline.
-	 */
-	cam_req = to_mtk_cam_req(cam->media_dev.ops->req_alloc(&cam->media_dev));
-	if (IS_ERR(cam_req))
-		return NULL;
-
-	/* replicate the init that media_request_alloc() performs */
-	cam_req->req.mdev = &cam->media_dev;
-	cam_req->req.state = MEDIA_REQUEST_STATE_IDLE;
-	cam_req->req.num_incomplete_objects = 0;
-	kref_init(&cam_req->req.kref);
-	INIT_LIST_HEAD(&cam_req->req.objects);
-	spin_lock_init(&cam_req->req.lock);
-	init_waitqueue_head(&cam_req->req.poll_wait);
-	cam_req->req.updating_count = 0;
-	cam_req->req.access_count = 0;
-	snprintf(cam_req->req.debug_str, sizeof(cam_req->req.debug_str),
-		 "no-req:%d", pipe_id);
-
-	cam_req->pipe_used = 1 << pipe_id;
-	cam_req->flags = 0;
-	mtk_cam_req_cnt_init(cam_req);
-	mtk_cam_req_p_data_init(cam_req, pipe_id, 1);
-	mtk_cam_fs_reset(&cam_req->fs);
-
-	/*
-	 * XAGA: request-less requests never go through mtk_cam_req_update(),
-	 * which is the only other place that INIT_WORK()s the per-frame works.
-	 * queue_work() on a work item that was never INIT_WORK()ed trips the
-	 * workqueue's __queue_work() warning and the frame then never
-	 * completes.  This bites the CAMSV (PDAF) pipe as soon as it streams
-	 * inside a shared raw ctx: its frame-done has to travel through
-	 * frame_done_work just like the raw pipe's.
-	 */
-	{
-		struct mtk_cam_request_stream_data *s_data;
-
-		s_data = mtk_cam_req_get_s_data(cam_req, pipe_id, 0);
-		if (s_data) {
-			INIT_WORK(&s_data->frame_done_work.work,
-				  mtk_cam_frame_done_work);
-			INIT_WORK(&s_data->meta1_done_work.work,
-				  mtk_cam_meta1_done_work);
-			INIT_WORK(&s_data->sv_work.work, mtk_cam_sv_work);
-		}
-	}
-
-	return cam_req;
-}
-
-static void mtk_cam_no_req_add_to_running(struct mtk_cam_device *cam,
-					  struct mtk_cam_request *no_req)
-{
-	dev_info(cam->dev, "XAGA-ADD2RUN %s seq=%d cnt=%d\n",
-		 no_req->req.debug_str,
-		 no_req->p_data[no_req->pipe_used ?
-			__fls(no_req->pipe_used) : 0].s_data[0].frame_seq_no,
-		 cam->running_job_count);
-	spin_lock(&cam->running_job_lock);
-	/*
-	 * The object may still be linked from a previous session (the
-	 * streamoff purge is skipped when a subdev fails to stop).
-	 * Unlink it first: re-initializing a linked node would corrupt
-	 * the running list chain.
-	 */
-	if (no_req->flags & MTK_CAM_REQ_FLAG_IN_RUNNING) {
-		list_del_init(&no_req->list);
-		cam->running_job_count--;
-	}
-	cam->running_job_count++;
-	list_add_tail(&no_req->list, &cam->running_job_list);
-	spin_unlock(&cam->running_job_lock);
-	no_req->flags |= MTK_CAM_REQ_FLAG_IN_RUNNING;
-	mtk_cam_dev_req_enqueue(cam, no_req);
-}
-
-void mtk_cam_no_req_register_state(struct mtk_cam_ctx *ctx,
-				   struct mtk_cam_request *req,
-				   unsigned int pipe_id)
-{
-	struct mtk_cam_request_stream_data *s_data;
-	struct mtk_camsys_sensor_ctrl *sensor_ctrl = &ctx->sensor_ctrl;
-	struct mtk_camsys_ctrl_state *state_tmp, *state_prev;
-	int state_cnt;
-
-	s_data = mtk_cam_req_get_s_data(req, pipe_id, 0);
-	if (!s_data || s_data->state.estate != E_STATE_READY)
-		return;
-
-	/*
-	 * Register the request's state element directly instead of
-	 * queueing the full sensor work: our sensor settings are
-	 * static, and the per-frame sensor work cannot keep up with
-	 * the frame rate (it falls behind until the hardware stalls).
-	 */
-	spin_lock(&sensor_ctrl->camsys_state_lock);
-
-	/* never leave a stale element of this request queued */
-	list_for_each_entry_safe(state_tmp, state_prev,
-		&sensor_ctrl->camsys_state_list, state_element) {
-		if (state_tmp == &s_data->state) {
-			list_del(&state_tmp->state_element);
-			break;
-		}
-	}
-
-	/*
-	 * Cap the queue at two elements: the state machine's HW_DELAY
-	 * guard (mtk_camsys_camsv_state_handle) returns PASS_CQ_HW_DELAY
-	 * once STATE_NUM_AT_SOF (3) elements are queued, and in this
-	 * flow elements stay in E_STATE_SENSOR forever, so the list
-	 * would otherwise grow unbounded and stall the pipeline.
-	 */
-	state_cnt = 0;
-	list_for_each_entry(state_tmp,
-		&sensor_ctrl->camsys_state_list, state_element)
-		state_cnt++;
-	while (state_cnt >= 2) {
-		state_tmp = list_first_entry(&sensor_ctrl->camsys_state_list,
-			struct mtk_camsys_ctrl_state, state_element);
-		list_del(&state_tmp->state_element);
-		state_cnt--;
-	}
-
-	list_add_tail(&s_data->state.state_element,
-		      &sensor_ctrl->camsys_state_list);
-	atomic_set(&sensor_ctrl->sensor_request_seq_no,
-		   s_data->frame_seq_no);
-	spin_unlock(&sensor_ctrl->camsys_state_lock);
-	state_transition(&s_data->state, E_STATE_READY, E_STATE_SENSOR);
-}
-
-struct mtk_cam_request *mtk_cam_no_req_get(struct mtk_cam_device *cam,
-					   struct mtk_cam_video_device *node,
-					   struct vb2_buffer *vb)
-{
-	struct mtk_cam_request *cam_req;
-	struct mtk_cam_request_stream_data *s_data;
-	struct mtk_cam_ctx *ctx;
-	unsigned long flags;
-	unsigned int pipe_id = node->uid.pipe_id;
-	unsigned int slot, seq;
-
-	spin_lock_irqsave(&cam->pending_job_lock, flags);
-
-	/*
-	 * Sequences are session-monotonic: the streamoff path resets
-	 * no_req_seq to 0 (and clears the pool), so every session starts
-	 * at seq 1. A pool-idle scan here would be racy (the app may
-	 * momentarily have all buffers dequeued mid-session) and cause
-	 * sequence collisions.
-	 */
-
-	seq = ++cam->no_req_seq[pipe_id];
-	slot = vb->index % MTK_CAM_NO_REQ_NUM;
-	cam_req = cam->no_req_req[pipe_id][slot];
-	spin_unlock_irqrestore(&cam->pending_job_lock, flags);
-
-	dev_info(cam->dev, "XAGA-NRGET pipe=%d buf=%d slot=%d seq=%d obj=%s\n",
-		 pipe_id, vb->index, slot, seq, cam_req ? "reuse" : "create");
-
-	if (!cam_req) {
-		cam_req = mtk_cam_no_req_create(cam, pipe_id);
-		if (!cam_req)
-			return NULL;
-		cam_req->flags |= MTK_CAM_REQ_FLAG_NO_REQ;
-		spin_lock_irqsave(&cam->pending_job_lock, flags);
-		if (cam->no_req_req[pipe_id][slot]) {
-			spin_unlock_irqrestore(&cam->pending_job_lock, flags);
-			media_request_put(&cam_req->req);
-			cam_req = cam->no_req_req[pipe_id][slot];
-		} else {
-			cam->no_req_req[pipe_id][slot] = cam_req;
-			spin_unlock_irqrestore(&cam->pending_job_lock, flags);
-		}
-	}
-	/* reused objects must keep the no-req semantics too */
-	cam_req->flags |= MTK_CAM_REQ_FLAG_NO_REQ;
-
-	/*
-	 * Per-frame state: this buffer belongs to frame `seq`. The
-	 * per-frame works and done_status are reset here, mirroring
-	 * what mtk_cam_req_update() does for request-carrying buffers.
-	 */
-	s_data = mtk_cam_req_get_s_data(cam_req, pipe_id, 0);
-	if (s_data) {
-		s_data->frame_seq_no = seq;
-		s_data->no_frame_done_cnt = 0;
-		atomic_set(&s_data->sensor_work.is_queued, 0);
-		atomic_set(&s_data->seninf_s_fmt_work.is_queued, 0);
-		atomic_set(&s_data->frame_done_work.is_queued, 0);
-		atomic_set(&s_data->meta1_done_work.is_queued, 0);
-		atomic_set(&s_data->buf_state, -1);
-		cam_req->done_status = 0;
-		atomic_set(&cam_req->state, MTK_CAM_REQ_STATE_RUNNING);
-		/*
-		 * The sensor-ctrl state machine consumes the per-request state
-		 * element once per frame; a reused request must look like a
-		 * fresh one so its element gets re-registered by the sensor
-		 * work (see mtk_cam_sensor_worker_in_sensorctrl).
-		 */
-		s_data->state.estate = E_STATE_READY;
-	}
-
-	/*
-	 * A pool request created mid-session (more buffers than the
-	 * pool size) must join the running job list right away.
-	 */
-	ctx = mtk_cam_find_ctx(cam, &node->vdev.entity);
-	if (ctx && ctx->streaming &&
-	    !(cam_req->flags & MTK_CAM_REQ_FLAG_IN_RUNNING))
-		mtk_cam_no_req_add_to_running(cam, cam_req);
-
-	return cam_req;
 }
 
 static unsigned int mtk_cam_req_get_pipe_used(struct media_request *req)
@@ -4098,8 +3792,6 @@ static void mtk_cam_req_queue(struct media_request *req)
 	struct mtk_cam_device *cam =
 		container_of(req->mdev, struct mtk_cam_device, media_dev);
 
-	dev_info(cam->dev, "XAGA-REQQ %s\n", req->debug_str);
-
 	/* reset done status */
 	cam_req->done_status = 0;
 	cam_req->pipe_used = mtk_cam_req_get_pipe_used(req);
@@ -4144,17 +3836,10 @@ static int mtk_cam_link_notify(struct media_link *link, u32 flags,
 	struct v4l2_subdev *subdev;
 	struct mtk_cam_ctx *ctx;
 	struct mtk_cam_device *cam;
-	int request_fd = 0; /* mainline: no vendor-hook request fd */
+	int request_fd = link->android_vendor_data1;
 	struct media_request *req;
 	struct mtk_cam_request *cam_req;
 	struct mtk_cam_request_stream_data *stream_data;
-
-	/* XAGA diag: link_notify entry (EINVAL hunt) */
-	dev_info(link->source->entity->graph_obj.mdev->dev,
-		 "XAGA-LNOTIFY %s:%u -> %s:%u flags=0x%x notif=%s\n",
-		 source->name, link->source->index,
-		 sink->name, link->sink->index, flags,
-		 notification == MEDIA_DEV_NOTIFY_PRE_LINK_CH ? "PRE" : "POST");
 
 	if (source->function != MEDIA_ENT_F_VID_IF_BRIDGE ||
 		notification != MEDIA_DEV_NOTIFY_POST_LINK_CH)
@@ -4164,16 +3849,8 @@ static int mtk_cam_link_notify(struct media_link *link, u32 flags,
 	cam = container_of(subdev->v4l2_dev->mdev, struct mtk_cam_device, media_dev);
 
 	ctx = mtk_cam_find_ctx(cam, sink);
-	if (!ctx || !ctx->streaming || !(flags & MEDIA_LNK_FL_ENABLED)) {
-		/* XAGA diag: this is the ONLY place that sets ctx_link_update.
-		 * Without it mtk_cam_req_seninf_change() never runs, the TG never
-		 * gets TG_VFDATA_EN and no frame starts.
-		 */
-		dev_info(link->source->entity->graph_obj.mdev->dev,
-			 "XAGA-LNOTIFY rejected: ctx=%d streaming=%d flags=0x%x (need bridge+POST+streaming+ENABLED)",
-			 !!ctx, ctx ? ctx->streaming : -1, flags);
+	if (!ctx || !ctx->streaming || !(flags & MEDIA_LNK_FL_ENABLED))
 		return v4l2_pipeline_link_notify(link, flags, notification);
-	}
 
 	req = media_request_get_by_fd(&cam->media_dev, request_fd);
 	if (IS_ERR(req)) {
@@ -4189,10 +3866,10 @@ static int mtk_cam_link_notify(struct media_link *link, u32 flags,
 	cam_req->ctx_link_update |= 1 << ctx->stream_id;
 	media_request_put(req);
 
-	dev_info(cam->dev, "XAGA-LNOTIFY accepted ctx:%d req:%s old:%s new:%s ctx_link_update=0x%x\n",
+	dev_dbg(cam->dev, "link_change ctx:%d, req:%s, old seninf:%s, new seninf:%s\n",
 		ctx->stream_id, req->debug_str,
 		stream_data->seninf_old->name,
-		stream_data->seninf_new->name, cam_req->ctx_link_update);
+		stream_data->seninf_new->name);
 
 	return v4l2_pipeline_link_notify(link, flags, notification);
 }
@@ -4201,7 +3878,7 @@ static const struct media_device_ops mtk_cam_dev_ops = {
 	.link_notify = mtk_cam_link_notify,
 	.req_alloc = mtk_cam_req_alloc,
 	.req_free = mtk_cam_req_free,
-	.req_validate = mtk_cam_req_validate,
+	.req_validate = vb2_request_validate,
 	.req_queue = mtk_cam_req_queue,
 };
 
@@ -4641,8 +4318,6 @@ static void isp_composer_uninit(struct mtk_cam_ctx *ctx)
 	ctx->rpmsg_dev = NULL;
 }
 
-
-
 static int isp_composer_handle_ack(struct mtk_cam_device *cam,
 				   struct mtkcam_ipi_event *ipi_msg)
 {
@@ -4659,17 +4334,6 @@ static int isp_composer_handle_ack(struct mtk_cam_device *cam,
 	struct mtk_mraw_device *mraw_dev;
 
 	ctx = &cam->ctxs[ipi_msg->cookie.session_id];
-
-	if (p_cqdump)
-	dev_info(cam->dev,
-		 "XAGA-CCD ack: ENTER sess=%d frame=%d ret=%d cq=%d/%d sub=%d/%d streaming=%d\n",
-		 ipi_msg->cookie.session_id, ipi_msg->cookie.frame_no,
-		 ipi_msg->ack_data.ret,
-		 ipi_msg->ack_data.frame_result.cq_desc_offset,
-		 ipi_msg->ack_data.frame_result.cq_desc_size,
-		 ipi_msg->ack_data.frame_result.sub_cq_desc_offset,
-		 ipi_msg->ack_data.frame_result.sub_cq_desc_size,
-		 ctx->streaming);
 
 	/* check if the ctx is streaming */
 	spin_lock(&ctx->streaming_lock);
@@ -4706,9 +4370,6 @@ static int isp_composer_handle_ack(struct mtk_cam_device *cam,
 	/* get from using list */
 	if (list_empty(&ctx->using_buffer_list.list)) {
 		spin_unlock(&ctx->using_buffer_list.lock);
-		dev_info(cam->dev,
-			 "XAGA-CCD ack: BAIL using_buffer_list EMPTY (frame=%d)\n",
-			 ipi_msg->cookie.frame_no);
 		return -EINVAL;
 	}
 
@@ -4731,10 +4392,9 @@ static int isp_composer_handle_ack(struct mtk_cam_device *cam,
 
 	s_data = mtk_cam_wbuf_get_s_data(buf_entry);
 	if (!s_data) {
+		dev_dbg(dev, "ctx:%d no req for ack frame_num:%d\n",
+			ctx->stream_id, ctx->composed_frame_seq_no);
 		spin_unlock(&ctx->using_buffer_list.lock);
-		dev_info(cam->dev,
-			 "XAGA-CCD ack: BAIL no s_data (frame=%d)\n",
-			 ipi_msg->cookie.frame_no);
 		return -EINVAL;
 	}
 
@@ -4762,62 +4422,6 @@ static int isp_composer_handle_ack(struct mtk_cam_device *cam,
 		ipi_msg->ack_data.frame_result.sub_cq_desc_offset;
 	buf_entry->sub_cq_desc_size =
 		ipi_msg->ack_data.frame_result.sub_cq_desc_size;
-
-	if (p_cqdump) {
-		u8 *cva = (u8 *)buf_entry->buffer.va;
-		dma_addr_t ciova = buf_entry->buffer.iova;
-		int t, di;
-
-		dev_info(cam->dev,
-			 "XAGA-CCDCQ BUF workbuf iova=0x%llx size=%u (range 0x%llx..0x%llx)\n",
-			 (u64)ciova, buf_entry->buffer.size,
-			 (u64)ciova, (u64)ciova + buf_entry->buffer.size);
-
-		for (t = 0; t < 2; t++) {
-			u32 off = t ? buf_entry->sub_cq_desc_offset :
-				      buf_entry->cq_desc_offset;
-			u32 sz = t ? buf_entry->sub_cq_desc_size :
-				     buf_entry->cq_desc_size;
-			struct mtk_cq_desc *cd;
-			u32 n;
-
-			if (!sz || off + sz > buf_entry->buffer.size)
-				continue;
-			cd = (struct mtk_cq_desc *)(cva + off);
-			n = sz / sizeof(*cd);
-			dev_info(cam->dev,
-				 "XAGA-CCDCQ %s off=%u size=%u n=%u\n",
-				 t ? "SUB" : "MAIN", off, sz, n);
-			for (di = 0; di < (int)n; di++) {
-				u32 ctrl = cd[di].ctrl;
-				u32 reg = (ctrl & 0xffff) |
-					  (((ctrl >> 27) & 0x1f) << 16);
-				u32 cnt = ((ctrl >> 16) & 0x1ff) + 1;
-				u32 *v = NULL;
-
-				if ((ctrl & MTK_CQ_DESC_TYPE_MASK) ==
-				    MTK_CQ_DESC_TYPE_END) {
-					dev_info(cam->dev, "XAGA-CCDCQ [%d] END\n", di);
-					continue;
-				}
-				if (cd[di].values_iova >= ciova &&
-				    cd[di].values_iova < ciova + buf_entry->buffer.size)
-					v = (u32 *)(cva + (cd[di].values_iova - ciova));
-				dev_info(cam->dev,
-					 "XAGA-CCDCQ [%d] reg=%05x cnt=%u ctrl=%08x iova=%llx%s v=%08x %08x %08x %08x %08x %08x %08x %08x\n",
-					 di, reg, cnt, ctrl,
-					 cd[di].values_iova,
-					 v ? "" : " EXT(in another buffer)",
-					 v ? v[0] : 0, (v && cnt > 1) ? v[1] : 0,
-					 (v && cnt > 2) ? v[2] : 0,
-					 (v && cnt > 3) ? v[3] : 0,
-					 (v && cnt > 4) ? v[4] : 0,
-					 (v && cnt > 5) ? v[5] : 0,
-					 (v && cnt > 6) ? v[6] : 0,
-					 (v && cnt > 7) ? v[7] : 0);
-			}
-		}
-	}
 
 	/* Do nothing if the user doesn't enable force dump */
 	if (mtk_cam_feature_is_mstream(s_data->feature.raw_feature) ||
@@ -4876,15 +4480,6 @@ static int isp_composer_handle_ack(struct mtk_cam_device *cam,
 		spin_unlock(&ctx->processing_buffer_list.lock);
 	}
 
-	if (p_cqdump)
-		dev_info(cam->dev,
-			 "XAGA-CCD ack: cond frame=%d is_ts=%d is_m2m=%d is_mux=%d -> %s\n",
-			 ctx->composed_frame_seq_no,
-			 mtk_cam_is_time_shared(ctx), mtk_cam_is_m2m(ctx),
-			 is_mux_change_with_apply_cq,
-			 ((ctx->composed_frame_seq_no == 1 &&
-			   !mtk_cam_is_time_shared(ctx)) || is_m2m_apply_cq ||
-			  is_mux_change_with_apply_cq) ? "APPLY" : "DEFER");
 	if ((ctx->composed_frame_seq_no == 1 && !mtk_cam_is_time_shared(ctx)) ||
 	    is_m2m_apply_cq || is_mux_change_with_apply_cq) {
 		struct device *dev;
@@ -4907,11 +4502,7 @@ static int isp_composer_handle_ack(struct mtk_cam_device *cam,
 
 		dev = mtk_cam_find_raw_dev(cam, ctx->pipe->enabled_raw);
 		if (!dev) {
-			dev_info(cam->dev,
-				 "XAGA-CCD ack: NO RAW DEV enabled_raw=0x%x frame=%d num_raw_drivers=%d\n",
-				 ctx->pipe->enabled_raw,
-				 ctx->composed_frame_seq_no,
-				 cam->num_raw_drivers);
+			dev_dbg(dev, "frm#1 raw device not found\n");
 			return -EINVAL;
 		}
 
@@ -4927,16 +4518,6 @@ static int isp_composer_handle_ack(struct mtk_cam_device *cam,
 		/* mmqos update */
 		mtk_cam_qos_bw_calc(ctx, s_data->raw_dmas, false);
 
-		if (p_cqdump)
-			dev_info(cam->dev,
-				 "XAGA-CCD ack: APPLY frame=%d iova=0x%llx cq=%u/%u sub=%u/%u enabled_raw=0x%x\n",
-				 ctx->composed_frame_seq_no,
-				 (u64)buf_entry->buffer.iova,
-				 buf_entry->cq_desc_size,
-				 buf_entry->cq_desc_offset,
-				 buf_entry->sub_cq_desc_size,
-				 buf_entry->sub_cq_desc_offset,
-				 ctx->pipe->enabled_raw);
 		apply_cq(raw_dev, 1, buf_entry->buffer.iova,
 			 buf_entry->cq_desc_size,
 			 buf_entry->cq_desc_offset,
@@ -4995,12 +4576,6 @@ static int isp_composer_handle_ack(struct mtk_cam_device *cam,
 	spin_unlock(&ctx->composed_buffer_list.lock);
 
 	spin_unlock(&ctx->using_buffer_list.lock);
-	if (p_cqdump)
-		dev_info(cam->dev,
-			 "XAGA-CCD ack: DEFER frame=%d composed_delay_seq=%d used_raw=%d cnt=%d\n",
-			 s_data->frame_seq_no,
-			 atomic_read(&ctx->composed_delay_seq_no),
-			 ctx->used_raw_num, ctx->composed_buffer_list.cnt);
 	/*composed delay to over sof, to keep fps, trigger cq here by conditions*/
 	if (s_data->frame_seq_no == atomic_read(&ctx->composed_delay_seq_no)) {
 		dev = mtk_cam_find_raw_dev(cam, ctx->pipe->enabled_raw);
@@ -5101,8 +4676,7 @@ static void isp_tx_frame_worker(struct work_struct *work)
 	cam = ctx->cam;
 
 	if (ctx->used_raw_num == 0) {
-		/* XAGA diag: promoted from dev_dbg (raw frame tx trace) */
-		dev_info(cam->dev, "XAGA-TXRAW raw is un-used, skip frame work");
+		dev_dbg(cam->dev, "raw is un-used, skip frame work");
 		return;
 	}
 
@@ -5204,20 +4778,6 @@ static void isp_tx_frame_worker(struct work_struct *work)
 			if (req->pipe_used & (1 << ctx->mraw_pipe[i]->id)) {
 				mraw_dev = get_mraw_dev(cam, ctx->mraw_pipe[i]);
 				mraw_dev->is_enqueued = 1;
-
-				/*
-				 * XAGA: start the MRAW here.
-				 *
-				 * This is the first point where is_enqueued is
-				 * set, and mtk_cam_mraw_top_enable() only raises
-				 * VF when it is.  The call from
-				 * mtk_cam_ctx_stream_on() runs earlier - before
-				 * the first request is prepared - so it can miss
-				 * it ("CMOS is off"), leaving [1st-CQD] all done
-				 * stuck at 0 and the ctx watchdog firing even
-				 * though the sensor streams.
-				 */
-				mtk_cam_mraw_dev_stream_on(ctx, i, 1);
 			} else {
 				/* not queued for first frame, so update cq done directly */
 				ctx->cq_done_status |= (1 << ctx->mraw_pipe[i]->id);
@@ -5304,87 +4864,29 @@ static void isp_tx_frame_worker(struct work_struct *work)
 		cam->ctxs[session->session_id].buf_pool.working_buf_iova;
 	frame_data->cur_workbuf_size = buf_entry->buffer.size;
 
-	/*
-	 * XAGA: the userspace CCD composer (libccd) reads the per-DMA
-	 * descriptors with the vendor frame_param layout, not ours:
-	 *
-	 *   img_outs[i] base = 0x48 + i*0x918
-	 *     +0x00 format(u32)  +0x04 w(u16) h(u16)  +0x08 stride[CAM_MAX_PLANENUM=8]
-	 *     +0x18 buf[0][0].iova(u64)  +0x20 ccd_fd  +0x24 size
-	 *   (== 24 + 18*8*16 = 2328 = 0x918 exactly)
-	 *
-	 * It gates every DMA branch on img_outs[i].buf[0][0].iova != 0
-	 * (mask bits 10..14 for yuvo1..5) and takes the ipi-fmt from
-	 * img_outs[i].fmt.format.  Our own layout puts them near 0x4BB2,
-	 * which libccd never looks at, so mirror them here.  We read from
-	 * the in-kernel struct, so clobbering the slot is safe; our
-	 * meta_outputs/meta_inputs live beyond 0x8C70 and survive.
-	 */
-	{
-		unsigned int k;
-
-		for (k = 0; k < CAM_MAX_IMAGE_OUTPUT; k++) {
-			struct mtkcam_ipi_img_output *o =
-				&req_stream_data->frame_params.img_outs[k];
-			unsigned char *p;
-
-			if (!o->buf[0][0].iova)
-				continue;
-			p = (unsigned char *)frame_data +
-			    0x48 + (size_t)k * 0x918;
-			*(u32 *)(p + 0x00) = o->fmt.format;
-			*(u16 *)(p + 0x04) = (u16)o->fmt.s.w;
-			*(u16 *)(p + 0x06) = (u16)o->fmt.s.h;
-			*(u16 *)(p + 0x08) = o->fmt.stride[0];
-			*(u64 *)(p + 0x18) = o->buf[0][0].iova;
-			*(u32 *)(p + 0x20) = o->buf[0][0].ccd_fd;
-			*(u32 *)(p + 0x24) = o->buf[0][0].size;
-			p[-2] = o->uid.pipe_id;
-			p[-1] = o->uid.id;
-			dev_info(cam->dev,
-				 "XAGA-VFMT out[%u] @0x%lx fmt=%d %ux%u str=%u iova=0x%llx size=%u\n",
-				 k, (unsigned long)(0x48 + (size_t)k * 0x918),
-				 o->fmt.format, o->fmt.s.w, o->fmt.s.h,
-				 o->fmt.stride[0],
-				 (u64)o->buf[0][0].iova, o->buf[0][0].size);
-		}
-	}
-
 	res_user = mtk_cam_s_data_get_res(req_stream_data);
 	if (ctx->pipe->res_config.bin_limit == BIN_OFF)
 		frame_data->raw_param.bin_flag = BIN_OFF;
 	else
 		frame_data->raw_param.bin_flag = ctx->pipe->res_config.bin_limit;
 
-	/*
-	 * XAGA mainline: compose a minimal CQ table directly in the kernel
-	 * instead of waiting for the userspace CCD daemon to ACK our rpmsg.
-	 *
-	 * This replicates the composer-ACK path of
-	 * isp_composer_handle_ack(): move the buffer from the using list to
-	 * the composed list (like the vendor ACK with composed_seq == seq
-	 * does), bump composed_frame_seq_no, and let the SOF handler
-	 * (mtk_camsys_raw_frame_start) perform the per-frame apply_cq().
-	 * The very first frame is applied immediately with initial=1 so the
-	 * raw engine starts even before the first SOF.
-	 */
-	if (ctx->pipe && ctx->pipe->enabled_raw) {
-		/* XAGA: CCD/libccd composer mode.  Hand the prepared
-		 * CAM_CMD_FRAME event to the CCD exactly like the vendor
-		 * does and let the ACK handler apply the composed CQ.
-		 */
-		int cret;
+	if (ctx->rpmsg_dev) {
+		MTK_CAM_TRACE_BEGIN(BASIC, "ipi_cmd_frame:%d",
+				    req_stream_data->frame_seq_no);
 
-		if (ctx->rpmsg_dev)
-			cret = rpmsg_send(ctx->rpmsg_dev->rpdev.ept,
-					  &event, sizeof(event));
-		else
-			cret = -ENODEV;
-		dev_info(cam->dev,
-			 "XAGA-TXRAW CCD frame sent: ctx:%d, seq:%d ret:%d (%s)\n",
-			 session->session_id,
-			 req_stream_data->frame_seq_no, cret,
-			 ctx->rpmsg_dev ? "rpmsg" : "no rpmsg_dev");
+		rpmsg_send(ctx->rpmsg_dev->rpdev.ept, &event, sizeof(event));
+
+		MTK_CAM_TRACE_END(BASIC);
+
+		dev_dbg(cam->dev,
+			 "%s: rpmsg_send id: %d, ctx:%d, seq:%d, bin:(0x%x)\n",
+			 req->req.debug_str, event.cmd_id, session->session_id,
+			 req_stream_data->frame_seq_no,
+			 frame_data->raw_param.bin_flag);
+	} else {
+		dev_dbg(cam->dev, "%s: rpmsg_dev not exist: %d, ctx:%d, req:%d\n",
+			__func__, event.cmd_id, session->session_id,
+			req_stream_data->frame_seq_no);
 	}
 }
 
@@ -5392,7 +4894,6 @@ bool mtk_cam_sv_req_enqueue(struct mtk_cam_ctx *ctx,
 	struct mtk_cam_request *req, unsigned int idx)
 {
 	unsigned int i, pipe_id;
-	unsigned int master_pipe_id = ctx->stream_id;
 	struct mtk_cam_request_stream_data *ctx_stream_data;
 	struct mtk_cam_request_stream_data *pipe_stream_data;
 	struct mtk_camsv_working_buf_entry *buf_entry;
@@ -5403,66 +4904,12 @@ bool mtk_cam_sv_req_enqueue(struct mtk_cam_ctx *ctx,
 		return ret;
 
 	ctx_stream_data = mtk_cam_req_get_s_data(req, ctx->stream_id, idx);
-	/*
-	 * Request-less mixed raw+CAMSV ctx (seninf fan-out): the internal
-	 * request is created per queued buffer and only carries the s_data of
-	 * the pipe that queued it. When the CAMSV node queues, ctx->stream_id
-	 * is the raw pipe, whose s_data is absent. Fall back to the sv pipe's
-	 * own s_data so the frame sequence still has a reference.
-	 */
-	if (!ctx_stream_data) {
-		for (i = 0 ; i < ctx->used_sv_num ; i++) {
-			ctx_stream_data = mtk_cam_req_get_s_data(req,
-					ctx->sv_pipe[i]->id, idx);
-			if (ctx_stream_data) {
-				master_pipe_id = ctx->sv_pipe[i]->id;
-				break;
-			}
-		}
-		if (!ctx_stream_data)
-			return false;
-	}
 	res_feature = mtk_cam_s_data_get_res_feature(ctx_stream_data);
-
-	/*
-	 * XAGA: in a request-less mixed raw+CAMSV ctx the two pipes queue
-	 * independently - the raw node's internal request only carries the raw
-	 * buffer, the CAMSV node's only the PD one.  A request without any
-	 * CAMSV s_data is a raw request and must not enqueue CAMSV buffers:
-	 * doing so consumed a CAMSV working buffer per raw frame on top of the
-	 * one the CAMSV node queues, drained the working-buffer list and then
-	 * oopsed on buf_entry == NULL (NULL + 0x20) inside
-	 * mtk_cam_frame_done_work, freezing the whole stream.
-	 */
-	for (i = 0 ; i < ctx->used_sv_num ; i++)
-		if (mtk_cam_req_get_s_data(req, ctx->sv_pipe[i]->id, idx))
-			break;
-	if (i == ctx->used_sv_num)
-		return ret;
-
 	for (i = 0 ; i < ctx->used_sv_num ; i++) {
 		pipe_id = ctx->sv_pipe[i]->id;
 		buf_entry = mtk_cam_sv_working_buf_get(ctx);
-		req->p_data[pipe_id].s_data_num =
-			req->p_data[master_pipe_id].s_data_num;
+		req->p_data[pipe_id].s_data_num = req->p_data[ctx->stream_id].s_data_num;
 		pipe_stream_data = mtk_cam_req_get_s_data(req, pipe_id, idx);
-		/*
-		 * XAGA: a request-less raw request (MTK_CAM_REQ_FLAG_NO_REQ) has
-		 * no s_data for the CAMSV pipes - those are driven by their own
-		 * request-less buffers queued on the CAMSV video node, which set
-		 * up sv_work in mtk_cam_vb2_buf_queue().  Dereferencing the
-		 * missing s_data here oopsed at NULL + 0x20 and killed
-		 * mtk_cam_frame_done_work, after which raw frames still
-		 * completed in HW but no request was ever returned to
-		 * userspace: the stream looked frozen and the client sat in
-		 * poll() forever.
-		 */
-		if (!pipe_stream_data || !buf_entry) {
-			dev_warn_ratelimited(ctx->cam->dev,
-				"%s: sv pipe %u skipped (s_data %p, wbuf %p)\n",
-				__func__, pipe_id, pipe_stream_data, buf_entry);
-			continue;
-		}
 		/* align master pipe's sequence number */
 		pipe_stream_data->frame_seq_no = ctx_stream_data->frame_seq_no;
 		pipe_stream_data->req = ctx_stream_data->req;
@@ -5473,31 +4920,6 @@ bool mtk_cam_sv_req_enqueue(struct mtk_cam_ctx *ctx,
 		buf_entry->is_stagger =
 			(mtk_cam_feature_is_stagger(res_feature)) ? 1 : 0;
 		atomic_set(&buf_entry->is_apply, 0);
-
-		/*
-		 * XAGA: in a shared raw ctx, mtk_cam_sv_apply_next_buffer()
-		 * refuses to arm an entry whose ts_raw is 0 or whose is_apply
-		 * is 0 (the vendor uses those to keep the CAMSV in lock-step
-		 * with the raw frame's timestamp, which only exists for the
-		 * request-based HAL flow).  A request-less PDAF buffer has no
-		 * raw timestamp, so without this every buffer queued after
-		 * the first one stayed in sv_using_buffer_list forever, the
-		 * CAMSV had nothing to arm and PD ran at a fraction of the
-		 * frame rate.
-		 *
-		 * XAGA: the PDAF pipe can also be request-based, i.e. the PD
-		 * buffer rides in the same media request as the raw frame.  In
-		 * that case the request itself *is* the lock-step (the CAMSV
-		 * cannot run ahead of the frame it was queued with), but the
-		 * flags are still zero, so the pipe was never armed and the
-		 * buffers came back with the DMA pointing at a stale address:
-		 * every PD frame was delivered empty.  Force the pair for any
-		 * buffer of an sv pipe that lives in a raw ctx.
-		 */
-		if (ctx->used_raw_num) {
-			buf_entry->ts_raw = ktime_get_boottime_ns();
-			atomic_set(&buf_entry->is_apply, 1);
-		}
 
 		mtk_cam_req_dump_work_init(pipe_stream_data);
 		mtk_cam_req_work_init(&pipe_stream_data->sv_work, pipe_stream_data);
@@ -5719,9 +5141,6 @@ void mtk_cam_dev_req_enqueue(struct mtk_cam_device *cam,
 {
 	unsigned int i, j;
 
-	dev_info(cam->dev, "XAGA-ENQ %s pipe_used=0x%x streaming_ctx=0x%x\n",
-		 req->req.debug_str, req->pipe_used, cam->streaming_ctx);
-
 	for (i = 0; i < cam->max_stream_num; i++) {
 		if (req->pipe_used & (1 << i)) {
 			unsigned int stream_id = i;
@@ -5901,7 +5320,6 @@ int isp_composer_create_session(struct mtk_cam_ctx *ctx)
 	/* TODO: separated with SCP case */
 	session_data->workbuf.ccd_fd = ctx->buf_pool.working_buf_fd;
 	session_data->workbuf.size = ctx->buf_pool.working_buf_size;
-	session_data->msg_buf.iova = ctx->buf_pool.msg_buf_iova;
 	session_data->msg_buf.ccd_fd = ctx->buf_pool.msg_buf_fd;
 	session_data->msg_buf.size = ctx->buf_pool.msg_buf_size;
 
@@ -6662,11 +6080,10 @@ static int mtk_cam_power_ctrl_ccu(struct device *dev, int on_off)
 		if (ret)
 			dev_info(dev, "boot ccu rproc fail\n");
 
-		if (!IS_ERR_OR_NULL(dvfs_info->reg_vmm))
+		if (dvfs_info->reg_vmm)
 			regulator_enable(dvfs_info->reg_vmm);
 	} else {
-		if (!IS_ERR_OR_NULL(dvfs_info->reg_vmm) &&
-		    regulator_is_enabled(dvfs_info->reg_vmm))
+		if (dvfs_info->reg_vmm && regulator_is_enabled(dvfs_info->reg_vmm))
 			regulator_disable(dvfs_info->reg_vmm);
 
 		if (cam_dev->rproc_ccu_handle) {
@@ -6681,7 +6098,6 @@ out:
 
 static int mtk_cam_runtime_suspend(struct device *dev)
 {
-	pr_info("XAGA-HB camsys runtime_suspend\n");
 	dev_dbg(dev, "- %s\n", __func__);
 
 	return 0;
@@ -6689,7 +6105,6 @@ static int mtk_cam_runtime_suspend(struct device *dev)
 
 static int mtk_cam_runtime_resume(struct device *dev)
 {
-	pr_info("XAGA-HB camsys runtime_resume\n");
 	dev_dbg(dev, "- %s\n", __func__);
 
 	mtk_cam_timesync_init(true);
@@ -6697,38 +6112,16 @@ static int mtk_cam_runtime_resume(struct device *dev)
 	return 0;
 }
 
-/*
- * XAGA: map a CAMSV/MRAW entity (the pipeline subdev itself or one of its
- * video nodes) back to the subdev that owns it.  The PDAF CAMSV pipe has no
- * ctx of its own in the vendor model - it is a *part* of the raw pipeline's
- * ctx - so every buffer/IRQ path that is handed a CAMSV entity must be able
- * to look the subdev up and from there reach the ctx that streams it.
+/* 7.3 stores the pipeline on the pads (media_pipeline_pad) instead of
+ * struct media_entity, so resolve it through the entity's pads.
  */
-static struct v4l2_subdev *
-mtk_cam_entity_to_sv_subdev(struct mtk_cam_device *cam,
-			    struct media_entity *entity)
+static struct media_pipeline *mtk_cam_entity_pipeline(struct media_entity *entity)
 {
-	unsigned int i, j;
+	unsigned int i;
 
-	for (i = 0; i < cam->num_camsv_drivers; i++) {
-		struct mtk_camsv_pipeline *p = &cam->sv.pipelines[i];
-
-		if (&p->subdev.entity == entity)
-			return &p->subdev;
-		for (j = 0; j < MTK_CAMSV_TOTAL_NODES; j++)
-			if (&p->vdev_nodes[j].vdev.entity == entity)
-				return &p->subdev;
-	}
-
-	for (i = 0; i < cam->num_mraw_drivers; i++) {
-		struct mtk_mraw_pipeline *p = &cam->mraw.pipelines[i];
-
-		if (&p->subdev.entity == entity)
-			return &p->subdev;
-		for (j = 0; j < MTK_MRAW_TOTAL_NODES; j++)
-			if (&p->vdev_nodes[j].vdev.entity == entity)
-				return &p->subdev;
-	}
+	for (i = 0; i < entity->num_pads; i++)
+		if (entity->pads[i].pipe)
+			return entity->pads[i].pipe;
 
 	return NULL;
 }
@@ -6736,72 +6129,11 @@ mtk_cam_entity_to_sv_subdev(struct mtk_cam_device *cam,
 struct mtk_cam_ctx *mtk_cam_find_ctx(struct mtk_cam_device *cam,
 				     struct media_entity *entity)
 {
-	unsigned int i, j;
-	struct media_pad *pad;
-	struct media_pipeline *pipe = NULL;
-	struct v4l2_subdev *sv_sd;
-	struct media_pad *remote;
-
-	/*
-	 * V4L2 media API change: struct media_entity::pipe is gone - pipeline
-	 * membership is recorded per pad and must be read through
-	 * media_pad_pipeline() (media_entity_pipeline() is deprecated). All
-	 * media_pipeline_start()/stop() call sites were converted to the pad
-	 * form (&entity->pads[0]) when the port was rebased.
-	 *
-	 * media_pipeline_start() only populates pad->pipe once the pipeline is
-	 * actually started, so this is NULL for a link change issued *before*
-	 * STREAMON - which is exactly how the camera HAL sets up the
-	 * seninf->raw link. That made mtk_cam_find_ctx() return NULL, so
-	 * mtk_cam_link_notify() never set ctx_link_update, so
-	 * mtk_cam_req_seninf_change() never ran and the TG never got
-	 * TG_VFDATA_EN. Fall back to matching the entity against the pipelines
-	 * this ctx owns so a pre-stream link change is still attributed
-	 * correctly.
-	 */
-	media_entity_for_each_pad(entity, pad) {
-		pipe = media_pad_pipeline(pad);
-		if (pipe)
-			break;
-	}
+	unsigned int i;
 
 	for (i = 0;  i < cam->max_stream_num; i++) {
-		struct mtk_cam_ctx *ctx = &cam->ctxs[i];
-
-		if (pipe && pipe == &ctx->pipeline)
-			return ctx;
-
-		/* entity is this ctx's raw subdev ... */
-		if (ctx->pipe && &ctx->pipe->subdev.entity == entity)
-			return ctx;
-
-		/* ... or one of the pipeline subdevs it registered */
-		for (j = 0; j < MAX_PIPES_PER_STREAM; j++) {
-			if (ctx->pipe_subdevs[j] &&
-			    &ctx->pipe_subdevs[j]->entity == entity)
-				return ctx;
-		}
-	}
-
-	/*
-	 * A CAMSV/MRAW pipe is not the owner of a ctx: it is plugged into the
-	 * ctx that streams the sensor it taps.  Resolve it through its sink
-	 * link, which reaches SENINF - and SENINF's pad belongs to the running
-	 * raw pipeline.  This also covers the case where the CAMSV video node
-	 * is started *after* the raw ctx is already streaming: its own pad was
-	 * never walked into that pipeline, so the pad->pipe lookup above finds
-	 * nothing, yet the SENINF is still the right anchor.
-	 */
-	sv_sd = mtk_cam_entity_to_sv_subdev(cam, entity);
-	if (sv_sd) {
-		remote = media_pad_remote_pad_first(&sv_sd->entity.pads[0]);
-		if (remote) {
-			pipe = media_pad_pipeline(remote);
-			if (pipe)
-				for (i = 0; i < cam->max_stream_num; i++)
-					if (pipe == &cam->ctxs[i].pipeline)
-						return &cam->ctxs[i];
-		}
+		if (mtk_cam_entity_pipeline(entity) == &cam->ctxs[i].pipeline)
+			return &cam->ctxs[i];
 	}
 
 	return NULL;
@@ -6887,9 +6219,8 @@ struct mtk_cam_ctx *mtk_cam_start_ctx(struct mtk_cam_device *cam,
 					      "sensor_worker-%d",
 					      ctx->stream_id);
 	if (IS_ERR(ctx->sensor_worker_task)) {
-		dev_info(cam->dev, "%s:ctx(%d): could not create sensor_worker_task err=%ld\n",
-			 __func__, ctx->stream_id,
-			 PTR_ERR(ctx->sensor_worker_task));
+		dev_info(cam->dev, "%s:ctx(%d): could not create sensor_worker_task\n",
+			 __func__, ctx->stream_id);
 		goto fail_release_buffer_pool;
 	}
 
@@ -6932,20 +6263,16 @@ struct mtk_cam_ctx *mtk_cam_start_ctx(struct mtk_cam_device *cam,
 	}
 
 	/* traverse to update used subdevs & number of nodes */
-	ret = media_graph_walk_init(&graph, &cam->media_dev);
-	if (ret) {
-		dev_info(cam->dev,
-			 "%s:pipe(%d):failed in media_graph_walk_init:%d\n",
-			 __func__, node->uid.pipe_id, ret);
-		goto fail_uninit_sv_wq;
+	if (media_graph_walk_init(&graph, &cam->media_dev)) {
+		dev_info(cam->dev, "%s:pipe(%d):failed in graph init\n",
+			 __func__, node->uid.pipe_id);
+		goto fail_stop_pipeline;
 	}
 	media_graph_walk_start(&graph, entity);
 
 	i = 0;
 	while ((entity = media_graph_walk_next(&graph))) {
-		/* XAGA diag: promoted from dev_dbg (raw walk trace) */
-		dev_info(cam->dev, "XAGA-WALK linked entity %s id=%d npads=%d\n",
-			 entity->name, entity->graph_obj.id, entity->num_pads);
+		dev_dbg(cam->dev, "linked entity %s\n", entity->name);
 
 		target_sd = NULL;
 
@@ -6984,17 +6311,9 @@ struct mtk_cam_ctx *mtk_cam_start_ctx(struct mtk_cam_device *cam,
 
 	media_graph_walk_cleanup(&graph);
 
-	dev_info(cam->dev,
-		 "%s: walk done: seninf=%px (%s) sensor=%px (%s) pipe0=%px (%s) enabled_nodes=%d\n",
-		 __func__, ctx->seninf, ctx->seninf ? ctx->seninf->name : "-",
-		 ctx->sensor, ctx->sensor ? ctx->sensor->name : "-",
-		 ctx->pipe_subdevs[0], ctx->pipe_subdevs[0] ? ctx->pipe_subdevs[0]->name : "-",
-		 ctx->enabled_node_cnt);
-
 	return ctx;
 
 fail_stop_pipeline:
-	media_graph_walk_cleanup(&graph);
 	media_pipeline_stop(&entity->pads[0]);
 fail_uninit_sv_wq:
 	destroy_workqueue(ctx->sv_wq);
@@ -7057,8 +6376,7 @@ void mtk_cam_stop_ctx(struct mtk_cam_ctx *ctx, struct media_entity *entity)
 		struct v4l2_subdev *sd;
 
 		v4l2_device_for_each_subdev(sd, &cam->v4l2_dev) {
-			if (sd->entity.function == MEDIA_ENT_F_VID_IF_BRIDGE &&
-			    sd->s_stream_enabled) {
+			if (sd->entity.function == MEDIA_ENT_F_VID_IF_BRIDGE) {
 				int ret;
 
 				ret = v4l2_subdev_call(sd, video, s_stream, 0);
@@ -7066,10 +6384,8 @@ void mtk_cam_stop_ctx(struct mtk_cam_ctx *ctx, struct media_entity *entity)
 					dev_info(cam->dev,
 						 "failed to streamoff %s:%d\n",
 						 sd->name, ret);
-				/* mainline: stream state handled by media core */
 			} else if (sd->entity.function ==
 						MEDIA_ENT_F_CAM_SENSOR) {
-				/* mainline: stream state handled by media core */
 			}
 		}
 	}
@@ -7526,61 +6842,15 @@ int mtk_cam_ctx_stream_on(struct mtk_cam_ctx *ctx)
 	}
 
 	if (!mtk_cam_feature_is_m2m(feature_active)) {
-		/*
-		 * XAGA: a request-less CAMSV ctx has no stream data, so
-		 * ctx->seninf was never assigned (that used to oops in
-		 * mtk_cam_seninf_set_pixelmode). Resolve it from the CAMSV sink
-		 * pad's remote, which is the SENINF subdev.
-		 */
-		if (!ctx->seninf && ctx->used_sv_num) {
-			struct media_pad *remote;
-
-			remote = media_pad_remote_pad_first(
-				&ctx->sv_pipe[0]->subdev.entity.pads[MTK_CAMSV_SINK]);
-			if (remote)
-				ctx->seninf =
-					media_entity_to_v4l2_subdev(remote->entity);
-			dev_info(cam->dev, "sv ctx %d: seninf %s\n",
-				 ctx->stream_id,
-				 ctx->seninf ? ctx->seninf->name : "-");
-		}
-
-		/*
-		 * XAGA: the SENINF is streamed on unconditionally at the end of
-		 * this function (see below), for a request-less CAMSV ctx just
-		 * like for a raw ctx.  An extra stream reference used to be
-		 * taken here to protect the CAMSV ctx from the raw ctx's
-		 * stream-off; seninf_s_stream() refcounts its users now, and the
-		 * second call only tripped call_s_stream()'s "already started"
-		 * WARN (and unbalanced the SENINF regulators on the way down).
-		 */
-
 		for (i = 0 ; i < ctx->used_sv_num ; i++) {
-			int sv_pxl = p_sv_pxl;
-
-			if (!ctx->seninf) {
-				dev_info(cam->dev, "sv ctx %d: no seninf, skip\n",
-					 ctx->stream_id);
-				break;
-			}
-
-			/*
-			 * Auto: the PDAF stream is narrow (580 px, not a
-			 * multiple of 8), the main stream is not.
-			 */
-			if (sv_pxl < 0)
-				sv_pxl = (ctx->sv_pipe[i]->seninf_padidx >=
-					  PAD_SRC_PDAF0) ? 0 : 3;
-			sv_pxl &= 3;
-
-			/* 8-pixel mode unless p_sv_pxl overrides it */
+			/* use 8-pixel mode as default */
 			mtk_cam_call_seninf_set_pixelmode(ctx,
 							  ctx->seninf,
-							  ctx->sv_pipe[i]->seninf_padidx, sv_pxl);
+							  ctx->sv_pipe[i]->seninf_padidx, 3);
 			mtk_cam_seninf_set_camtg(ctx->seninf,
 						 ctx->sv_pipe[i]->seninf_padidx,
 						 ctx->sv_pipe[i]->cammux_id);
-			ret = mtk_cam_sv_dev_config(ctx, i, 1, 0, sv_pxl);
+			ret = mtk_cam_sv_dev_config(ctx, i, 1, 0, 3);
 			if (ret)
 				goto fail_img_buf_release;
 		}
@@ -7601,43 +6871,10 @@ int mtk_cam_ctx_stream_on(struct mtk_cam_ctx *ctx)
 				goto fail_img_buf_release;
 		}
 
-		dev_info(cam->dev,
-			 "%s: seninf=%px name=%s used_sv=%d used_mraw=%d used_raw=%d\n",
-			 __func__, ctx->seninf,
-			 ctx->seninf ? ctx->seninf->name : "-",
-			 ctx->used_sv_num, ctx->used_mraw_num, ctx->used_raw_num);
-		/*
-		 * The MTK imgsensor subdev does not power up the sensor from its
-		 * own s_stream() or from runtime PM: the vendor HAL drives it
-		 * through V4L2_CID_MTK_SENSOR_POWER, and nothing in the kernel
-		 * ever writes that control. A request-less client such as
-		 * libcamera therefore got a powered-down sensor - the CAMSV TG
-		 * runs but no VS ever arrives - which is why the v4l2 baseline
-		 * only worked together with a userspace helper that poked the
-		 * control. Do it here for the CAMSV-only graph.
-		 */
-		if (cam->camsv_only && ctx->sensor) {
-			struct v4l2_ctrl *pwr;
-
-			pwr = v4l2_ctrl_find(ctx->sensor->ctrl_handler,
-					     V4L2_CID_MTK_SENSOR_POWER);
-			if (pwr)
-				v4l2_ctrl_s_ctrl(pwr, 1);
-
-			ret = v4l2_subdev_call(ctx->sensor, video, s_stream, 1);
-			if (ret) {
-				dev_info(cam->dev,
-					 "failed to stream on sensor %s:%d\n",
-					 ctx->sensor->name, ret);
-				goto fail_img_buf_release;
-			}
-		}
-
 		ret = v4l2_subdev_call(ctx->seninf, video, s_stream, 1);
 		if (ret) {
-			dev_info(cam->dev, "failed to stream on seninf %s:%d (seninf=%px)\n",
-				 ctx->seninf ? ctx->seninf->name : "NULL", ret,
-				 ctx->seninf);
+			dev_info(cam->dev, "failed to stream on seninf %s:%d\n",
+				 ctx->seninf->name, ret);
 			goto fail_img_buf_release;
 		}
 	} else {
@@ -7681,30 +6918,6 @@ int mtk_cam_ctx_stream_on(struct mtk_cam_ctx *ctx)
 	spin_unlock(&ctx->streaming_lock);
 	if (need_dump_mem)
 		cam->debug_fs->ops->reinit(cam->debug_fs, ctx->stream_id);
-
-	/*
-	 * XAGA: start the MRAW pipes here.
-	 *
-	 * mtk_camsys_event_handle_raw() only calls mtk_camsys_raw_cq_done()
-	 * after mtk_camsys_is_all_cq_done() returns true, and that needs a
-	 * CQ-done from the raw pipe *and from every mraw pipe*
-	 * ("using raw/mraw:1/1" -> "all done:0").  But the only caller of
-	 * mtk_cam_mraw_dev_stream_on(..., 1) - which enables the MRAW's CQ
-	 * (CQ_THR0_MODE_CONTINUOUS|CQ_THR0_EN) and its TG CMOS/VF - is
-	 * mtk_cam_stream_on(), which lives inside mtk_camsys_raw_cq_done().
-	 *
-	 * So the MRAW's CQ-done can never arrive, [1st-CQD] all done stays
-	 * 0, the RAW's CQ-done is swallowed, the TG is never started and
-	 * sof_count stays 0 even though the sensor streams.  Start the MRAW
-	 * pipes directly here to close the cycle.
-	 */
-	{
-		int mraw_i;
-
-		for (mraw_i = 0; mraw_i < ctx->used_mraw_num; mraw_i++)
-			mtk_cam_mraw_dev_stream_on(ctx, mraw_i, 1);
-	}
-
 	/* update dvfs */
 	if (ctx->used_raw_num)
 		mtk_cam_dvfs_update_clk(ctx->cam);
@@ -7716,56 +6929,6 @@ int mtk_cam_ctx_stream_on(struct mtk_cam_ctx *ctx)
 	mutex_lock(&cam->queue_lock);
 	mtk_cam_dev_req_try_queue(cam);  /* request moved into working list */
 	mutex_unlock(&cam->queue_lock);
-
-	/**
-	 * Request-less (standard v4l2 userspace) mode: no media request
-	 * was ever queued, so bring all internal per-pipe requests into
-	 * the running job list, mirroring what mtk_cam_dev_req_try_queue
-	 * does for user requests. Frame sequences were already assigned
-	 * per buffer at QBUF time.
-	 */
-	for (i = 0; i < MTK_CAM_NO_REQ_NUM; i++) {
-		struct mtk_cam_request *no_req =
-			cam->no_req_req[ctx->stream_id][i];
-		struct mtk_cam_request_stream_data *no_req_s_data;
-
-		if (!no_req)
-			continue;
-		no_req_s_data = mtk_cam_req_get_s_data(no_req, ctx->stream_id, 0);
-		if (!no_req_s_data)
-			continue;
-
-		/*
-		 * Only objects used by THIS session carry a frame sequence
-		 * (assigned at QBUF; the streamoff purge zeroes it). Skip
-		 * stale leftovers of previous sessions: their old seq would
-		 * never match a frame-done event.
-		 */
-		if (!no_req_s_data->frame_seq_no)
-			continue;
-
-		/*
-		 * The frame pipeline resets these per-frame flags only for
-		 * requests that carry vb2 buffer objects (mtk_cam_req_update);
-		 * our object-less internal requests must reset them here,
-		 * otherwise a frame-done work queued (and cancelled) in a
-		 * previous session leaves is_queued set forever.
-		 */
-		no_req_s_data->ctx = ctx;
-		no_req_s_data->state.estate = E_STATE_READY;
-		atomic_set(&no_req->state, MTK_CAM_REQ_STATE_RUNNING);
-		mtk_cam_no_req_add_to_running(cam, no_req);
-		/*
-		 * Raw pipelines: the sensor-setting flow that normally
-		 * registers the state element never runs for request-less
-		 * streaming, so register the initial burst here. The SOF
-		 * handler drives the per-frame CQ load from this list.
-		 */
-		if (is_raw_subdev(ctx->stream_id))
-			mtk_cam_no_req_register_state(ctx, no_req,
-						      ctx->stream_id);
-	}
-
 	/* raw off, no cq done, so sv on after enque */
 	if (ctx->used_raw_num == 0) {
 		for (i = 0 ; i < ctx->used_sv_num ; i++) {
@@ -7850,8 +7013,6 @@ static int mtk_cam_ts_are_all_ctx_off(struct mtk_cam_device *cam,
 int mtk_cam_ctx_stream_off(struct mtk_cam_ctx *ctx)
 {
 	struct mtk_cam_device *cam = ctx->cam;
-
-	pr_info("XAGA-HB stream_off enter ctx-%d\n", ctx->stream_id);
 	struct device *dev;
 	struct mtk_raw_device *raw_dev;
 	unsigned int i, enabled_sv = 0;
@@ -7868,21 +7029,9 @@ int mtk_cam_ctx_stream_off(struct mtk_cam_ctx *ctx)
 	if (ctx->pipe)
 		feature = ctx->pipe->feature_active;
 
-	/*
-	 * XAGA mainline: pipe->enabled_raw is normally set when the CCD
-	 * applies a config (mtk_cam.c:6171); if that never happened it is 0,
-	 * get_master_raw_id() returns an invalid id, and stopping the watchdog
-	 * with that id is a no-op - leaving the timer to spin forever.  Stop
-	 * whichever pipe id the watchdog was actually started for.
-	 */
-	if (watchdog_scenario(ctx)) {
-		int wd_pipe;
-
-		for (wd_pipe = MTKCAM_SUBDEV_RAW_START;
-		     wd_pipe < MTKCAM_SUBDEV_MAX; wd_pipe++)
-			if (ctx->enabled_watchdog_pipe & (1 << wd_pipe))
-				mtk_ctx_watchdog_stop(ctx, wd_pipe);
-	}
+	if (watchdog_scenario(ctx))
+		mtk_ctx_watchdog_stop(ctx, get_master_raw_id(
+			cam->num_raw_drivers, ctx->pipe->enabled_raw));
 
 	dev_info(cam->dev, "%s: ctx-%d:  composer_cnt:%d, streaming_pipe:0x%x\n",
 		__func__, ctx->stream_id, cam->composer_cnt, ctx->streaming_pipe);
@@ -7917,17 +7066,6 @@ int mtk_cam_ctx_stream_off(struct mtk_cam_ctx *ctx)
 			dev_info(cam->dev, "failed to stream off %s:%d\n",
 				 ctx->seninf->name, ret);
 			return -EPERM;
-		}
-
-		/* Counterpart of the power-on in mtk_cam_ctx_stream_on(). */
-		if (cam->camsv_only && ctx->sensor) {
-			struct v4l2_ctrl *pwr;
-
-			v4l2_subdev_call(ctx->sensor, video, s_stream, 0);
-			pwr = v4l2_ctrl_find(ctx->sensor->ctrl_handler,
-					     V4L2_CID_MTK_SENSOR_POWER);
-			if (pwr)
-				v4l2_ctrl_s_ctrl(pwr, 0);
 		}
 	}
 
@@ -8029,72 +7167,6 @@ int mtk_cam_ctx_stream_off(struct mtk_cam_ctx *ctx)
 
 	mtk_camsys_ctrl_stop(ctx);
 
-	/*
-	 * Request-less pool: an aborted session may leave stale buffer
-	 * references and sequence counters behind; reset everything so
-	 * the next session starts clean at seq 1.
-	 */
-	for (i = 0; i < MTK_CAM_NO_REQ_NUM; i++) {
-		struct mtk_cam_request *no_req =
-			cam->no_req_req[ctx->stream_id][i];
-		struct mtk_cam_request_stream_data *s_data;
-		unsigned int j;
-
-		if (!no_req)
-			continue;
-		s_data = mtk_cam_req_get_s_data(no_req, ctx->stream_id, 0);
-		if (!s_data)
-			continue;
-		for (j = 0; j < MTK_RAW_TOTAL_NODES; j++)
-			mtk_cam_s_data_reset_vbuf(s_data, j);
-
-		/*
-		 * Purge the object from the running job list (it is no
-		 * longer reachable from there once this ctx stops; the
-		 * generic req cleanup only removes it inconsistently).
-		 * Without the purge, the next session's add either
-		 * re-initializes a linked node (corrupting the list) or
-		 * carries a stale frame_seq_no no frame-done will match.
-		 * Cancel pending works first: nothing will flush them once
-		 * the object leaves the running list.
-		 */
-		if (atomic_read(&s_data->sensor_work.is_queued))
-			kthread_cancel_work_sync(&s_data->sensor_work.work);
-		if (atomic_read(&s_data->seninf_s_fmt_work.is_queued))
-			cancel_work_sync(&s_data->seninf_s_fmt_work.work);
-		if (atomic_read(&s_data->meta1_done_work.is_queued))
-			cancel_work_sync(&s_data->meta1_done_work.work);
-		if (atomic_read(&s_data->frame_done_work.is_queued))
-			cancel_work_sync(&s_data->frame_done_work.work);
-
-		if (no_req->flags & MTK_CAM_REQ_FLAG_IN_RUNNING) {
-			spin_lock(&cam->running_job_lock);
-			list_del_init(&no_req->list);
-			cam->running_job_count--;
-			spin_unlock(&cam->running_job_lock);
-			no_req->flags &= ~MTK_CAM_REQ_FLAG_IN_RUNNING;
-		}
-		s_data->frame_seq_no = 0;
-	}
-	/* no_req_next is no longer used for slot selection (slot = vb index) */
-	cam->no_req_next[ctx->stream_id] = 0;
-	cam->no_req_seq[ctx->stream_id] = 0;
-
-	/*
-	 * XAGA: the CAMSV (PDAF) pipes riding on this ctx are started through
-	 * their own pipe ids, so their request-less sequence counters live in
-	 * cam->no_req_seq[sv_pipe_id] and are not touched by the line above.
-	 * Left alone they keep counting across sessions, and
-	 * mtk_cam_sv_req_enqueue() only arms the initial buffers when the
-	 * sequence is 1 - a second session would then never apply a buffer.
-	 */
-	for (i = 0; i < ctx->used_sv_num; i++) {
-		if (!ctx->sv_pipe[i])
-			continue;
-		cam->no_req_next[ctx->sv_pipe[i]->id] = 0;
-		cam->no_req_seq[ctx->sv_pipe[i]->id] = 0;
-	}
-
 fail_stream_off:
 #if CCD_READY
 	if (ctx->used_raw_num)
@@ -8116,8 +7188,6 @@ static int config_bridge_pad_links(struct mtk_cam_device *cam,
 	for (i = 0; i < cam->max_stream_num; i++) {
 		if (i >= MTKCAM_SUBDEV_RAW_START &&
 			i < (MTKCAM_SUBDEV_RAW_START + cam->num_raw_drivers)) {
-			if (cam->camsv_only)
-				continue;
 			pipe_entity = &cam->raw.pipelines[i].subdev.entity;
 
 			dev_info(cam->dev, "create pad link %s %s\n",
@@ -8174,8 +7244,6 @@ static int config_bridge_pad_links(struct mtk_cam_device *cam,
 			}
 #endif
 		} else if (i >= MTKCAM_SUBDEV_MRAW_START && i < MTKCAM_SUBDEV_MRAW_END) {
-			if (cam->camsv_only)
-				continue;
 			pipe_entity =
 				&cam->mraw.pipelines[i - MTKCAM_SUBDEV_MRAW_START].subdev.entity;
 
@@ -8228,12 +7296,6 @@ static int mtk_cam_master_bind(struct device *dev)
 	int ret;
 
 	dev_info(dev, "%s\n", __func__);
-
-	cam_dev->camsv_only = device_property_read_bool(dev,
-							"mediatek,camsv-only");
-	if (cam_dev->camsv_only)
-		strscpy(media_dev->driver_name, "mtk-seninf",
-			sizeof(media_dev->driver_name));
 
 	media_dev->dev = cam_dev->dev;
 	strscpy(media_dev->model, dev_driver_string(dev),
@@ -8485,20 +7547,6 @@ static void mtk_cam_ctx_watchdog_worker(struct work_struct *work)
 	}
 
 	raw = get_master_raw_dev(ctx->cam, ctx->pipe);
-	/*
-	 * XAGA: the watchdog can still be scheduled while the pipe is being torn
-	 * down, and get_master_raw_dev() can then hand back a stale device whose
-	 * base_inner is no longer a valid register base.  Downstream dereferences
-	 * raw unconditionally here, which faults (observed: Oops in
-	 * mtk_cam_ctx_watchdog_worker+0x140 reading raw->base_inner + 0x4994).
-	 */
-	if (!raw || !raw->base_inner) {
-		dev_info_ratelimited(ctx->cam->dev,
-			"%s:ctx/pipe_id(%d/%d): raw dev not ready (raw=%p base_inner=%p), return\n",
-			__func__, ctx->stream_id, pipe_id,
-			raw, raw ? (void *)raw->base_inner : NULL);
-		return;
-	}
 	timeout = mtk_cam_seninf_check_timeout(seninf,
 					       watchdog_data->watchdog_time_diff_ns);
 	if (last_vsync_count == raw->vsync_count)
@@ -8563,25 +7611,9 @@ static void mtk_cam_ctx_watchdog_worker(struct work_struct *work)
 					raw->vsync_count, sof_count,
 					watchdog_cnt, watchdog_data->watchdog_time_diff_ns/1000000);
 			}
-				/* Which CAM_YUV module is stuck? A MOD5_REQ_STAT bit
-				 * set with the matching RDY_STAT bit clear pinpoints
-				 * the module holding the bus (and stalling display).
-				 */
-				if (raw)
-					dev_info_ratelimited(ctx->cam->dev,
-						"XAGA-YUVSTALL yuv: MOD5=%08x REQ=%08x RDY=%08x DCM=%08x | raw: MOD5=%08x REQ=%08x RDY=%08x\n",
-						readl_relaxed(raw->yuv_base + REG_CTL_MOD5_EN),
-						readl_relaxed(raw->yuv_base + REG_CTL_RAW_MOD5_REQ_STAT),
-						readl_relaxed(raw->yuv_base + REG_CTL_RAW_MOD5_RDY_STAT),
-						readl_relaxed(raw->yuv_base + REG_CTL_RAW_MOD5_DCM_DIS),
-						readl_relaxed(raw->base + REG_CTL_MOD5_EN),
-						readl_relaxed(raw->base + REG_CTL_RAW_MOD5_REQ_STAT),
-						readl_relaxed(raw->base + REG_CTL_RAW_MOD5_RDY_STAT));
-				atomic_set(&watchdog_data->watchdog_dumped, 1); // fixme
-				atomic_set(&watchdog_data->watchdog_cnt, 0);
-				mtk_cam_seninf_dump(seninf, dequeued_frame_seq_no);
-				if (is_camsv_subdev(pipe_id))
-					mtk_cam_sv_dump_state(camsv_dev, "wd");
+			atomic_set(&watchdog_data->watchdog_dumped, 1); // fixme
+			atomic_set(&watchdog_data->watchdog_cnt, 0);
+			mtk_cam_seninf_dump(seninf, dequeued_frame_seq_no);
 			/* both reset are required */
 			atomic_set(&watchdog_data->watchdog_cnt, 0);
 			atomic_inc(&watchdog_data->watchdog_dump_cnt);
@@ -8675,7 +7707,7 @@ static void mtk_cam_ctx_watchdog_worker(struct work_struct *work)
 
 static void mtk_ctx_watchdog(struct timer_list *t)
 {
-	struct mtk_cam_ctx *ctx = container_of(t, struct mtk_cam_ctx, watchdog_timer);
+	struct mtk_cam_ctx *ctx = timer_container_of(ctx, t, watchdog_timer);
 	struct mtk_cam_device *cam = ctx->cam;
 	struct mtk_raw_device *raw;
 	struct device *dev;
@@ -9357,6 +8389,8 @@ static void mtk_cam_remove(struct platform_device *pdev)
 	platform_driver_unregister(&mtk_cam_larb_driver);
 	platform_driver_unregister(&seninf_core_pdrv);
 	platform_driver_unregister(&seninf_pdrv);
+
+	return;
 }
 
 static const struct dev_pm_ops mtk_cam_pm_ops = {
@@ -9374,10 +8408,19 @@ static struct platform_driver mtk_cam_driver = {
 	}
 };
 
+static void mtk_cam_trace_init(void)
+{
+}
+
+static void mtk_cam_trace_exit(void)
+{
+}
+
 static int __init mtk_cam_init(void)
 {
 	int ret;
 
+	mtk_cam_trace_init();
 	ret = platform_driver_register(&mtk_cam_driver);
 	return ret;
 }
@@ -9385,6 +8428,7 @@ static int __init mtk_cam_init(void)
 static void __exit mtk_cam_exit(void)
 {
 	platform_driver_unregister(&mtk_cam_driver);
+	mtk_cam_trace_exit();
 }
 
 module_init(mtk_cam_init);
@@ -9392,4 +8436,3 @@ module_exit(mtk_cam_exit);
 
 MODULE_DESCRIPTION("Camera ISP driver");
 MODULE_LICENSE("GPL");
-MODULE_IMPORT_NS("DMA_BUF");

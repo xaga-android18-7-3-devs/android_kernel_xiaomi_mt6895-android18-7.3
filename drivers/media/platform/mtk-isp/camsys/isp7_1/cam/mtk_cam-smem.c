@@ -14,8 +14,7 @@
 #include <linux/dma-buf.h>
 #include <linux/remoteproc.h>
 
-/* mainline xaga: see mtk_cam-pool.c — always take the CCD path. */
-#if 1
+#ifndef CONFIG_MTK_SCP
 #include <linux/platform_data/mtk_ccd.h>
 #include <linux/rpmsg/mtk_ccd_rpmsg.h>
 #include <linux/remoteproc/mtk_ccd_mem.h>
@@ -25,9 +24,7 @@
 #include "mtk_cam.h"
 #include "mtk_cam-smem.h"
 
-/* The SCP-reserved-memory variant below is unused on mainline (the camera
- * uses CCD); it also relies on downstream-only DMA helpers. Keep it off. */
-#if 0
+#ifdef CONFIG_MTK_SCP
 static const struct dma_map_ops smem_dma_ops;
 #endif
 
@@ -75,7 +72,7 @@ dma_addr_t mtk_cam_smem_iova_to_scp_addr(struct device *dev,
 	return addr;
 }
 
-#if 0
+#ifdef CONFIG_MTK_SCP
 static int mtk_cam_smem_get_sgtable(struct device *dev,
 				    struct sg_table *sgt,
 				    void *cpu_addr, dma_addr_t dma_addr,

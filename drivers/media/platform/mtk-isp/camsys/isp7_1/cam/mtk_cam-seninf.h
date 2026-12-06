@@ -28,12 +28,6 @@ struct seninf_mux {
 	int idx;
 };
 
-/* Fan-out control (defined in mtk_cam-seninf-drv.c). */
-extern int seninf_fanout;
-extern int seninf_fanout_pxl;
-extern int seninf_fanout_pxl2;
-extern int seninf_fanout_own_mux;
-
 struct seninf_cam_mux {
 	struct list_head list;
 	int idx;
@@ -170,10 +164,6 @@ struct seninf_ctx {
 	unsigned int SecInfo_addr;
 	int seninfIdx;
 	int pad2cam[PAD_MAXCNT];
-	/* Second CAM_MUX consumer for the same (mux, vc, dt). Each CAM_MUX has
-	 * its own SRC_SEL/VC_SEL/DT_SEL, so one seninf stream can be fanned out
-	 * to two camtgs (e.g. raw for 3A + camsv for the image). */
-	int pad2cam2[PAD_MAXCNT];
 
 	/* remote sensor */
 	struct v4l2_subdev *sensor_sd;
@@ -205,8 +195,6 @@ struct seninf_ctx {
 
 	/* flags */
 	unsigned int streaming:1;
-	/* number of camsys ctxs sharing this seninf (raw + CAMSV late join) */
-	unsigned int users;
 
 	int seninf_dphy_settle_delay_dt;
 	int cphy_settle_delay_dt;

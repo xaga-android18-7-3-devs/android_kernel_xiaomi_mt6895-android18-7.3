@@ -4,6 +4,7 @@
  */
 
 #include <linux/bitops.h>
+#include <linux/of_platform.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/dma-mapping.h>
@@ -19,7 +20,6 @@
 #include <linux/workqueue.h>
 #include <linux/module.h>
 #include <linux/of_device.h>
-#include <linux/of_platform.h>
 #include <linux/atomic.h>
 #include <linux/sched/clock.h>
 #include <linux/suspend.h>
@@ -129,14 +129,6 @@ EXPORT_SYMBOL(skip_poll_sleep);
 
 bool gce_in_vcp;
 EXPORT_SYMBOL(gce_in_vcp);
-
-static void __iomem *xaga_mminfra_base;
-static void __iomem *xaga_smi_mdp_base;
-static void __iomem *xaga_smi_disp_base;
-static void __iomem *xaga_smi_mdp_sub0_base;
-static void __iomem *xaga_smi_mdp_sub1_base;
-static void __iomem *xaga_larb0_base;
-static void __iomem *xaga_mdp_iommu_base;
 
 /* CMDQ log flag */
 int mtk_cmdq_log;
@@ -571,9 +563,7 @@ static void cmdq_thread_err_reset(struct cmdq *cmdq, struct cmdq_thread *thread,
 
 	for (i = 0; i < 4; i++)
 		writel(spr[i], thread->base + CMDQ_THR_SPR + i * 4);
-
-		writel(CMDQ_INST_CYCLE_TIMEOUT,
-				thread->base + CMDQ_THR_INST_CYCLES);
+	writel(CMDQ_INST_CYCLE_TIMEOUT, thread->base + CMDQ_THR_INST_CYCLES);
 	cmdq_thread_set_end(thread, end);
 	cmdq_thread_set_pc(thread, pc);
 	writel(cookie, thread->base + CMDQ_THR_CNT);
@@ -863,144 +853,6 @@ static void cmdq_task_exec(struct cmdq_pkt *pkt, struct cmdq_thread *thread)
 		cmdq_thread_set_pc(thread, task->pa_base);
 		writel(CMDQ_THR_IRQ_EN, thread->base + CMDQ_THR_IRQ_ENABLE);
 		writel(CMDQ_THR_ENABLED, thread->base + CMDQ_THR_ENABLE_TASK);
-
-		if (thread->idx == 22) {
-			dma_addr_t dbg_end = cmdq_task_get_end_pa(pkt);
-			u32 xaga_gctl = readl(cmdq->base + GCE_GCTL_VALUE);
-			u32 xaga_dbg_s = readl(cmdq->base + GCE_DEBUG_START_ADDR);
-			u32 xaga_dbg_e = readl(cmdq->base + GCE_DEBUG_END_ADDR);
-			u32 xaga_rst = readl(thread->base + CMDQ_THR_WARM_RESET);
-			u32 xaga_susp = readl(thread->base + CMDQ_THR_SUSPEND_TASK);
-			u32 xaga_wait = readl(thread->base + CMDQ_THR_WAIT_TOKEN);
-			u32 xaga_cfg = readl(thread->base + CMDQ_THR_CFG);
-			u32 xaga_prefetch = readl(thread->base + CMDQ_THR_PREFETCH);
-			u32 xaga_cnt = readl(thread->base + CMDQ_THR_CNT);
-			u32 xaga_inst_cyc = readl(thread->base + CMDQ_THR_INST_CYCLES);
-			u32 xaga_bus_gctl = readl(cmdq->base + GCE_BUS_GCTL);
-			u32 xaga_outpin = readl(cmdq->base + GCE_OUTPIN_EVENT);
-			u32 xaga_tpr = readl(cmdq->base + CMDQ_TPR_MASK);
-			u32 xaga_slot_cyc = readl(cmdq->base + CMDQ_THR_SLOT_CYCLES);
-			u32 xaga_mm_cg0 = xaga_mminfra_base ?
-				readl(xaga_mminfra_base + 0x100) : 0;
-			u32 xaga_mm_cg1 = xaga_mminfra_base ?
-				readl(xaga_mminfra_base + 0x110) : 0;
-			u32 xaga_mdp_bus = xaga_smi_mdp_base ?
-				readl(xaga_smi_mdp_base + 0x220) : 0;
-			u32 xaga_disp_bus = xaga_smi_disp_base ?
-				readl(xaga_smi_disp_base + 0x220) : 0;
-			u32 xaga_mdp_l1len = xaga_smi_mdp_base ?
-				readl(xaga_smi_mdp_base + 0x100) : 0;
-			u32 xaga_mdp_l1arb0 = xaga_smi_mdp_base ?
-				readl(xaga_smi_mdp_base + 0x104) : 0;
-			u32 xaga_mdp_m4u = xaga_smi_mdp_base ?
-				readl(xaga_smi_mdp_base + 0x234) : 0;
-			u32 xaga_mdp_fifo1 = xaga_smi_mdp_base ?
-				readl(xaga_smi_mdp_base + 0x238) : 0;
-			u32 xaga_mdp_fifo2 = xaga_smi_mdp_base ?
-				readl(xaga_smi_mdp_base + 0x23c) : 0;
-			u32 xaga_mdp_dcm = xaga_smi_mdp_base ?
-				readl(xaga_smi_mdp_base + 0x300) : 0;
-			u32 xaga_mdp_dummy = xaga_smi_mdp_base ?
-				readl(xaga_smi_mdp_base + 0x444) : 0;
-			u32 xaga_sub0_l1len = xaga_smi_mdp_sub0_base ?
-				readl(xaga_smi_mdp_sub0_base + 0x100) : 0;
-			u32 xaga_sub0_preultra = xaga_smi_mdp_sub0_base ?
-				readl(xaga_smi_mdp_sub0_base + 0x244) : 0;
-			u32 xaga_sub0_dcm = xaga_smi_mdp_sub0_base ?
-				readl(xaga_smi_mdp_sub0_base + 0x300) : 0;
-			u32 xaga_sub0_dummy = xaga_smi_mdp_sub0_base ?
-				readl(xaga_smi_mdp_sub0_base + 0x444) : 0;
-			u32 xaga_sub1_l1len = xaga_smi_mdp_sub1_base ?
-				readl(xaga_smi_mdp_sub1_base + 0x100) : 0;
-			u32 xaga_sub1_preultra = xaga_smi_mdp_sub1_base ?
-				readl(xaga_smi_mdp_sub1_base + 0x244) : 0;
-			u32 xaga_sub1_dcm = xaga_smi_mdp_sub1_base ?
-				readl(xaga_smi_mdp_sub1_base + 0x300) : 0;
-			u32 xaga_sub1_dummy = xaga_smi_mdp_sub1_base ?
-				readl(xaga_smi_mdp_sub1_base + 0x444) : 0;
-			u32 xaga_iommu_ctrl = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x110) : 0;
-			u32 xaga_iommu_sta = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x008) : 0;
-			u32 xaga_iommu_pt = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x000) : 0;
-			u32 xaga_iommu_misc = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x048) : 0;
-			u32 xaga_iommu_int_main = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x124) : 0;
-			u32 xaga_iommu_fault0 = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x130) : 0;
-			u32 xaga_iommu_fault1 = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x134) : 0;
-			u32 xaga_iommu_id0 = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x150) : 0;
-			u32 xaga_iommu_id1 = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x154) : 0;
-			u32 xaga_ns[8], xaga_ost[8];
-			u64 *xaga_insts = (u64 *)buf->va_base;
-			struct iommu_domain *xaga_domain =
-				iommu_get_domain_for_dev(cmdq->mbox.dev);
-			u64 xaga_iommu_pa = xaga_domain ?
-				iommu_iova_to_phys(xaga_domain,
-					buf->iova_base ? buf->iova_base :
-					buf->pa_base) : 0;
-			int xaga_i;
-
-			/* DEBUG: force MDP IOMMU ctrl to Android's working value */
-			if (xaga_mdp_iommu_base &&
-			    (xaga_iommu_ctrl & 0x100a) != 0x100a) {
-				pr_info("XAGA-GCE: thr22 force MDP IOMMU ctrl 0x%x -> 0x100a\n",
-					xaga_iommu_ctrl);
-				writel(0x100a, xaga_mdp_iommu_base + 0x110);
-				xaga_iommu_ctrl =
-					readl(xaga_mdp_iommu_base + 0x110);
-			}
-
-			for (xaga_i = 0; xaga_i < 8; xaga_i++) {
-				xaga_ns[xaga_i] = xaga_larb0_base ?
-					readl(xaga_larb0_base + 0x380 + xaga_i * 4) : 0;
-				xaga_ost[xaga_i] = xaga_larb0_base ?
-					readl(xaga_larb0_base + 0x200 + xaga_i * 4) : 0;
-			}
-
-			pr_info("XAGA-GCE: thr22 start pc=%pa end=%pa en=0x%x status=0x%x irqen=0x%x\n",
-				&task->pa_base, &dbg_end,
-				readl(thread->base + CMDQ_THR_ENABLE_TASK),
-				readl(thread->base + CMDQ_THR_CURR_STATUS),
-				readl(thread->base + CMDQ_THR_IRQ_ENABLE));
-			pr_info("XAGA-GCE: thr22 core gctl=0x%08x ddr_en[18:16]=0x%x dbg_start=0x%08x dbg_end=0x%08x warm_rst=0x%08x\n",
-				xaga_gctl, (xaga_gctl >> 16) & 0x7,
-				xaga_dbg_s, xaga_dbg_e, xaga_rst);
-			pr_info("XAGA-GCE: thr22 cfg susp=0x%x wait=0x%x cfg=0x%x prefetch=0x%x cnt=0x%x inst_cyc=0x%x bus_gctl=0x%x outpin=0x%x tpr=0x%x slot_cyc=0x%x\n",
-				xaga_susp, xaga_wait, xaga_cfg, xaga_prefetch,
-				xaga_cnt, xaga_inst_cyc, xaga_bus_gctl,
-				xaga_outpin, xaga_tpr, xaga_slot_cyc);
-			pr_info("XAGA-GCE: thr22 buf iova=%pa phys=%pa iommu_pa=%#llx match=%d inst0=%#018llx inst1=%#018llx inst2=%#018llx inst3=%#018llx\n",
-				&buf->iova_base, &buf->pa_base, xaga_iommu_pa,
-				xaga_iommu_pa == (u64)buf->pa_base,
-				xaga_insts[0], xaga_insts[1], xaga_insts[2],
-				xaga_insts[3]);
-			pr_info("XAGA-GCE: thr22 smi mminfra_cg0=0x%08x cg1=0x%08x mdp_bus=0x%08x disp_bus=0x%08x\n",
-				xaga_mm_cg0, xaga_mm_cg1, xaga_mdp_bus, xaga_disp_bus);
-			pr_info("XAGA-GCE: thr22 mdp_common l1len=0x%08x l1arb0=0x%08x m4u=0x%08x fifo1=0x%08x fifo2=0x%08x dcm=0x%08x dummy=0x%08x\n",
-				xaga_mdp_l1len, xaga_mdp_l1arb0, xaga_mdp_m4u,
-				xaga_mdp_fifo1, xaga_mdp_fifo2, xaga_mdp_dcm,
-				xaga_mdp_dummy);
-			pr_info("XAGA-GCE: thr22 mdp_sub0 l1len=0x%08x preultra=0x%08x dcm=0x%08x dummy=0x%08x sub1 l1len=0x%08x preultra=0x%08x dcm=0x%08x dummy=0x%08x\n",
-				xaga_sub0_l1len, xaga_sub0_preultra, xaga_sub0_dcm,
-				xaga_sub0_dummy, xaga_sub1_l1len, xaga_sub1_preultra,
-				xaga_sub1_dcm, xaga_sub1_dummy);
-			pr_info("XAGA-GCE: thr22 iommu ctrl=0x%08x sta=0x%08x pt=0x%08x misc=0x%08x int_main=0x%08x fault0=0x%08x fault1=0x%08x id0=0x%08x id1=0x%08x\n",
-				xaga_iommu_ctrl, xaga_iommu_sta, xaga_iommu_pt,
-				xaga_iommu_misc, xaga_iommu_int_main,
-				xaga_iommu_fault0, xaga_iommu_fault1,
-				xaga_iommu_id0, xaga_iommu_id1);
-			pr_info("XAGA-GCE: thr22 larb0 ns=%08x %08x %08x %08x %08x %08x %08x %08x ost=%08x %08x %08x %08x %08x %08x %08x %08x\n",
-				xaga_ns[0], xaga_ns[1], xaga_ns[2], xaga_ns[3],
-				xaga_ns[4], xaga_ns[5], xaga_ns[6], xaga_ns[7],
-				xaga_ost[0], xaga_ost[1], xaga_ost[2], xaga_ost[3],
-				xaga_ost[4], xaga_ost[5], xaga_ost[6], xaga_ost[7]);
-		}
 #if IS_ENABLED(CMDQ_MMPROFILE_SUPPORT)
 		mmprofile_log_ex(cmdq_mmp.thread_en, MMPROFILE_FLAG_PULSE,
 			MMP_THD(thread, cmdq), CMDQ_THR_ENABLED);
@@ -1162,14 +1014,9 @@ static void cmdq_thread_irq_handler(struct cmdq *cmdq,
 	if (!(readl(thread->base + CMDQ_THR_ENABLE_TASK) & CMDQ_THR_ENABLED))
 		return;
 
-	if (irq_flag & CMDQ_THR_IRQ_ERROR) {
+	if (irq_flag & CMDQ_THR_IRQ_ERROR)
 		err = -EINVAL;
-		pr_err("XAGA-GCE: thr%d EN=0x%x STATUS=0x%08x PC=0x%08x IRQ=0x%08x\n",
-			thread->idx,
-			readl(thread->base + CMDQ_THR_ENABLE_TASK),
-			readl(thread->base + CMDQ_THR_CURR_STATUS),
-			cmdq_thread_get_pc(thread), irq_flag);
-	} else if (irq_flag & CMDQ_THR_IRQ_DONE)
+	else if (irq_flag & CMDQ_THR_IRQ_DONE)
 		err = 0;
 	else
 		return;
@@ -1585,7 +1432,7 @@ unlock_free_done:
 }
 static void cmdq_thread_handle_timeout(struct timer_list *t)
 {
-	struct cmdq_thread *thread = container_of(t, struct cmdq_thread, timeout);
+	struct cmdq_thread *thread = timer_container_of(thread, t, timeout);
 	struct cmdq *cmdq = container_of(thread->chan->mbox, struct cmdq, mbox);
 	unsigned long flags;
 	bool empty;
@@ -1664,7 +1511,6 @@ void cmdq_thread_dump(struct mbox_chan *chan, struct cmdq_pkt *cl_pkt,
 	struct cmdq_pkt *pkt = NULL;
 	u32 warn_rst, en, suspend, status, irq, irq_en, cnt,
 		wait_token, cfg, prefetch, pri = 0;
-	u32 gctl;
 	size_t size = 0;
 	u64 *end_va, *curr_va = NULL, inst = 0, last_inst = 0;
 	void *va_base = NULL;
@@ -1694,7 +1540,6 @@ void cmdq_thread_dump(struct mbox_chan *chan, struct cmdq_pkt *cl_pkt,
 	wait_token = readl(thread->base + CMDQ_THR_WAIT_TOKEN);
 	cfg = readl(thread->base + CMDQ_THR_CFG);
 	prefetch = readl(thread->base + CMDQ_THR_PREFETCH);
-	gctl = readl(cmdq->base + GCE_GCTL_VALUE);
 
 	list_for_each_entry(task, &thread->task_busy_list, list_entry) {
 		empty = false;
@@ -1727,8 +1572,8 @@ void cmdq_thread_dump(struct mbox_chan *chan, struct cmdq_pkt *cl_pkt,
 		"thd:%u pc:%pa(%p) inst:%#018llx end:%pa cnt:%#x token:%#010x",
 		thread->idx, &curr_pa, curr_va, inst, &end_pa, cnt, wait_token);
 	cmdq_util_user_msg(chan,
-		"rst:%#x en:%#x suspend:%#x status:%#x irq:%x en:%#x cfg:%#x gctl:%#x",
-		warn_rst, en, suspend, status, irq, irq_en, cfg, gctl);
+		"rst:%#x en:%#x suspend:%#x status:%#x irq:%x en:%#x cfg:%#x",
+		warn_rst, en, suspend, status, irq, irq_en, cfg);
 	cmdq_thread_dump_spr(thread);
 
 	if (pkt) {
@@ -2137,6 +1982,8 @@ static void cmdq_remove(struct platform_device *pdev)
 		clk_unprepare(cmdq->clock);
 		clk_unprepare(cmdq->clock_timer);
 	}
+
+	return;
 }
 
 static int cmdq_mbox_send_data(struct mbox_chan *chan, void *data)
@@ -2357,21 +2204,6 @@ static int cmdq_probe(struct platform_device *pdev)
 		cmdq_err("failed to ioremap gce");
 		return PTR_ERR(cmdq->base);
 	}
-
-	if (!xaga_mminfra_base)
-		xaga_mminfra_base = ioremap(0x1e800000, 0x1000);
-	if (!xaga_smi_mdp_base)
-		xaga_smi_mdp_base = ioremap(0x1e80f000, 0x1000);
-	if (!xaga_smi_disp_base)
-		xaga_smi_disp_base = ioremap(0x1e801000, 0x1000);
-	if (!xaga_smi_mdp_sub0_base)
-		xaga_smi_mdp_sub0_base = ioremap(0x1e817000, 0x1000);
-	if (!xaga_smi_mdp_sub1_base)
-		xaga_smi_mdp_sub1_base = ioremap(0x1e818000, 0x1000);
-	if (!xaga_larb0_base)
-		xaga_larb0_base = ioremap(0x14021000, 0x1000);
-	if (!xaga_mdp_iommu_base)
-		xaga_mdp_iommu_base = ioremap(0x1e810000, 0x1000);
 
 	cmdq->irq = platform_get_irq(pdev, 0);
 	if (!cmdq->irq) {

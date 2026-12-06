@@ -203,6 +203,7 @@ static long media_device_setup_link(struct media_device *mdev, void *arg)
 	struct media_link *link = NULL;
 	struct media_entity *source;
 	struct media_entity *sink;
+	long ret;
 
 	/* Find the source and sink entities and link.
 	 */
@@ -221,10 +222,14 @@ static long media_device_setup_link(struct media_device *mdev, void *arg)
 	if (link == NULL)
 		return -EINVAL;
 
+	/* MTK: carry the request fd from userspace through to the link notify,
+	 * as the vendor trace hook android_vh_media_device_setup_link did.
+	 */
+	link->android_vendor_data1 = linkd->reserved[0];
 	memset(linkd->reserved, 0, sizeof(linkd->reserved));
-
-	/* Setup the link on both entities. */
-	return __media_entity_setup_link(link, linkd->flags);
+	ret = __media_entity_setup_link(link, linkd->flags);
+	link->android_vendor_data1 = 0;
+	return ret;
 }
 
 static long media_device_get_topology(struct media_device *mdev, void *arg)

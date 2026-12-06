@@ -590,46 +590,6 @@ int mtk_cam_seninf_get_vcinfo(struct seninf_ctx *ctx)
 		vcinfo->cnt++;
 	}
 
-	/*
-	 * Seninf fan-out: the sensor declares only one full-res VC (PAD_SRC_RAW0),
-	 * but we want two consumers (raw 3A + camsv image) each with its OWN
-	 * seninf mux and pixel mode. Fabricate a duplicate entry for the same
-	 * (vc, dt) on a separate group, mapped to PAD_SRC_RAW_W0. config_hw()
-	 * allocates a second mux per group, and the user links that pad to the
-	 * CAMSV. Two muxes can select the same CSI2 source.
-	 */
-	if (seninf_fanout && vcinfo->cnt < SENINF_VC_MAXCNT) {
-		int dup = -1;
-		bool have_w = false;
-
-		for (i = 0; i < vcinfo->cnt; i++) {
-			if (vcinfo->vc[i].out_pad == PAD_SRC_RAW_W0) {
-				have_w = true;
-				break;
-			}
-			if (vcinfo->vc[i].out_pad == PAD_SRC_RAW0)
-				dup = i;
-		}
-
-		if (!have_w && dup >= 0) {
-			vc = &vcinfo->vc[vcinfo->cnt];
-			*vc = vcinfo->vc[dup];
-			vc->out_pad = PAD_SRC_RAW_W0;
-			vc->feature = VC_RAW_W_DATA;
-			/* Keep the SAME group: MUX_SRC_SEL must still point at
-			 * the sensor stream. config_hw() forces this VC onto its
-			 * own mux so the two consumers do not share one mux. */
-			vc->mux = 0;
-			vc->cam = 0xff;
-			vc->enable = 0;
-			ctx->fmt[PAD_SRC_RAW_W0] = ctx->fmt[PAD_SRC_RAW0];
-			vcinfo->cnt++;
-			dev_info(ctx->dev,
-				 "seninf fanout: dup vc 0x%x dt 0x%x -> pad %d grp %d\n",
-				 vc->vc, vc->dt, vc->out_pad, vc->group);
-		}
-	}
-
 	return 0;
 }
 #endif
@@ -781,15 +741,6 @@ int mtk_cam_seninf_set_pixelmode(struct v4l2_subdev *sd,
 		return -1;
 	}
 
-	/* With fan-out both consumers share one seninf mux/clock, so pin the
-	 * pixel mode to a single value both can tolerate. When the fabricated
-	 * W VC has its own mux (seninf_fanout_own_mux) its pad is free.
-	 */
-	if (seninf_fanout &&
-	    (pad_id == PAD_SRC_RAW0 ||
-	     (pad_id == PAD_SRC_RAW_W0 && !seninf_fanout_own_mux)))
-		pixelMode = seninf_fanout_pxl;
-
 	vc->pixel_mode = pixelMode;
 	if (ctx->streaming) {
 		update_isp_clk(ctx);
@@ -819,60 +770,9 @@ int _mtk_cam_seninf_set_camtg(struct v4l2_subdev *sd,
 		return -EINVAL;
 	}
 
-	vc_en = mtk_cam_seninf_is_vc_enabled(ctx, vc);
-
-	/* Fan-out release: 0xff tears down every camtg registered for this pad. */
-	if (camtg == 0xff && seninf_fanout) {
-		if (ctx->streaming && vc_en) {
-			if (ctx->pad2cam[pad_id] != 0xff) {
-				g_seninf_ops->_switch_to_cammux_inner_page(ctx, true);
-				g_seninf_ops->_set_cammux_next_ctrl(ctx, 0x1f,
-						ctx->pad2cam[pad_id]);
-				g_seninf_ops->_disable_cammux(ctx,
-						ctx->pad2cam[pad_id]);
-			}
-			if (ctx->pad2cam2[pad_id] != 0xff) {
-				g_seninf_ops->_switch_to_cammux_inner_page(ctx, true);
-				g_seninf_ops->_set_cammux_next_ctrl(ctx, 0x1f,
-						ctx->pad2cam2[pad_id]);
-				g_seninf_ops->_disable_cammux(ctx,
-						ctx->pad2cam2[pad_id]);
-			}
-		}
-		ctx->pad2cam[pad_id] = 0xff;
-		ctx->pad2cam2[pad_id] = 0xff;
-		vc->cam = 0xff;
-		dev_info(ctx->dev, "%s: pad %d release all camtgs\n",
-			 __func__, pad_id);
-		return 0;
-	}
-
-	/* Fan-out add: a second, distinct camtg for the same (mux, vc, dt) is
-	 * recorded in the second slot instead of replacing the first. Each
-	 * CAM_MUX has its own SRC_SEL/VC_SEL/DT_SEL, so both get the stream.
-	 */
-	if (seninf_fanout && camtg != 0xff &&
-	    ctx->pad2cam[pad_id] != camtg && ctx->pad2cam2[pad_id] != camtg &&
-	    ctx->pad2cam[pad_id] != 0xff && ctx->pad2cam2[pad_id] == 0xff) {
-		ctx->pad2cam2[pad_id] = camtg;
-		if (ctx->streaming && vc_en) {
-			g_seninf_ops->_set_cammux_vc(ctx, camtg, vc->vc, vc->dt,
-						     !!vc->dt, !!vc->dt);
-			g_seninf_ops->_set_cammux_src(ctx, vc->mux, camtg,
-						      vc->exp_hsize,
-						      vc->exp_vsize);
-			g_seninf_ops->_set_cammux_chk_pixel_mode(ctx, camtg,
-								 vc->pixel_mode);
-			g_seninf_ops->_cammux(ctx, camtg);
-		}
-		dev_info(ctx->dev,
-			 "%s: FANOUT pad %d mux %d cam2 %d (vc %d dt 0x%x), cam %d kept\n",
-			 __func__, pad_id, vc->mux, camtg, vc->vc, vc->dt,
-			 ctx->pad2cam[pad_id]);
-		return 0;
-	}
-
 	ctx->pad2cam[pad_id] = camtg;
+
+	vc_en = mtk_cam_seninf_is_vc_enabled(ctx, vc);
 
 	/* change cam-mux while streaming */
 	if (ctx->streaming && vc_en && vc->cam != camtg) {

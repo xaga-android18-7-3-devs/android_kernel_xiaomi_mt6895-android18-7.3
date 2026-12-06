@@ -301,6 +301,22 @@ static int mtk_imgsys_vb2_video_buf_prepare(struct vb2_buffer *vb)
 		}
 	}
 
+	/* XAGA debug: actual buffer sizes handed to the hardware */
+	{
+		static unsigned int xaga_buf_log;
+
+		if (++xaga_buf_log <= 8)
+			dev_info(dev,
+				 "XAGA-BUF %s:%s fmt=%08x %ux%u planes=%u len0=%u size0=%u bpl0=%u\n",
+				 pipe->desc->name, node->desc->name,
+				 fmt->fmt.pix_mp.pixelformat,
+				 fmt->fmt.pix_mp.width, fmt->fmt.pix_mp.height,
+				 vb->num_planes,
+				 vb->planes[0].length,
+				 fmt->fmt.pix_mp.plane_fmt[0].sizeimage,
+				 fmt->fmt.pix_mp.plane_fmt[0].bytesperline);
+	}
+
 	return 0;
 }
 
@@ -759,6 +775,21 @@ static int mtk_imgsys_videoc_s_fmt(struct file *file, void *fh,
 	node->compose.top = 0;
 	node->compose.width = f->fmt.pix_mp.width;
 	node->compose.height = f->fmt.pix_mp.height;
+
+	/*
+	 * XAGA debug: record what geometry the HAL negotiates per node, so the
+	 * working 5.10 numbers can be compared with 7.3.  The TRaw config word
+	 * the HAL programs (TRAW 0x10) differs between the two kernels, and it
+	 * is derived from these sizes/strides.
+	 */
+	dev_info(pipe->imgsys_dev->dev,
+		 "XAGA-FMT %s:%s fmt=%08x %ux%u bpl=%u size=%u colorspace=%u\n",
+		 pipe->desc->name, node->desc->name,
+		 f->fmt.pix_mp.pixelformat,
+		 f->fmt.pix_mp.width, f->fmt.pix_mp.height,
+		 f->fmt.pix_mp.plane_fmt[0].bytesperline,
+		 f->fmt.pix_mp.plane_fmt[0].sizeimage,
+		 f->fmt.pix_mp.colorspace);
 
 	return 0;
 }
@@ -1640,6 +1671,16 @@ static int mtkdip_ioc_add_iova(struct v4l2_subdev *subdev, void *arg)
 
 		dma_addr = sg_dma_address(sgt->sgl);
 
+		/*
+		 * XAGA debug: this is the path the HAL actually uses to hand us
+		 * its dma-bufs.  Log every fd -> IOVA translation so it can be
+		 * matched against the IOMMU translation fault address.
+		 */
+		dev_info(pipe->imgsys_dev->dev,
+			 "XAGA-IOVA add_iova fd=%d iova=0x%llx size=0x%zx nents=%u len0=0x%x\n",
+			 kfd[i], (unsigned long long)dma_addr, dmabuf->size,
+			 sgt->nents, sg_dma_len(sgt->sgl));
+
 		fd_iova = vzalloc(sizeof(*fd_iova));
 		fd_iova->ionfd = kfd[i];
 		fd_iova->dma_addr = dma_addr;
@@ -1718,6 +1759,20 @@ static int mtkdip_ioc_del_iova(struct v4l2_subdev *subdev, void *arg)
 			if ((iova_info->ionfd != fd) &&
 						(iova_info->dma_buf != dmabuf))
 				continue;
+
+			/*
+			 * XAGA debug: log the IOVA that is being torn down.  The
+			 * match above is an OR in practice (it only skips when
+			 * both differ), so this can unmap a buffer that is still
+			 * in flight -- correlate this address with the IOMMU
+			 * translation fault to confirm.
+			 */
+			dev_info(pipe->imgsys_dev->dev,
+				 "XAGA-IOVA unmap fd=%d (req fd=%d) iova=0x%llx%s\n",
+				 iova_info->ionfd, fd,
+				 (unsigned long long)iova_info->dma_addr,
+				 (iova_info->dma_buf != dmabuf) ?
+				 " [DIFFERENT dma_buf!]" : "");
 
 			mtk_imgsys_put_dma_buf(iova_info->dma_buf,
 					iova_info->attach,

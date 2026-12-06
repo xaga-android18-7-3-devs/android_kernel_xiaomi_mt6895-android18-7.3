@@ -4,8 +4,6 @@
 
 #include <linux/clk.h>
 #include <linux/component.h>
-#include <linux/dma-mapping.h>
-#include <linux/iommu.h>
 #include <linux/interrupt.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
@@ -16,7 +14,6 @@
 #include <linux/vmalloc.h>
 #include <linux/suspend.h>
 #include <linux/rtc.h>
-#include <linux/workqueue.h>
 
 #include <media/v4l2-device.h>
 #include <media/v4l2-event.h>
@@ -41,44 +38,9 @@
 #include "mtk_cam-hsf.h"
 
 #include "mtk_cam-trace.h"
-/* Vendor CAM_YUV (page 5) MAIN-table replay data, extracted from the Android
- * CQ dump; see isp/cam-yuv-plan.md. Only used when p_yuv is set. */
-#include "mtk_cam-yuv-tbl.h"
-/* Raw page-3 vendor MAIN blocks omitted from xaga_stats_arm(). */
-#include "mtk_cam-raw-extra-tbl.h"
-/* Vendor raw 'servant' coefficient images (page-3 0x6000..0x77f4). */
-#include "mtk_cam-raw-servant-tbl.h"
-/* Full vendor raw page-3 table (photo/image scenario values). */
-#include "mtk_cam-raw-full-tbl.h"
 #ifdef CAMSYS_TF_DUMP_71_1
 #include <dt-bindings/memory/mt6983-larb-port.h>
 #endif
-
-/*
- * XAGA debug: xaga_cq_skip=1 stops the driver from pointing the CQ engine at
- * the table libccd composed, so the engine never executes that stream.  The
- * RAW then produces no frames (expected), but if the RAM corruption and the
- * display garbage also stop, the CQ command stream is what writes to memory:
- * GCE executes whatever it reads as instructions, and CMDQ_CODE_WRITE/MOVE
- * operands are arbitrary addresses.
- *
- * XAGA: keep the default at N (program the CQ).  The CQ is what makes the
- * pipeline stream; skipping it leaves only a very small part of the pipeline
- * running, so "no corruption" under skip is not evidence of a fix.  Skipping
- * is only a diagnostic switch - set it to 1 to prove a suspect CQ stream is
- * what writes to memory, then set it back.
- *
- * The corruption that happens with the CQ programmed is the thing to fix:
- * with the vendor HAL driving the camera, the GCE executes a stream
- * whose write/move operands are addresses that do not resolve to the buffers
- * the vendor userspace meant, so it writes into unrelated DRAM.  See the
- * working-buffer substitution in mtk_imgsys_hw_working_buf_addr_setup() and
- * the missing dma-ranges on hcp@0 / imgsys_fw.
- */
-static bool xaga_cq_skip;
-module_param(xaga_cq_skip, bool, 0644);
-MODULE_PARM_DESC(xaga_cq_skip,
-	"XAGA: diagnostic only - do not program the CQ base/desc registers (never run libccd's CQ)");
 
 static unsigned int debug_raw;
 module_param(debug_raw, uint, 0644);
@@ -93,474 +55,8 @@ module_param(debug_pixel_mode, int, 0644);
 MODULE_PARM_DESC(debug_pixel_mode, "debug: pixel mode");
 
 static int debug_clk_idx = -1;
-static int raw_cq_debug;
-/* CAMCTL head-chunk values (vendor servant_config_camctl), sweepable */
-static uint p_ctl_en = 0x15;    /* CTL_EN (vendor) */
-static uint p_en2 = 0x7;        /* EN2 (vendor) */
-static uint p_mod5 = 0x7ff;     /* 0x010 MOD5_EN (vendor ground truth) */
-static uint p_mod6 = 0x08;      /* 0x014 MOD6_EN (vendor) */
-static int ut_mode = 1;         /* 1 = UT-exact apply (THR0+SUB2+trigger only) */
 module_param(debug_clk_idx, int, 0644);
 MODULE_PARM_DESC(debug_clk_idx, "debug: clk idx");
-module_param(raw_cq_debug, int, 0644);
-MODULE_PARM_DESC(raw_cq_debug, "debug: 1 = minimal CQ probe table (magic writes to TG_XENON_FLASH_CTL)");
-module_param(p_ctl_en, uint, 0644);
-MODULE_PARM_DESC(p_ctl_en, "CQ CAMCTL head: CTL_EN value");
-module_param(p_en2, uint, 0644);
-MODULE_PARM_DESC(p_en2, "CQ CAMCTL head: EN2 value");
-module_param(p_mod5, uint, 0644);
-MODULE_PARM_DESC(p_mod5, "CQ CAMCTL head: MOD5_EN (outputs)");
-module_param(p_mod6, uint, 0644);
-MODULE_PARM_DESC(p_mod6, "CQ CAMCTL head: MOD6_EN (inputs)");
-module_param(ut_mode, int, 0644);
-MODULE_PARM_DESC(ut_mode, "1 = vendor-UT-exact apply_cq (THR0+SUB2+trigger only)");
-
-static int p_nodb;		/* 1 = clear CQ_DB_EN (direct fetch path) */
-module_param(p_nodb, int, 0644);
-MODULE_PARM_DESC(p_nodb, "1 = clear CQ_DB_EN at init (direct CQ fetch)");
-
-static int p_no_scq;		/* 1 = legacy CQ: never set SCQ_EN */
-module_param(p_no_scq, int, 0644);
-MODULE_PARM_DESC(p_no_scq, "1 = legacy CQ mode, don't enable SCQ");
-
-/* Probe: replace the THR0 base with an UNMAPPED iova (module param, hex).
- * If the faulting iova follows this value, the desc fetch samples the
- * THR0 registers; if it stays 0x0 the real fetch source lives elsewhere.
- */
-static ulong p_thr0_override;
-module_param(p_thr0_override, ulong, 0644);
-MODULE_PARM_DESC(p_thr0_override, "hex iova: override THR0 base (unmapped probe)");
-
-/* Last-composed CQ buffer (kernel va + iova), for the fault hook DRAM dump */
-static void *xaga_cq_va;
-static dma_addr_t xaga_cq_iova;
-static unsigned int xaga_cq_size;
-static const u32 xaga_aa_tbl[119] = {
-	0x00000001, 0x00080008, 0x00240012, 0x00240012, 0x00600080, 0x02000200,
-	0x00000200, 0x00000fff, 0x0000ffff, 0x0000ffff, 0x0000ffff, 0x00000001,
-	0x00000001, 0x00000001, 0x00000ffe, 0x00000ffe, 0x00000ffe, 0x00040004,
-	0x00000004, 0x0fe00fe0, 0x00000ffe, 0x0001948b, 0x0000ca46, 0x0001948b,
-	0x00000065, 0x00000001, 0x00000001, 0x00000000, 0x02000200, 0x00000200,
-	0x020001f0, 0x000001f1, 0x020001f0, 0x000001f1, 0x020001f0, 0x000001f1,
-	0x03ef00ff, 0x00000000, 0x00000000, 0x3f653d55, 0x3eb83e45, 0x3f653ccd,
-	0x3e453d90, 0x00043f65, 0x3ec63e0a, 0x00223f65, 0x3e0a3d9a, 0x00bc0004,
-	0x3ec63e0a, 0x018400bc, 0x3ec63e3e, 0x00bc0022, 0x3e0a3d9a, 0x00000000,
-	0x00000000, 0x00000000, 0x00000000, 0x00000200, 0x00000000, 0x00000200,
-	0x00000000, 0x00090200, 0xffffff65, 0xfffffd9a, 0xfffffccd, 0xfffffd90,
-	0x00000000, 0x02000200, 0x00000200, 0x02000200, 0x00000200, 0x0fff0fff,
-	0x00000fff, 0x00000200, 0x00000000, 0x00000200, 0x00000000, 0x00090200,
-	0x000000fe, 0x00003f3f, 0x21034444, 0x00004444, 0x06c70000, 0x02430000,
-	0x06c70000, 0x02430000, 0x06c70000, 0x02430000, 0x06c70000, 0x02430000,
-	0x06c70000, 0x02430000, 0x051501b1, 0x01b20090, 0x21031111, 0x00004411,
-	0x06c70000, 0x02430000, 0x06c70000, 0x02430000, 0x06c70000, 0x02430000,
-	0x06c70000, 0x02430000, 0x06c70000, 0x02430000, 0x051501b1, 0x01b20090,
-	0x00000000, 0x00000000, 0x00000007, 0x00000295, 0x06c70243, 0x00000000,
-	0x00000000, 0x00000001, 0x01000000, 0x01000fff, 0x00000000,
-};
-
-
-/* Statistics DMA buffer: ULC writes AAHO (AE/AWB), AFO (AF), TNCSBO,
- * TSFSO_R1/R2, LTMSO and FLKO here. LSCI/AAI inputs also point into it as
- * zeroed scratch so the modules cannot fault on iova 0. */
-#define XAGA_STATS_SIZE		SZ_256K
-#define XAGA_ST_AAHO		0x0000	/* <= 0x5a00 */
-#define XAGA_ST_AFO		0x6000	/* <= 0x0be0 */
-#define XAGA_ST_TNCSBO		0x7000	/* <= 0x1000 */
-#define XAGA_ST_TSFSO1		0x8000	/* <= 0x01e0 */
-#define XAGA_ST_TSFSO2		0x8400	/* <= 0x01e0 */
-#define XAGA_ST_LTMSO		0x8800	/* <= 0x0400 */
-#define XAGA_ST_FLKO		0x9000	/* <= 0x0030 */
-#define XAGA_ST_LSCI		0xa000	/* 0x800 input scratch */
-
-static void *xaga_stats_va;
-static dma_addr_t xaga_stats_dma;
-/* FHO (frame handshaker) info entry: the hardware DMA-writes the per-frame
- * handshake block here, so it must be a mapped buffer of its own. Placing it
- * at work-buffer + 0x8000 faulted (the CQ work buffer maps exactly 0x8000) and
- * aborted the CQ frame handshake, leaving REG_FRAME_SEQ_NUM stuck at 0. */
-static void *xaga_fho_va;
-static dma_addr_t xaga_fho_dma;
-static int xaga_stats_dumps;
-static struct delayed_work xaga_stats_dwork;
-static int p_stats_dump = 1;
-module_param(p_stats_dump, int, 0644);
-static int p_regdump;
-module_param(p_regdump, int, 0644);
-/* 1 = append the curated statistics table into libccd's SUB table
- * (REG_CQ_SUB_THR0_*_2, which executes after the main table) instead of the
- * main table (REG_CQ_THR0_*), whose appends get shadowed. */
-static int p_substats = 1;
-module_param(p_substats, int, 0644);
-/*
- * REG_CTL_SW_PASS1_DONE (raw_base + 0xc8) written by the per-frame SUB table.
- * CAMSYS_IRQ_FRAME_DONE (irq_type 8) is raised ONLY from SW_PASS1_DON_ST, so
- * this register must keep SW_DONE_SAMPLE_EN (BIT(8)) set.  The vendor programs
- * SW_DONE_SAMPLE_EN | subsample_ratio (0x100 for the non-subsample case) - see
- * vendor unit_test/mtk_cam_ut-cam.c:116 and subsample_enable().  Writing 0
- * (what this table used to do) clears the enable and FRAME_DONE is never
- * emitted.  -1 = leave the register untouched.
- */
-static int p_swpass1;
-module_param(p_swpass1, int, 0644);
-/* CAMCTL head word at raw+0x008. The "vendor ground truth" head our composer
- * encodes uses 0x5ffffc; libccd (the vendor composer that actually completes
- * frames) writes 0. */
-static int p_head2 = 0x5ffffc;
-module_param(p_head2, int, 0644);
-/* REG_CAMCTL_FBC_RCNT_INC (raw+0x0a4): our composer writes 0x7f8, libccd
- * writes 0x400. */
-static int p_fbc_rcnt = 0x7f8;
-module_param(p_fbc_rcnt, int, 0644);
-/* 1 = aim the CAM_YUV ORIDMA outputs at the V4L2 main-stream buffer
- * (main_buf->daddr) instead of the internal 32 MB scratch, so the image the
- * block produces is actually visible to userspace. libccd does exactly this. */
-static int p_yuv_vb2;
-module_param(p_yuv_vb2, int, 0644);
-/* 1 = zero the CAM_YUV scratch at the start of every compose, so a stale
- * write from an earlier frame cannot masquerade as fresh CAM_YUV output. */
-static int p_yuv_clr;
-module_param(p_yuv_clr, int, 0644);
-/* 1 = one-shot sweep of the raw and YUV register pages for any register whose
- * value equals xaga_yuv_dma (0x3f0000000), to name the engine that writes the
- * CAM_YUV scratch.  Prints XAGA-SRC lines once. */
-static int p_findsrc;
-module_param(p_findsrc, int, 0644);
-static bool xaga_findsrc_done;
-/* 1 = copy the CAM_YUV scratch (which the block demonstrably fills every frame)
- * into the main-stream V4L2 buffer at compose time, so the delivered frame
- * carries the image even though the ORIDMA destination register does not
- * appear to steer the write.  One frame behind by construction. */
-static int p_yuv_copy;
-module_param(p_yuv_copy, int, 0644);
-/* 1 = instead of copying, fill the main-stream vbuf with 0x5a - tells whether
- * vb2_plane_vaddr() really is the buffer that reaches the delivered file. */
-static int p_yuv_pat;
-module_param(p_yuv_pat, int, 0644);
-
-/* defined further down; the copy helper needs them */
-static void *xaga_yuv_va;
-static dma_addr_t xaga_yuv_dma;
-static int p_copy_kb;
-
-/*
- * Safe CAM_YUV frame copy.  Called from mtk_cam_req_return_pipe_buffers() while
- * the vb2 buffer is still queued, so the destination is guaranteed valid.  This
- * is deliberately NOT run from the IRQ thread: doing that wrote into buffers
- * whose pages had already been freed during stream teardown ("Unable to handle
- * kernel paging request", WnR=1, __pi_memcpy_generic from mtk_thread_irq_raw).
- */
-void xaga_yuv_frame_copy(struct vb2_buffer *vb)
-{
-	void *dst;
-	size_t sz;
-
-	/*
-	 * Bring-up only.  libccd's ORIDMA writes the V4L2 buffer directly -
-	 * exactly like stock - so this must never touch it.
-	 */
-	if (!p_yuv_copy || !xaga_yuv_va || !vb || !vb->num_planes)
-		return;
-	dst = vb2_plane_vaddr(vb, 0);
-	sz = vb2_plane_size(vb, 0);
-	if (!dst || !sz)
-		return;
-	if (sz > SZ_32M)
-		sz = SZ_32M;
-	if (p_copy_kb && (size_t)p_copy_kb * 1024 < sz)
-		sz = (size_t)p_copy_kb * 1024;
-	memcpy(dst, xaga_yuv_va, sz);
-	pr_info_ratelimited("XAGA-YUV frame copy: %zu bytes src0=%08x dst=%px\n",
-			    sz, ((u32 *)xaga_yuv_va)[0], dst);
-}
-EXPORT_SYMBOL_GPL(xaga_yuv_frame_copy);
-/* saved at compose time so the IRQ (where the scratch actually holds the frame)
- * can copy it into the buffer that will be delivered. */
-static void *xaga_mb_va;
-static size_t xaga_mb_sz;
-static u32 xaga_last_sof;
-/* ring of main-stream buffers seen at compose time; the synthetic completion
- * dequeues the oldest queued one, so filling all of them guarantees the
- * delivered frame carries the image. */
-#define XAGA_MB_RING 8
-static void *xaga_mb_ring[XAGA_MB_RING];
-static int xaga_mb_n;
-static u64 xaga_last_copy_ns;
-/* bytes per buffer for the p_yuv_copy==2 ring fill (0 = whole buffer) */
-static int p_copy_kb = 512;
-module_param(p_copy_kb, int, 0644);
-/*
- * 1 (default) = also replay the statistics-scenario blocks our curated table
- * carries (offsets >= 0x1040: AA/AF windows, histogram/LSC tables, the
- * 0x49f0/0x4b50/0x4c00/0x4cb0/0x4d30/0x4df0 stat size blocks, and the 0x2840
- * AA table).  0 = replay only 0x700..0x1000 (the image/TG blocks libccd also
- * writes), which is what libccd's own table looks like - used to test whether
- * the stat blocks are what stops the image path completing.
- */
-static int p_statcfg = 1;
-module_param(p_statcfg, int, 0644);
-/*
- * 1 (default) = in CCD mode re-apply the curated statistics table to the raw
- * registers at apply/CQ-done (xaga_stats_arm).  That replay writes ~335
- * registers including the AA/AF window blocks, which are also part of
- * libccd's image configuration - so it is a suspect for breaking frame
- * delivery on the CCD path.  0 = leave the registers alone.
- */
-/* XAGA: DO NOT default this on.
- *
- * xaga_stats_arm() programs hardware registers straight from the SOF IRQ
- * path (and re-points the AAHO/AFO/TSFSO/LTMSO/TNCSBO DMA bases at our own
- * stats buffer), i.e. it programs CAM/YUV
- * outputs that the vendor never programs - on top of what libccd already
- * composed. With p_arm=1 a streaming run reproducibly collapses:
- *
- *   [DISP][E][IRQ] DDP_COMPONENT_DSI0: buffer underrun
- *   [DISP][E][IRQ] DDP_COMPONENT_OVL0: frame underflow!
- *   RAW  DMA_ERR: TSFSO_R1/R2 AAHO/AFO/LTMSO/LSCI
- *   YUV  DMA_ERR: TNCSYO_R1 DRZS4NO_R3 RZH1N2TO_R2 YUVO_R1 YUVBO_R1
- *   [cmdq][err] smi hang:0 -> conninfra ... reason=bus hang -> watchdog reset
- *
- * With p_arm=0 the same run shows 0 display errors, 0 DMA_ERR, 0 smi hang and
- * the box stays up. Keep it off; the libccd-composed CQ already carries the
- * statistics DMA setup (AAHO base = stats0+0x80478 etc.).
- */
-static int p_arm;
-module_param(p_arm, int, 0644);
-/*
- * Workaround: with the CAM_YUV/ULC modules enabled the raw never raises
- * pass1-done, so no frame is ever delivered even though the CAM_YUV DMA has
- * written the image.  When set, raise FRAME_DONE on the SOF that follows the
- * CAM_YUV write (the data for the previous frame is complete by then).
- */
-static int p_sof_done;
-module_param(p_sof_done, int, 0644);
-/* 1 = the arm writes only the statistics blocks (offsets >= 0x2000: AA/AF
- * windows and the 0x49xx/0x4bxx/0x4cxx/0x4dxx size blocks), skipping the
- * TG/image blocks (0x700..0x1198) that libccd already owns. */
-static int p_armstat;
-module_param(p_armstat, int, 0644);
-/* nonzero = OR this value into REG_CTL_MOD6_EN (raw+0x014) after the arm.
- * The ULC engine is bit 3 (0x8). */
-static int p_arm_mod6;
-module_param(p_arm_mod6, int, 0644);
-/* 1 = also emit the vendor SUB2 writes into the paired CAM_YUV page. Only
- * valid once the YUV output DMAs have bases (the vendor MAIN table configures
- * them); with our stats-only raw it makes the YUV block DMA to iova 0. */
-static int p_sub_yuv;
-module_param(p_sub_yuv, int, 0644);
-/*
- * 1 = lay the CAM_YUV outputs out as real planes: the first three substituted
- * DMA channels are YUVO_R1 (Y), YUVBO_R1 (U) and YUVCO_R1 (V), so give them
- * base+0, base+Ysize and base+Ysize+Usize (8-bit YUV420).  The remaining small
- * channels (RZH1N2TO/DRZS4NO/ACTSO/TNCSYO) go to the kernel scratch instead, so
- * they cannot overwrite the luma plane - with the old 1 MB-per-channel stride
- * they striped luma every 1 MB ("\ \ \ \" corruption).
- */
-static int p_yuv_planar;
-module_param(p_yuv_planar, int, 0644);
-/*
- * 1 = program the Y/U/V ORIDMA XSIZE/YSIZE/STRIDE from the node format.
- * The vendor page-5 table carries 2400x1436 (XSIZE=0x95f, YSIZE=0x59b), which
- * only fills ~3.4 MB of a 4640x3472 frame - the cause of the hatching/diagonal
- * corruption.  ORIDMA layout: +0x00 base, +0x04 msb, +0x10 XSIZE (=line
- * bytes - 1), +0x14 YSIZE (=lines - 1), +0x18 STRIDE.
- */
-static int p_yuv_fixsize;
-module_param(p_yuv_fixsize, int, 0644);
-/* Bits per pixel the YUV ORIDMA actually packs.  XSIZE/STRIDE are in BYTES, so
- * the vendor's 8-bit assumption (line = w bytes) truncates a 10-bit packed line
- * to 1856 of 2320 pixels.  10 makes the luma line w*10/8 bytes (2900). */
-static int p_yuv_bpp = 8;
-module_param(p_yuv_bpp, int, 0644);
-/* 1 = override the ORIDMA CON0/CON1 words (block +0x20/+0x24) of the three YUV
- * ORIDMA channels for every frame.  Session init leaves them non-zero
- * (YUVBO_R1/YUVCO_R1 0x10000200/0x10800040, YUVDO_R1 0x10000100/0x10400020) and
- * neither libccd's CQ nor the vendor table writes them.  They are the suspected
- * FBC/PAK source of the remaining 2D tile grid.
- * WARNING: mtk_cam-raw.c's CON note records that forcing these to 0 previously
- * stalled the camera DMA and took the display down.  Only enable when a manual
- * device reset is available. */
-static int p_yuv_con;
-module_param(p_yuv_con, int, 0644);
-static uint p_yuv_con0;
-module_param(p_yuv_con0, uint, 0644);
-static uint p_yuv_con1;
-module_param(p_yuv_con1, uint, 0644);
-/*
- * 1 = force the YUV ORIDMA format CON registers (descriptor words 7/8/9, at
- * +0x1c/+0x20/+0x24) to 0, i.e. plain linear output - the suspected FBC/PAK
- * tiling (strong ~32-line repeat, only 718 of 3472 rows written) would come
- * from whatever the vendor table programs there.
- */
-static int p_yuv_lin __maybe_unused;
-module_param(p_yuv_lin, int, 0644);
-MODULE_PARM_DESC(p_stats_dump, "1 = periodically dump the raw stats buffer");
-
-/* IMGO (raw image capture) ORIDMA output. The vendor HAL enables this branch
- * only when a raw image stream is requested (config_imgo_branch in libccd);
- * the Android traces we captured were meta/stat-only, which is why 0x4880 read
- * back zero there. Layout reconstructed from libccd config_imgo_branch:
- *   +0x00 BASE, +0x04 BASE_MSB, +0x08 OFST, +0x0c OFST_MSB,
- *   +0x10 XSIZE (= aligned stride - 1), +0x14 YSIZE (= h - 1),
- *   +0x18 STRIDE, +0x1c CONV, +0x20 CON0, +0x24 CON1.
- * The branch also sets CTL_EN bits 13 (0x2000) and 16 (0x10000) and enables
- * IMGO in MOD5_EN (bit0, already set by p_mod5=0x7ff).
- *
- * Result on MT6895 (kernel #261, see isp/raw.md 6m): every register lands
- * correctly and the ORIDMA is enabled, but its SMI counters stay at zero and
- * the capture buffer is never written — the raw pixel path is on-the-fly into
- * the DIP/CAM_YUV on this part, so IMGO is starved. The vendor never programs
- * IMGO either. Kept off by default as a reproducible experiment; /dev/video4
- * cannot deliver frames.
- */
-static int p_imgo;
-module_param(p_imgo, int, 0644);
-/* 1 = also repeat the IMGO block in the per-frame SUB table. */
-static int p_imgo_sub = 1;
-module_param(p_imgo_sub, int, 0644);
-/* CTL_EN value used while p_imgo is on (0x15 = vendor stat-only head). */
-static int p_imgo_ctl_en = 0x12015;
-module_param(p_imgo_ctl_en, int, 0644);
-/* Bits per pixel (0 = derive from the active capture format) and pixel-mode
- * shift (1 = bus 4B, matches the vendor tgo_pxl_mode). */
-static int p_imgo_bpp;
-module_param(p_imgo_bpp, int, 0644);
-static int p_imgo_pxl = 1;
-module_param(p_imgo_pxl, int, 0644);
-/* Override STRIDE in bytes (0 = compute from w*bpp/8, bus-aligned). The vendor
- * image capture uses XSIZE = bytes_per_line - 1 (0x16a7 for 4640@10bpp) and a
- * separate, larger STRIDE (0x16d0 = 5840); XSIZE is NOT stride-1. */
-static int p_imgo_stride;
-module_param(p_imgo_stride, int, 0644);
-/* Override XSIZE (bytes_per_line - 1). 0 = compute from w*bpp/8. */
-static int p_imgo_xsize;
-module_param(p_imgo_xsize, int, 0644);
-static int p_imgo_conv;
-module_param(p_imgo_conv, int, 0644);
-static int p_imgo_con0;
-module_param(p_imgo_con0, int, 0644);
-static int p_imgo_con1;
-module_param(p_imgo_con1, int, 0644);
-/* PAK (raw packer) control: 1 = write p_pak_val to raw 0x0cc0. */
-static int p_imgo_pak = 1;
-module_param(p_imgo_pak, int, 0644);
-static int p_imgo_pak_val;
-module_param(p_imgo_pak_val, int, 0644);
-
-/*
- * CAM_YUV output probe. libccd's config_dm_branch drives a 3-plane YUV output
- * (YUVO_R1/YUVBO_R1/YUVCO_R1 = Y/U/V) through config_yuv_oridmao(), which uses
- * the same 10-word ORIDMA layout as IMGO and takes the base from the frame's
- * output buffers. So the CAM_YUV block does DMA to DRAM. Program every YUV-page
- * ORIDMAO output with a scratch base (small dimensions) so the vendor SUB2 YUV
- * head can be enabled without the previous iova-0 faults, then observe whether
- * the YUV block actually produces data.
- */
-extern int p_sofdump;
-
-/* one-shot CAM_YUV ORIDMA dump counter (see mtk_thread_irq_raw) */
-static int xaga_yuv_probe_left = 8;
-
-static int p_yuv;
-module_param(p_yuv, int, 0644);
-static int p_yuv_xsize = 0x0f;
-module_param(p_yuv_xsize, int, 0644);
-static int p_yuv_ysize = 0x0f;
-module_param(p_yuv_ysize, int, 0644);
-static int p_yuv_stride = 0x10;
-module_param(p_yuv_stride, int, 0644);
-/* YUV INT_EN word (vendor SUB2 value is 4 = YUV_DMA_ERR only). Set 7 to also
- * enable YUV_SW_PASS1_DON (bit0) and YUV_PASS1_DON (bit1) so a YUV frame
- * completion is visible in /proc/interrupts. */
-static int p_yuv_inten = 4;
-module_param(p_yuv_inten, int, 0644);
-/* Fine-grained gates for the CAM_YUV per-frame SUB blocks, to bisect which one
- * stalls the bus when p_sub_yuv is set. All default to the vendor behaviour. */
-static int p_yuv_win = 1;	/* yuv 0x3780 window table */
-module_param(p_yuv_win, int, 0644);
-static int p_yuv_misc = 1;	/* yuv 0x0060 MISC block */
-module_param(p_yuv_misc, int, 0644);
-static int p_yuv_ctlen = 1;	/* yuv 0x0000 CTL_EN/EN2/MOD5 block */
-module_param(p_yuv_ctlen, int, 0644);
-static int p_yuv_en2 = 0x7f;
-module_param(p_yuv_en2, int, 0644);
-static int p_yuv_mod5 = 0x7ffffff;
-module_param(p_yuv_mod5, int, 0644);
-/* Nonzero: write this to the YUV MOD5/MOD6 DCM_DIS registers (0x310/0x314)
- * before enabling modules, to force sub-module clocks on (a gated sub-module
- * is a candidate cause of the AXI stall that breaks the display). */
-static uint p_yuv_dcmd;
-module_param(p_yuv_dcmd, uint, 0644);
-/* 1 = also program the CAM_YUV output chain (CRP_R9/R10 crop + PAK_R3/R4/R5
- * format) as libccd's config_yuvo1_branch does before the YUVO/YUVBO/YUVCO
- * ORIDMA. Without it the YUV outputs are enabled but never pack/DMA. */
-static int p_yuv_out;
-module_param(p_yuv_out, int, 0644);
-/* 1 = rewrite the CAM_YUV DRZ/CRP geometry+ratio words of the vendor table to
- * the requested w/h at 1:1, exactly as libccd's yuv branch does.  The vendor
- * capture the table came from scaled 2320->1920 (0x059c0780 and the Q16 ratios
- * 0x13555/0x1354e), which desynchronises the ORIDMA when we ask for 2320 and is
- * the cause of the "grid/moire" artefact.  See isp/ghidra/ccd-findings.md
- * round 14. */
-static int p_yuv_geom;
-module_param(p_yuv_geom, int, 0644);
-/*
- * Size-dependent CAM_YUV register words.  Offsets and the shape of each fix are
- * transcribed from libccd's own composed CQ for a 2320x1736 request (compare
- * tmp/r14_ccd_cq1.bin against isp/vendor-yuv-main-photo2.txt): the geometry
- * blocks are the only differences between libccd's CQ and our vendor replay.
- */
-/*
- * UFBC bit-stream line size.  mtk_cam-ufbc-def.h:
- *   size = ((width + 63) / 64) * 64;  size = size * bitsPerPixel / 8;
- * This is also the value the driver reports as Bytes per Line for the
- * MTISP_*_UFBC formats (2320@10bpp -> 2368*10/8 = 2960).  We must use it as the
- * ORIDMA XSIZE/STRIDE, because the "bit stream" of an incompressible block is
- * stored uncompressed at this aligned stride.
- */
-
-/* 1 = also replay the raw page-3 vendor MAIN blocks that the replay table
- * omitted (0x2500/0x2520/0x2550/0x2570 window config, 0x2840 AA
- * table, 0x45d0 coefficient DMA base). Off by default until validated. */
-static int p_raw_extra;
-module_param(p_raw_extra, int, 0644);
-/* 1 = also replay the raw page-3 0x45d0 coefficient DMA base pair. Split from
- * p_raw_extra because it drives a large coefficient fetch (2047x15x4B) that
- * hung the box when pointed at a 64 KB scratch. */
-static int p_raw_extra_dma;
-module_param(p_raw_extra_dma, int, 0644);
-/* 1 = replay the four vendor raw "servant" coefficient images
- * (page-3 0x6000/0x67fc/0x6ff8/0x77f4) captured from the MIUI photo run. */
-static int p_raw_servant;
-module_param(p_raw_servant, int, 0644);
-/* 1 = override the curated raw page-3 values with the photo/image-scenario
- * values captured from MIUI camera (non-DMA blocks only; the DMA inputs are
- * still driven by our own stats/IMGO sections). */
-static int p_raw_full;
-module_param(p_raw_full, int, 0644);
-static void *xaga_yuv_va;
-static dma_addr_t xaga_yuv_dma;
-/* Scratch for the raw page-3 0x45d0 coefficient DMA base pair. */
-static void *xaga_raw_extra_va;
-static dma_addr_t xaga_raw_extra_dma;
-
-/* YUV-page ORIDMAO output base offsets (REG_YUVO_R1_BASE .. TNCSYO_R1_BASE). */
-static const u32 xaga_yuv_out[] = {
-	0x4200, 0x42b0, 0x4360, 0x4410,	/* YUVO/BO/CO/DO_R1 */
-	0x44c0, 0x4570, 0x4620, 0x46d0,	/* YUVO/BO/CO/DO_R3 */
-	0x4780, 0x47c0, 0x4800, 0x4840,	/* YUVO/BO_R2, YUVO/BO_R4 */
-	0x4c00, 0x4c40,			/* YUVO/BO_R5 */
-	0x4880, 0x48c0, 0x4900, 0x4940, 0x4980, /* RZH1N2TO/BO R1/R2/R3 */
-	0x49c0, 0x4a00, 0x4a40,		/* DRZS4NO R1/R2/R3 */
-	0x4ac0,				/* ACTSO_R1 */
-	0x4bc0,				/* TNCSYO_R1 */
-};
-
-/* Fill the 10-value IMGO ORIDMA block (see layout above). */
-
-static dma_addr_t xaga_imgo_iova, xaga_aao_iova;
-static unsigned int xaga_w, xaga_h;
-static void *xaga_aao_va;	/* meta (AAO stats) buffer VA */
-static unsigned int xaga_aao_size;
 
 static int debug_dump_fbc;
 module_param(debug_dump_fbc, int, 0644);
@@ -848,7 +344,7 @@ static int mtk_raw_get_ctrl(struct v4l2_ctrl *ctrl)
 	} else if (ctrl->id == V4L2_CID_MTK_CAM_SYNC_ID) {
 		mutex_lock(&pipeline->res_config.resource_lock);
 		*ctrl->p_new.p_s64 = pipeline->sync_id;
-		mutex_unlock(&pipeline->res_config.resource_lock);
+		mutex_unlock(&pipeline->try_res_config.resource_lock);
 	} else {
 		/**
 		 * Read the determined resource for the "set" format
@@ -1172,7 +668,8 @@ static int mtk_cam_raw_set_res_ctrl(struct v4l2_ctrl *ctrl)
 
 	dev_dbg(dev,
 		"%s:pipe(%d):streaming(%d), feature_pending(0x%x), raw_res.feature(0x%x), feature_active(0x%x)\n",
-		__func__, pipeline->id, media_entity_is_streaming(&pipeline->subdev.entity),
+		__func__, pipeline->id,
+		media_entity_is_streaming(&pipeline->subdev.entity),
 		pipeline->feature_pending, pipeline->user_res.raw_res.feature,
 		pipeline->feature_active);
 
@@ -1366,7 +863,8 @@ static int mtk_raw_try_ctrl(struct v4l2_ctrl *ctrl)
 
 		dev_dbg(dev,
 				"%s:pipe(%d):streaming(%d), feature_pending(0x%x), feature_active(0x%x)\n",
-				__func__, pipeline->id, media_entity_is_streaming(&pipeline->subdev.entity),
+				__func__, pipeline->id,
+				media_entity_is_streaming(&pipeline->subdev.entity),
 				pipeline->feature_pending, pipeline->feature_active);
 
 		dev_dbg(dev, "%s:pipe(%d): res ctrl end\n", __func__,
@@ -1425,7 +923,8 @@ static int mtk_raw_set_ctrl(struct v4l2_ctrl *ctrl)
 		 */
 		pipeline->sensor_mode_update = ctrl->val;
 		dev_info(dev, "%s:pipe(%d):streaming(%d), sensor_mode_update(%d)\n",
-			 __func__, pipeline->id, media_entity_is_streaming(&pipeline->subdev.entity),
+			 __func__, pipeline->id,
+			 media_entity_is_streaming(&pipeline->subdev.entity),
 			 pipeline->sensor_mode_update);
 		break;
 	case V4L2_CID_MTK_CAM_TG_FLASH_CFG:
@@ -1436,7 +935,8 @@ static int mtk_raw_set_ctrl(struct v4l2_ctrl *ctrl)
 
 		dev_dbg(dev,
 			"%s:pipe(%d):streaming(%d), feature_pending(0x%x), feature_active(0x%x)\n",
-			__func__, pipeline->id, media_entity_is_streaming(&pipeline->subdev.entity),
+			__func__, pipeline->id,
+			media_entity_is_streaming(&pipeline->subdev.entity),
 			pipeline->feature_pending, pipeline->feature_active);
 		ret = 0;
 		break;
@@ -1446,7 +946,8 @@ static int mtk_raw_set_ctrl(struct v4l2_ctrl *ctrl)
 
 		dev_dbg(dev,
 			"%s:pipe(%d):streaming(%d), hw_mode(0x%x)\n",
-			__func__, pipeline->id, media_entity_is_streaming(&pipeline->subdev.entity),
+			__func__, pipeline->id,
+			media_entity_is_streaming(&pipeline->subdev.entity),
 			pipeline->hw_mode_pending);
 
 		ret = 0;
@@ -1742,138 +1243,6 @@ void dbload_force(struct mtk_raw_device *dev)
 		val, val | CTL_DB_LOAD_FORCE);
 }
 
-static void xaga_stats_dump_work(struct work_struct *work)
-{
-	if (xaga_stats_va) {
-		print_hex_dump(KERN_INFO, "XAGA-STATS AAHO ",
-			       DUMP_PREFIX_OFFSET, 16, 4,
-			       xaga_stats_va + XAGA_ST_AAHO, 0x100, false);
-		print_hex_dump(KERN_INFO, "XAGA-STATS AFO  ",
-			       DUMP_PREFIX_OFFSET, 16, 4,
-			       xaga_stats_va + XAGA_ST_AFO, 0x60, false);
-		print_hex_dump(KERN_INFO, "XAGA-STATS TNC  ",
-			       DUMP_PREFIX_OFFSET, 16, 4,
-			       xaga_stats_va + XAGA_ST_TNCSBO, 0x40, false);
-	}
-	if (++xaga_stats_dumps < 12)
-		schedule_delayed_work(&xaga_stats_dwork, msecs_to_jiffies(500));
-}
-
-/*
- * XAGA mainline: kernel-side minimal CQ composer.
- *
- * The vendor design sends CAM_CMD_FRAME to the CCD via rpmsg, and a
- * userspace daemon (libccd.so) reads it, composes the CQ descriptor table
- * in the shared work buffer, and ACKs back with the descriptor offsets.
- * On mainline there is no daemon, so we compose a minimal but complete
- * table here and let the existing apply_cq()/SCQ machinery drive the raw
- * engine. Register set mirrors the vendor per-module tables (reversed
- * from libccd.so; offsets cross-checked against mtk_cam-regs.h):
- *
- *   TG (0x700): SEN_MODE, VF_CON, GRAB_PXL, GRAB_LIN, PATH_CFG,
- *               (crop x/y/w/h) — without GRAB/framesize the TG never
- *               produces valid frames.
- *   TG_DCIF_CTL (0x75c): DCIF enable for the seninf passthrough.
- *   AA (0x2840): AAO block window (reg 0x10/0x14 pattern: enable +
- *               win_x/win_y/width/height run from the module base).
- *   CTL module enables (0x0000..0x0014): AAO + IMGO + their FBC.
- *   DMA bases: IMGO_R1 (0x4880) and AAO_R1 (0x4a40) CON0/CON1
- *              (base addr lsb/msb) plus xsize/ysize.
- *
- * Returns the main descriptor table size in bytes (or 0 on failure).
- */
-
-
-/*
- * XAGA hybrid: with libccd as the composer the image path works but
- * libccd only programs the statistics DMAs when its tuning blob enables them,
- * and even then it cannot configure the windows (that config lives in
- * libccd-internal structs fed from the frame parameters).
- *
- * The kernel composer, by contrast, demonstrably produces real non-zero AAHO
- * statistics because it points every ULC statistics DMA at its own coherent
- * buffer with the curated sizes.  So in CCD mode we arm exactly those DMA
- * registers ourselves, with those sizes, and let
- * libccd keep composing the image path.  libccd's CQ does not contain the
- * statistics descriptors when its blob is zeroed, so these writes survive.
- */
-/*
- * Allocation half.  dma_alloc_coherent() may not be called from atomic
- * context, so this runs from apply_cq() (process context) - calling it from the
- * CQ-done IRQ was a bug: it hit "kernel BUG at mm/vmalloc.c" via
- * dma_common_pages_remap -> __get_vm_area_node.
- */
-void xaga_stats_setup(struct mtk_raw_device *dev)
-{
-	if (xaga_stats_va)
-		return;
-	xaga_stats_va = dma_alloc_coherent(dev->dev, XAGA_STATS_SIZE,
-					   &xaga_stats_dma, GFP_KERNEL);
-	if (!xaga_stats_va) {
-		dev_info(dev->dev, "XAGA-ARM stats alloc failed\n");
-		return;
-	}
-	memset(xaga_stats_va, 0, XAGA_STATS_SIZE);
-	if (p_stats_dump) {
-		xaga_stats_dumps = 0;
-		INIT_DELAYED_WORK(&xaga_stats_dwork, xaga_stats_dump_work);
-		schedule_delayed_work(&xaga_stats_dwork, msecs_to_jiffies(1000));
-	}
-}
-
-/* Register half.  IRQ-safe: no allocation, only writel_relaxed. */
-void xaga_stats_arm(struct mtk_raw_device *dev)
-{
-	u32 lo, hi;
-
-	if (!p_arm)
-		return;
-	if (!xaga_stats_va)
-		return;
-
-	lo = (u32)(xaga_stats_dma & 0xffffffff);
-	hi = (u32)((xaga_stats_dma >> 32) & 0xf);
-
-
-	/* LTMSO size (the composer writes this programmatically) */
-	writel_relaxed(0x3ff, dev->base + 0x4cf0);
-	writel_relaxed(0x2f,  dev->base + 0x4cf4);
-	writel_relaxed(0x400, dev->base + 0x4cf8);
-	writel_relaxed(0,     dev->base + 0x4cfc);
-
-	/* ULC DMA bases -> regions inside our own buffer */
-#define XAGA_ARM_BASE(_reg, _off)					\
-	do {								\
-		writel_relaxed(lo + (_off), dev->base + (_reg));	\
-		writel_relaxed(hi, dev->base + (_reg) + 4);		\
-	} while (0)
-	XAGA_ARM_BASE(0x4b40, XAGA_ST_TNCSBO);
-	XAGA_ARM_BASE(0x49e0, XAGA_ST_AAHO);
-	XAGA_ARM_BASE(0x4bf0, XAGA_ST_AFO);
-	XAGA_ARM_BASE(0x4ca0, XAGA_ST_TSFSO1);
-	XAGA_ARM_BASE(0x4de0, XAGA_ST_TSFSO2);
-	XAGA_ARM_BASE(0x4d20, XAGA_ST_FLKO);
-	XAGA_ARM_BASE(0x4ce0, XAGA_ST_LTMSO);
-#undef XAGA_ARM_BASE
-
-	/*
-	 * MOD6_EN is left alone by default: ORing 0x08 in at CQ-done was tried
-	 * and stops frame completion.  p_arm_mod6 opts in, for the stats-only
-	 * arm (p_armstat=1 + p_arm=1) where the CAMCTL head stays exactly as
-	 * libccd wrote it.
-	 */
-	if (p_arm_mod6) {
-		u32 m = readl_relaxed(dev->base + REG_CTL_MOD6_EN);
-
-		writel_relaxed(m | (u32)p_arm_mod6,
-			       dev->base + REG_CTL_MOD6_EN);
-	}
-
-	dev_info(dev->dev, "XAGA-ARM stats DMAs armed @0x%llx\n",
-		 (u64)xaga_stats_dma);
-}
-
-
 void apply_cq(struct mtk_raw_device *dev,
 	      int initial, dma_addr_t cq_addr,
 	      unsigned int cq_size, unsigned int cq_offset,
@@ -1894,217 +1263,28 @@ void apply_cq(struct mtk_raw_device *dev,
 			"apply raw%d cq - addr:0x%llx ,size:%d/%d,offset:%d\n",
 			dev->id, cq_addr, cq_size, sub_cq_size, sub_cq_offset);
 
-	xaga_cq_iova = cq_addr + cq_offset;
-	xaga_cq_size = cq_size;
-
-	/*
-	 * XAGA: out-of-band TG start for the libccd path.
-	 *
-	 * The CQ table libccd composes writes VF_CON=0 and relies on the
-	 * vendor's out-of-band mtk_cam_req_seninf_change() to raise
-	 * CMOS_EN/TG_VFDATA_EN before the first apply.  This port cannot run
-	 * that path (it needs struct media_link::android_vendor_data1, and
-	 * mtk_cam_link_notify() rejects the pre-STREAMON seninf->raw link
-	 * change outright), and the only other place that raises
-	 * TG_VFDATA_EN lives inside the ut_mode path below.
-	 *
-	 * The result is: the sensor streams, seninf forwards
-	 * vsync, but the TG never starts a frame, so `sof count` stays 0 and
-	 * mtk_ctx_watchdog fires.  Raise the bits directly here - the same
-	 * registers the vendor sets, NOT a patch of libccd's composed CQ.
-	 */
-	if (initial) {
-		u32 sen, vf;
-
-		sen = readl_relaxed(dev->base + REG_TG_SEN_MODE);
-		writel_relaxed(sen | TG_SEN_MODE_CMOS_EN,
-			       dev->base + REG_TG_SEN_MODE);
-		writel_relaxed(sen | TG_SEN_MODE_CMOS_EN,
-			       dev->base_inner + REG_TG_SEN_MODE);
-		vf = readl_relaxed(dev->base + REG_TG_VF_CON);
-		writel_relaxed(vf | TG_VFDATA_EN,
-			       dev->base + REG_TG_VF_CON);
-		writel_relaxed(vf | TG_VFDATA_EN,
-			       dev->base_inner + REG_TG_VF_CON);
-
-		/*
-		 * XAGA: also raise the software VF flag.
-		 *
-		 * The SOF worker drops every FRAME_START while
-		 * raw_dev->vf_en == 0 ("skip sof event when vf off"), so
-		 * `sof count` stays 0 and mtk_ctx_watchdog fires with
-		 * "VF(0) raw vsync count(N) sof count(0)" even though the
-		 * TG is running and vsyncs arrive.  The vendor raises it from
-		 * mtk_cam_req_seninf_change(), which this port cannot run
-		 * (no media_link::android_vendor_data1, and link_notify
-		 * rejects the pre-STREAMON link change), and the fallback
-		 * mtk_cam_stream_on() at mtk_cam-ctrl.c:1316 is itself only
-		 * reached from the first sensor frame - the same deadlock.
-		 * This is a driver flag only; it does not touch libccd's CQ.
-		 */
-		atomic_set(&dev->vf_en, 1);
-
-		/*
-		 * XAGA: prove whether the TG-start path actually ran, and what the
-		 * registers hold afterwards.  Without this there is no way to tell
-		 * an apply_cq(initial=1) that never happened from one that ran but
-		 * whose TG bits were clobbered before the first SOF.
-		 */
-		dev_info(dev->dev,
-			 "XAGA-TGSTART cq=0x%llx sen_mode=0x%x vf_con=0x%x rd_sen=0x%x rd_vf=0x%x vf_en=%d\n",
-			 (u64)cq_addr,
-			 sen, vf,
-			 readl_relaxed(dev->base + REG_TG_SEN_MODE),
-			 readl_relaxed(dev->base + REG_TG_VF_CON),
-			 atomic_read(&dev->vf_en));
-	}
-
 	if (!dev->pipeline->res_config.enable_hsf_raw) {
 		main = cq_addr + cq_offset;
 		sub = cq_addr + sub_cq_offset;
-		if (p_thr0_override)
-			main = (dma_addr_t)p_thr0_override;
 
-		if (xaga_cq_skip) {
-			dev_info(dev->dev,
-				 "XAGA-CQ SKIP: main=0x%llx/%u sub=0x%llx/%u left unprogrammed; engine keeps its reset values\n",
-				 (u64)main, cq_size, (u64)sub, sub_cq_size);
-		} else {
-			writel_relaxed(dmaaddr_lsb(main),
-				       dev->base + REG_CQ_THR0_BASEADDR);
-			writel_relaxed(dmaaddr_msb(main),
-				       dev->base + REG_CQ_THR0_BASEADDR_MSB);
-			writel_relaxed(cq_size,
-				       dev->base + REG_CQ_THR0_DESC_SIZE);
+		writel_relaxed(dmaaddr_lsb(main),
+			       dev->base + REG_CQ_THR0_BASEADDR);
+		writel_relaxed(dmaaddr_msb(main),
+			       dev->base + REG_CQ_THR0_BASEADDR_MSB);
+		writel_relaxed(cq_size,
+			       dev->base + REG_CQ_THR0_DESC_SIZE);
 
-			writel_relaxed(dmaaddr_lsb(sub),
-				       dev->base + REG_CQ_SUB_THR0_BASEADDR_2);
-			writel_relaxed(dmaaddr_msb(sub),
-				       dev->base + REG_CQ_SUB_THR0_BASEADDR_MSB_2);
-			writel_relaxed(sub_cq_size,
-				       dev->base + REG_CQ_SUB_THR0_DESC_SIZE_2);
-		}
-
-		dev_info(dev->dev,
-			 "XAGA-CQ apply: main=0x%llx size=%u sub=0x%llx/%u offset=%u trigger=%d hsf=%d | RD base=0x%x size=%u\n",
-			 (u64)main, cq_size, (u64)sub, sub_cq_size, sub_cq_offset,
-			 trigger,
-			 dev->pipeline->res_config.enable_hsf_raw,
-			 readl_relaxed(dev->base + REG_CQ_THR0_BASEADDR),
-			 readl_relaxed(dev->base + REG_CQ_THR0_DESC_SIZE));
-
-		/* Vendor ground truth: SUB_THR0_1 stays 0 (unused). The
-		 * SCQ engine runs off SUB_THR0_2, programmed above.
-		 */
-
-		/* XAGA: point the CQI input bases at the composed CQ table
-		 * *before* the first trigger.
-		 *
-		 * The CQ trigger kicks a DB-load fetch that reads through the
-		 * CQI input engines.  With zero bases the first trigger faults
-		 * on iova 0 and the engine latches stuck, so the composed table
-		 * never runs and "[1st-CQD] all done" stays 0 - which in turn
-		 * means mtk_cam_stream_on() is never reached and sof_count stays
-		 * 0 even though vsyncs arrive.
-		 *
-		 * It is a property of the CQ engine, not of who composed the
-		 * table, so run it for the libccd path too: it only tells the
-		 * engine where libccd's table is, it does not compose it.
-		 */
-		/*
-		 * XAGA: this block must run for the libccd path too.  It was
-		 * wrapped in `if (!ut_mode)` while ut_mode defaults to 1, so it
-		 * never ran: the CQI input bases stayed 0, the first trigger
-		 * faulted on iova 0, the CQ engine latched stuck, the composed
-		 * table never executed and the RAW raised no SOF (only VS) --
-		 * exactly "sof_count stays 0 even though vsyncs arrive".
-		 */
-		/* The CQ trigger also kicks the DB-load fetch, which reads
-		 * through the CQI input engines. reset() leaves them
-		 * enabled with zero bases: the first trigger faults on
-		 * iova 0 and the engine latches stuck (later triggers are
-		 * ignored). Point all CQI bases at the (mapped) table
-		 * buffer before the first trigger.
-		 */
-		/*
-		 * XAGA: the CQI base ADDRESS writes that used to live here have
-		 * been REMOVED to match downstream.
-		 *
-		 * Downstream's apply_cq() never writes REG_CQI_R*_BASE; it only
-		 * calls set_fifo_threshold() on them (a FIFO threshold, not an
-		 * address).  Downstream works, so the composed CQ (libccd / the
-		 * MTK ISP HAL) must be the thing that sets the CQI bases.  This
-		 * block was a port addition and writing it here duplicates (and
-		 * can race) what the CQ already does.
-		 */
-
-		/* Break the CQ chicken-and-egg: the CQ table programs
-		 * CMOS_EN/VF_CON, but the CQ only executes at a TG
-		 * frame start — which never comes while the TG is dead.
-		 * The vendor does the same from mtk_cam_req_seninf_change
-		 * before the first apply. Enable the TG directly so the
-		 * first frame start can trigger the loaded table.
-		 */
-		if (initial) {
-			u32 sen, vf;
-
-			sen = readl_relaxed(dev->base + REG_TG_SEN_MODE);
-			writel_relaxed(sen | TG_SEN_MODE_CMOS_EN,
-				       dev->base + REG_TG_SEN_MODE);
-			writel_relaxed(sen | TG_SEN_MODE_CMOS_EN,
-				       dev->base_inner + REG_TG_SEN_MODE);
-			vf = readl_relaxed(dev->base + REG_TG_VF_CON);
-			writel_relaxed(vf | TG_VFDATA_EN,
-				       dev->base + REG_TG_VF_CON);
-			writel_relaxed(vf | TG_VFDATA_EN,
-				       dev->base_inner + REG_TG_VF_CON);
-		}
-
-		/*
-		 * Process-context half: allocate the statistics buffer.  The
-		 * register writes are (re)done from the CQ-done IRQ, after
-		 * libccd's composed table has run, because that table writes the
-		 * same window registers at frame start.
-		 */
-		/*
-		 * XAGA: leave this OFF by default.  The curated statistics
-		 * table arms the ULC statistics DMAs with a window that runs
-		 * one buffer-length past the end of the 256K stats buffer
-		 * (observed: hardware write fault at xaga_stats_dma + 0x40000,
-		 * exactly XAGA_STATS_SIZE), which raises an IOMMU translation
-		 * fault on M4U port 14 and aborts the frame.  Stock downstream
-		 * lets libccd's composed CQ drive the statistics DMAs, so
-		 * default to that and only arm manually with p_armstat=1.
-		 */
-		if (p_armstat) {
-			xaga_stats_setup(dev);
-			xaga_stats_arm(dev);
-		}
+		writel_relaxed(dmaaddr_lsb(sub),
+			       dev->base + REG_CQ_SUB_THR0_BASEADDR_2);
+		writel_relaxed(dmaaddr_msb(sub),
+			       dev->base + REG_CQ_SUB_THR0_BASEADDR_MSB_2);
+		writel_relaxed(sub_cq_size,
+			       dev->base + REG_CQ_SUB_THR0_DESC_SIZE_2);
 
 		if (trigger)
 			writel(CTL_CQ_THR0_START, dev->base + REG_CTL_START);
 
 		wmb(); /* make sure committed */
-
-		/* Execution check (raw_cq_debug only): the probe table
-		 * writes MOD5_EN=0x155; read it back to prove execution.
-		 */
-		if (raw_cq_debug) {
-			u32 p0, p1;
-
-			p0 = readl(dev->base + REG_CTL_MOD5_EN);
-			mdelay(10);
-			p1 = readl(dev->base + REG_CTL_MOD5_EN);
-			dev_info(dev->dev,
-				 "XAGA-PROBE MOD5=%08x->%08x (want 155) INT6=%08x INT7=%08x CQ_EN=%08x THR0=%08x/%x/%x\n",
-				 p0, p1,
-				 readl(dev->base + REG_CTL_RAW_INT6_STAT),
-				 readl(dev->base + REG_CTL_RAW_INT7_STAT),
-				 readl(dev->base + REG_CQ_EN),
-				 readl(dev->base + REG_CQ_THR0_BASEADDR),
-				 readl(dev->base + REG_CQ_THR0_BASEADDR_MSB),
-				 readl(dev->base + REG_CQ_THR0_DESC_SIZE));
-		}
 	} else {
 		ccu_apply_cq(dev, cq_addr, cq_size, initial, cq_offset, sub_cq_size, sub_cq_offset);
 	}
@@ -2660,16 +1840,10 @@ void initialize(struct mtk_raw_device *dev, int is_slave)
 	u32 val;
 
 	val = readl_relaxed(dev->base + REG_CQ_EN);
-	if (p_nodb)
-		val &= ~CQ_DB_EN;
-	if (p_no_scq) {
-		/* legacy CQ: leave SCQ_EN off entirely */
-		writel_relaxed(val, dev->base + REG_CQ_EN);
-	} else {
-		writel_relaxed(val | SCQ_EN, dev->base + REG_CQ_EN);
+	writel_relaxed(val | SCQ_EN, dev->base + REG_CQ_EN);
 
-		writel_relaxed(0xffffffff, dev->base + REG_SCQ_START_PERIOD);
-	}
+	//writel_relaxed(0x100010, dev->base + REG_CQ_EN);
+	writel_relaxed(0xffffffff, dev->base + REG_SCQ_START_PERIOD);
 #endif
 
 	writel_relaxed(CQ_THR0_MODE_IMMEDIATE | CQ_THR0_EN,
@@ -3279,34 +2453,6 @@ static bool is_sub_sample_sensor_timing(struct mtk_raw_device *dev)
 	return dev->cur_vsync_idx >= dev->set_sensor_idx;
 }
 
-/*
- * XAGA: the RAW interrupt enables are programmed from libccd's CQ at
- * stream-on and are never cleared by the kernel.  If the pipe is torn down
- * while the sensor keeps streaming, VS/SOF re-assert forever: the handler
- * bails at "raw pipeline is disabled", returns IRQ_HANDLED without masking
- * anything, and the line storms ("mtk_irq_raw: N callbacks suppressed")
- * until the CPUs soft-lock and the watchdog resets the box.  Mask the RAW
- * interrupts once the disabled-pipe path has clearly become a storm (this
- * threshold is never reached during a normal run).
- */
-static void xaga_raw_mask_on_teardown(struct mtk_raw_device *raw_dev)
-{
-	static atomic_t storm = ATOMIC_INIT(0);
-	static DEFINE_RATELIMIT_STATE(_rs, 5 * HZ, 1);
-	u32 en;
-
-	if (atomic_inc_return(&storm) < 100)
-		return;
-
-	en = readl_relaxed(raw_dev->base + REG_CTL_RAW_INT_EN);
-	writel_relaxed(0, raw_dev->base + REG_CTL_RAW_INT_EN);
-	atomic_set(&storm, 0);
-
-	if (__ratelimit(&_rs))
-		dev_info(raw_dev->dev,
-			"pipeline down, masked RAW INT_EN(0x%x)\n", en);
-}
-
 static irqreturn_t mtk_irq_raw(int irq, void *data)
 {
 	struct mtk_raw_device *raw_dev = (struct mtk_raw_device *)data;
@@ -3324,24 +2470,6 @@ static irqreturn_t mtk_irq_raw(int irq, void *data)
 	dma_ofl_status	 = readl_relaxed(raw_dev->base + REG_CTL_RAW_INT5_STAT);
 	cq_done_status	 = readl_relaxed(raw_dev->base + REG_CTL_RAW_INT6_STAT);
 	cq2_done_status	 = readl_relaxed(raw_dev->base + REG_CTL_RAW_INT7_STAT);
-
-	/*
-	 * XAGA: the RAW gets only VSYNC and never a SOF, while the MRAW on the
-	 * same sensor gets ~889 SOFs.  The kernel does not program RAW_INT_EN;
-	 * the enable comes from libccd's CQ.  Log it so we can see whether
-	 * SOF (bit 8) is actually enabled for this pipe.
-	 */
-	{
-		u32 en = readl_relaxed(raw_dev->base + REG_CTL_RAW_INT_EN);
-
-		/* ratelimited, NOT a one-shot: a static counter persists for the
-		 * life of the boot and cannot be re-armed by `dmesg -C`, which
-		 * silently made this log useless in rounds 55/56. */
-		dev_info_ratelimited(dev,
-			 "XAGA-RAWEN INT_EN=0x%x INT_STAT=0x%x SOF_EN=%d VS_EN=%d\n",
-			 en, irq_status,
-			 !!(en & SOF_INT_ST), !!(en & VS_INT_ST));
-	}
 
 	frame_idx	= readl_relaxed(raw_dev->base + REG_FRAME_SEQ_NUM);
 	frame_idx_inner	= readl_relaxed(raw_dev->base_inner + REG_FRAME_SEQ_NUM);
@@ -3362,7 +2490,6 @@ static irqreturn_t mtk_irq_raw(int irq, void *data)
 	if (unlikely(!raw_dev->pipeline || !raw_dev->pipeline->enabled_raw)) {
 		dev_dbg(dev, "%s: %i: raw pipeline is disabled\n",
 			__func__, raw_dev->id);
-		xaga_raw_mask_on_teardown(raw_dev);
 		goto ctx_not_found;
 	}
 
@@ -3378,17 +2505,6 @@ static irqreturn_t mtk_irq_raw(int irq, void *data)
 	/* CQ done */
 	if (cq_done_status & CAMCTL_CQ_THR0_DONE_ST) {
 		irq_info.irq_type |= 1 << CAMSYS_IRQ_SETTING_DONE;
-		/*
-		 * CCD mode: the composed table has just executed and written the
-		 * window registers from the (zeroed) tuning blob.  Re-apply the
-		 * kernel's curated table now, so the statistics DMAs have real
-		 * windows for this frame.  The CAMCTL head is deliberately not
-		 * touched here - the harness patches MOD6_EN (ULC) inside the
-		 * table itself, and writing the head at CQ-done was shown to
-		 * break frame completion.
-		 */
-		if (p_armstat)
-			xaga_stats_arm(raw_dev);
 	}
 	/* DMAO done, only for AFO */
 	if (dmao_done_status & AFO_DONE_ST) {
@@ -3400,18 +2516,8 @@ static irqreturn_t mtk_irq_raw(int irq, void *data)
 	if (irq_status & P1_SKIP_FRAME_INT_ST)
 		irq_info.irq_type |= 1 << CAMSYS_IRQ_FRAME_SKIPPED;
 
-	/*
-	 * Frame done.  The vendor (and this port) only decoded SW_PASS1_DON_ST,
-	 * but the per-frame SUB table programs INT_EN = 0x044fffc1 which enables
-	 * SW (bit22) and masks HW (bit20).  With the ISP modules enabled the
-	 * hardware raises HW_PASS1_DON; accept either so the frame is delivered.
-	 */
-	if (irq_status & (SW_PASS1_DON_ST | HW_PASS1_DON_ST)) {
-		irq_info.irq_type |= 1 << CAMSYS_IRQ_FRAME_DONE;
-		raw_dev->overrun_debug_dump_cnt = 0;
-	} else if (p_sof_done && (irq_status & SOF_INT_ST) &&
-		   raw_dev->sof_count > 2) {
-		/* see p_sof_done */
+	/* Frame done */
+	if (irq_status & SW_PASS1_DON_ST) {
 		irq_info.irq_type |= 1 << CAMSYS_IRQ_FRAME_DONE;
 		raw_dev->overrun_debug_dump_cnt = 0;
 	}
@@ -3443,17 +2549,6 @@ static irqreturn_t mtk_irq_raw(int irq, void *data)
 		++raw_dev->cur_vsync_idx;
 	}
 
-	{
-		static int n;
-
-		if (p_sofdump && n < 14) {
-			n++;
-			dev_info(raw_dev->dev,
-				 "XAGA-IRQ[%d] type=0x%x slave=%d sof=%d vsync=%d\n",
-				 n, irq_info.irq_type, raw_dev->is_slave,
-				 raw_dev->sof_count, raw_dev->vsync_count);
-		}
-	}
 	if (irq_info.irq_type && !raw_dev->is_slave) {
 		if (push_msgfifo(raw_dev, &irq_info) == 0)
 			wake_thread = 1;
@@ -3508,140 +2603,6 @@ ctx_not_found:
 	return wake_thread ? IRQ_WAKE_THREAD : IRQ_HANDLED;
 }
 
-/* Probe the IMGO capture buffer through the IOMMU to check whether pixel data
- * actually lands (the vb2 node can still report 0 bytes while the hardware
- * writes). Reads the first 4 KB of the buffer the IMGO BASE register points
- * at.
- */
-static void xaga_imgo_probe(struct mtk_raw_device *dev, char *out, size_t len)
-{
-	struct iommu_domain *domain = iommu_get_domain_for_dev(dev->dev);
-	u32 lo = readl_relaxed(dev->base + 0x4880);
-	u32 hi = readl_relaxed(dev->base + 0x4884) & 0xf;
-	dma_addr_t iova = ((dma_addr_t)hi << 32) | lo;
-	phys_addr_t pa;
-	u32 *p;
-	int i, nz = 0;
-	u32 csum = 0;
-
-	if (!domain || !iova) {
-		snprintf(out, len, "iova=%pad domain=%d", &iova, !!domain);
-		return;
-	}
-	pa = iommu_iova_to_phys(domain, iova);
-	if (!pa) {
-		snprintf(out, len, "iova=%pad pa=0", &iova);
-		return;
-	}
-	p = phys_to_virt(pa);
-	for (i = 0; i < 4096; i++) {
-		if (p[i])
-			nz++;
-		csum += p[i];
-	}
-	snprintf(out, len,
-		 "pa=%pa w0=%08x/%08x/%08x/%08x nz=%d/4096 csum=%08x",
-		 &pa, p[0], p[1], p[2], p[3], nz, csum);
-}
-
-/* Probe the CAM_YUV ORIDMA target through the IOMMU: is the image actually
- * landing in the buffer the YUVO_R1 BASE register points at?
- */
-static void xaga_yuv_probe_data(struct mtk_raw_device *dev, char *out, size_t len)
-{
-	struct iommu_domain *domain = iommu_get_domain_for_dev(dev->dev);
-	u32 lo = readl_relaxed(dev->yuv_base + 0x4200);
-	u32 hi = readl_relaxed(dev->yuv_base + 0x4204) & 0xf;
-	dma_addr_t iova = ((dma_addr_t)hi << 32) | lo;
-	phys_addr_t pa;
-	u32 *p;
-	int i, nz = 0;
-	u32 csum = 0;
-
-	if (!domain || !iova) {
-		snprintf(out, len, "iova=%pad dom=%d", &iova, !!domain);
-		return;
-	}
-	pa = iommu_iova_to_phys(domain, iova);
-	if (!pa) {
-		snprintf(out, len, "iova=%pad pa=0", &iova);
-		return;
-	}
-	p = phys_to_virt(pa);
-	for (i = 0; i < 4096; i++) {
-		if (p[i])
-			nz++;
-		csum += p[i];
-	}
-	snprintf(out, len, "iova=%pad w0=%08x/%08x/%08x/%08x nz=%d/4096 csum=%08x",
-		 &iova, p[0], p[1], p[2], p[3], nz, csum);
-}
-
-/* Dump every CAM_YUV ORIDMA channel (base/msb/xsize/ysize/err) so a wrong or
- * stale output base is visible mid-stream. Used while debugging CAM_YUV. */
-static void xaga_yuv_probe_regs(struct mtk_raw_device *dev, char *out, size_t len)
-{
-	int i, n = 0;
-
-	for (i = 0; i < ARRAY_SIZE(xaga_yuv_out) && n < len; i++) {
-		u32 off = xaga_yuv_out[i];
-
-		n += scnprintf(out + n, len - n,
-			       "%04x:%08x/%x %x/%x e%x | ",
-			       off,
-			       readl_relaxed(dev->yuv_base + off),
-			       readl_relaxed(dev->yuv_base + off + 4) & 0xf,
-			       readl_relaxed(dev->yuv_base + off + 0x10),
-			       readl_relaxed(dev->yuv_base + off + 0x14),
-			       readl_relaxed(dev->yuv_base + off + 0x34));
-	}
-	n += scnprintf(out + n, len - n,
-		       "p5 4900=%08x/%x 4910=%08x 4bc0=%08x/%x 4bd0=%08x",
-		       readl_relaxed(dev->yuv_base + 0x4900),
-		       readl_relaxed(dev->yuv_base + 0x4904) & 0xf,
-		       readl_relaxed(dev->yuv_base + 0x4910),
-		       readl_relaxed(dev->yuv_base + 0x4bc0),
-		       readl_relaxed(dev->yuv_base + 0x4bc4) & 0xf,
-		       readl_relaxed(dev->yuv_base + 0x4bd0));
-}
-
-/* Every RAW-block output DMA that can be pointed at DRAM. Same
- * base/msb xsize/ysize readback as the YUV probe, so each programmed range can
- * be checked against the IOVAs XAGA-MAPDMABUF reported. If the CAM_YUV ORIDMA
- * bounds are correct (they are), the write that corrupts the display must come
- * from one of these.
- */
-static const u32 xaga_raw_dma_out[] = {
-	0x4880,	/* IMGO_R1 */
-	0x4930,	/* FHO_R1 */
-	0x49e0,	/* AAHO_R1 */
-	0x4a40,	/* AAO_R1 */
-	0x4a90,	/* PDO_R1 */
-	0x4bc0,	/* TNCSYO_R1 */
-	0x4bf0,	/* AFO_R1 */
-	0x4ca0,	/* TSFSO_R1 */
-	0x4ce0,	/* LTMSO_R1 */
-	0x4d20,	/* FLKO_R1 */
-	0x4d60,	/* UFEO_R1 */
-	0x4de0,	/* TSFSO_R2 */
-};
-
-static void xaga_raw_dma_probe(struct mtk_raw_device *dev, char *out, size_t len)
-{
-	int i, n = 0;
-
-	for (i = 0; i < ARRAY_SIZE(xaga_raw_dma_out) && n < (int)len; i++) {
-		u32 off = xaga_raw_dma_out[i];
-
-		n += scnprintf(out + n, len - n, "%04x:%08x/%x %x/%x | ",
-			       off,
-			       readl_relaxed(dev->base + off),
-			       readl_relaxed(dev->base + off + 4) & 0xf,
-			       readl_relaxed(dev->base + off + 0x10),
-			       readl_relaxed(dev->base + off + 0x14));
-	}
-}
-
 static irqreturn_t mtk_thread_irq_raw(int irq, void *data)
 {
 	struct mtk_raw_device *raw_dev = (struct mtk_raw_device *)data;
@@ -3660,233 +2621,6 @@ static irqreturn_t mtk_thread_irq_raw(int irq, void *data)
 			irq_info.irq_type,
 			irq_info.frame_idx_inner,
 			irq_info.frame_idx);
-		if (p_regdump)
-			dev_info_ratelimited(raw_dev->dev,
-				"XAGA-REG t=%d seq=%d/%d CQ_EN=%08x/%08x SUBEN=%08x SUBCTL=%08x THR0CTL=%08x TRIG=%08x PERIOD=%08x PASS1=%08x INT6=%08x INT7=%08x VF=%08x MOD5=%x MOD6=%x\n",
-				irq_info.irq_type, irq_info.frame_idx_inner,
-				irq_info.frame_idx,
-				readl_relaxed(raw_dev->base + REG_CQ_EN),
-				readl_relaxed(raw_dev->base_inner + REG_CQ_EN),
-				readl_relaxed(raw_dev->base + REG_CQ_SUB_CQ_EN),
-				readl_relaxed(raw_dev->base + REG_CQ_SUB_THR0_CTL),
-				readl_relaxed(raw_dev->base + REG_CQ_THR0_CTL),
-				readl_relaxed(raw_dev->base + REG_SCQ_CQ_TRIG_TIME),
-				readl_relaxed(raw_dev->base + REG_SCQ_START_PERIOD),
-				readl_relaxed(raw_dev->base + REG_CTL_SW_PASS1_DONE),
-				readl_relaxed(raw_dev->base + REG_CTL_RAW_INT6_STAT),
-				readl_relaxed(raw_dev->base + REG_CTL_RAW_INT7_STAT),
-				readl_relaxed(raw_dev->base + REG_TG_VF_CON),
-				readl_relaxed(raw_dev->base + REG_CTL_MOD5_EN),
-				readl_relaxed(raw_dev->base + REG_CTL_MOD6_EN));
-		if (p_regdump)
-			dev_info_ratelimited(raw_dev->dev,
-				"XAGA-YINT raw=%08x yuv=%08x yuvint2=%08x yuvint4=%08x YUVO=%08x/%x BO=%08x/%x CO=%08x/%x\n",
-				readl_relaxed(raw_dev->base + REG_CTL_RAW_INT_STAT),
-				readl_relaxed(raw_dev->yuv_base + REG_CTL_RAW_INT_STAT),
-				readl_relaxed(raw_dev->yuv_base + REG_CTL_RAW_INT2_STAT),
-				readl_relaxed(raw_dev->yuv_base + REG_CTL_RAW_INT4_STAT),
-				readl_relaxed(raw_dev->yuv_base + 0x4200),
-				readl_relaxed(raw_dev->yuv_base + 0x4204) & 0xf,
-				readl_relaxed(raw_dev->yuv_base + 0x42b0),
-				readl_relaxed(raw_dev->yuv_base + 0x42b4) & 0xf,
-				readl_relaxed(raw_dev->yuv_base + 0x4360),
-				readl_relaxed(raw_dev->yuv_base + 0x4364) & 0xf);
-
-		if (p_regdump)
-			dev_info_ratelimited(raw_dev->dev,
-				"XAGA-FEED raw[en=%08x e2=%08x e3=%08x c=%08x m5=%08x m6=%08x path=%08x int=%08x rq=%08x rd=%08x] "
-				"yuv[en=%08x e2=%08x e3=%08x c=%08x m5=%08x m6=%08x int=%08x rq=%08x rd=%08x]\n",
-				readl_relaxed(raw_dev->base + 0x000),
-				readl_relaxed(raw_dev->base + 0x004),
-				readl_relaxed(raw_dev->base + 0x008),
-				readl_relaxed(raw_dev->base + 0x00c),
-				readl_relaxed(raw_dev->base + 0x010),
-				readl_relaxed(raw_dev->base + 0x014),
-				readl_relaxed(raw_dev->base + REG_TG_PATH_CFG),
-				readl_relaxed(raw_dev->base + 0x104),
-				readl_relaxed(raw_dev->base + 0x350),
-				readl_relaxed(raw_dev->base + 0x370),
-				readl_relaxed(raw_dev->yuv_base + 0x000),
-				readl_relaxed(raw_dev->yuv_base + 0x004),
-				readl_relaxed(raw_dev->yuv_base + 0x008),
-				readl_relaxed(raw_dev->yuv_base + 0x00c),
-				readl_relaxed(raw_dev->yuv_base + 0x010),
-				readl_relaxed(raw_dev->yuv_base + 0x014),
-				readl_relaxed(raw_dev->yuv_base + 0x104),
-				readl_relaxed(raw_dev->yuv_base + 0x350),
-				readl_relaxed(raw_dev->yuv_base + 0x370));
-
-		if (p_regdump)
-			dev_info_ratelimited(raw_dev->dev,
-				"XAGA-TG raw tg=%08x/%08x/%08x/%08x crop=%08x/%08x/%08x/%08x dcif=%08x SEN=%08x/%08x/%08x\n",
-				readl_relaxed(raw_dev->base + 0x700),
-				readl_relaxed(raw_dev->base + 0x704),
-				readl_relaxed(raw_dev->base + 0x708),
-				readl_relaxed(raw_dev->base + 0x70c),
-				readl_relaxed(raw_dev->base + 0x718),
-				readl_relaxed(raw_dev->base + 0x71c),
-				readl_relaxed(raw_dev->base + 0x720),
-				readl_relaxed(raw_dev->base + 0x724),
-				readl_relaxed(raw_dev->base + 0x75c),
-				readl_relaxed(raw_dev->base + 0x760),
-				readl_relaxed(raw_dev->base + 0x764),
-				readl_relaxed(raw_dev->base + 0x768));
-		if (p_regdump)
-			dev_info_ratelimited(raw_dev->dev,
-				"XAGA-YUVCTL yuv %08x/%08x/%08x/%08x/%08x/%08x/%08x/%08x\n",
-				readl_relaxed(raw_dev->yuv_base + 0x000),
-				readl_relaxed(raw_dev->yuv_base + 0x004),
-				readl_relaxed(raw_dev->yuv_base + 0x008),
-				readl_relaxed(raw_dev->yuv_base + 0x00c),
-				readl_relaxed(raw_dev->yuv_base + 0x010),
-				readl_relaxed(raw_dev->yuv_base + 0x014),
-				readl_relaxed(raw_dev->yuv_base + 0x018),
-				readl_relaxed(raw_dev->yuv_base + 0x01c));
-
-		if (p_regdump)
-			dev_info_ratelimited(raw_dev->dev,
-				"XAGA-YUVCON Y %08x/%08x/%08x U %08x/%08x/%08x V %08x/%08x/%08x fbcsel=%08x pak=%08x\n",
-				readl_relaxed(raw_dev->yuv_base + 0x4200 + 0x1c),
-				readl_relaxed(raw_dev->yuv_base + 0x4200 + 0x20),
-				readl_relaxed(raw_dev->yuv_base + 0x4200 + 0x24),
-				readl_relaxed(raw_dev->yuv_base + 0x42b0 + 0x1c),
-				readl_relaxed(raw_dev->yuv_base + 0x42b0 + 0x20),
-				readl_relaxed(raw_dev->yuv_base + 0x42b0 + 0x24),
-				readl_relaxed(raw_dev->yuv_base + 0x4360 + 0x1c),
-				readl_relaxed(raw_dev->yuv_base + 0x4360 + 0x20),
-				readl_relaxed(raw_dev->yuv_base + 0x4360 + 0x24),
-				readl_relaxed(raw_dev->yuv_base + 0x0a0),
-				readl_relaxed(raw_dev->yuv_base + 0x0cc0));
-
-		/*
-		 * NOTE: an IRQ-side copy of the CAM_YUV scratch into the V4L2 vbuf was
-		 * tried here (p_yuv_copy==2) and has been REMOVED as unsafe.  It
-		 * cached vb2_plane_vaddr() values in a ring, and the threaded IRQ can
-		 * still fire while the stream tears down, so the memcpy wrote into
-		 * buffers whose pages were already freed:
-		 *   "Unable to handle kernel paging request", WnR=1,
-		 *   pc=__pi_memcpy_generic, lr=mtk_thread_irq_raw, on irq/NN-1a03000.
-		 * A safe version must hold a buffer reference - copy in the frame-done
-		 * path, where the buffer being handed back is known and still queued.
-		 */
-
-		if (p_findsrc && !xaga_findsrc_done) {
-			u32 bv = (u32)(xaga_yuv_dma & 0xffffffff);
-			u32 o;
-
-			xaga_findsrc_done = true;
-			for (o = 0; o < 0x8000; o += 4) {
-				u32 v = readl_relaxed(raw_dev->base + o);
-
-				if (v == bv)
-					dev_info(raw_dev->dev, "XAGA-SRC raw %05x = %08x\n", o, v);
-				v = readl_relaxed(raw_dev->yuv_base + o);
-				if (v == bv)
-					dev_info(raw_dev->dev, "XAGA-SRC yuv %05x = %08x\n", o, v);
-			}
-		}
-
-		if (p_regdump)
-			dev_info_ratelimited(raw_dev->dev,
-				"XAGA-BUF yuv va=%px iova=%pad w=%08x/%08x/%08x | stats va=%px iova=%pad w=%08x/%08x/%08x\n",
-				xaga_yuv_va, &xaga_yuv_dma,
-				xaga_yuv_va ? ((u32 *)xaga_yuv_va)[0] : 0,
-				xaga_yuv_va ? ((u32 *)xaga_yuv_va)[1] : 0,
-				xaga_yuv_va ? ((u32 *)xaga_yuv_va)[2] : 0,
-				xaga_stats_va, &xaga_stats_dma,
-				xaga_stats_va ? ((u32 *)xaga_stats_va)[0] : 0,
-				xaga_stats_va ? ((u32 *)xaga_stats_va)[1] : 0,
-				xaga_stats_va ? ((u32 *)xaga_stats_va)[2] : 0);
-
-		if (p_regdump && p_imgo) {
-			char probe[160];
-			u32 dbg_len, dbg_chk;
-
-			/* ORIDMA command counters for the IMGO plane:
-			 * 0xAB = {len-cnt, dle-cnt}, 0x119 = state checksum.
-			 */
-			writel(0xab, raw_dev->base + 0x4070);
-			dbg_len = readl(raw_dev->base + 0x4074);
-			writel(0x119, raw_dev->base + 0x4070);
-			dbg_chk = readl(raw_dev->base + 0x4074);
-
-			xaga_imgo_probe(raw_dev, probe, sizeof(probe));
-			dev_info_ratelimited(raw_dev->dev,
-				"XAGA-IMGO t=%d base=%08x/%x ofst=%08x xsize=%08x ysize=%08x stride=%08x conv=%08x con0=%08x err=%08x pak=%08x fbc=%08x/%08x ctl_en=%08x len=%08x chk=%08x | %s\n",
-				irq_info.irq_type,
-				readl_relaxed(raw_dev->base + 0x4880),
-				readl_relaxed(raw_dev->base + 0x4884),
-				readl_relaxed(raw_dev->base + 0x4888),
-				readl_relaxed(raw_dev->base + 0x4890),
-				readl_relaxed(raw_dev->base + 0x4894),
-				readl_relaxed(raw_dev->base + 0x4898),
-				readl_relaxed(raw_dev->base + 0x489c),
-				readl_relaxed(raw_dev->base + 0x48a0),
-				readl_relaxed(raw_dev->base + 0x48b4),
-				readl_relaxed(raw_dev->base + 0x0cc0),
-				readl_relaxed(raw_dev->base + 0x2c00),
-				readl_relaxed(raw_dev->base + 0x2c04),
-				readl_relaxed(raw_dev->base + REG_CTL_EN),
-				dbg_len, dbg_chk,
-				probe);
-		}
-
-		if (p_regdump && p_yuv) {
-			char yprobe[256];
-
-			xaga_yuv_probe_data(raw_dev, yprobe, sizeof(yprobe));
-			dev_info_ratelimited(raw_dev->dev, "XAGA-YUVDAT %s\n", yprobe);
-		}
-
-		if (p_regdump && p_yuv && xaga_yuv_va) {
-			u32 *yp = xaga_yuv_va;
-			u32 ysum = 0;
-			int k, ynz = 0;
-
-			for (k = 0; k < 1024; k++) {
-				if (yp[k])
-					ynz++;
-				ysum += yp[k];
-			}
-			dev_info_ratelimited(raw_dev->dev,
-				"XAGA-YUV t=%d nz=%d/1024 csum=%08x w0=%08x/%08x/%08x/%08x\n",
-				irq_info.irq_type, ynz, ysum,
-				yp[0], yp[1], yp[2], yp[3]);
-			if (p_regdump) {
-				char yregs[1400];
-
-				xaga_yuv_probe_regs(raw_dev, yregs, sizeof(yregs));
-				dev_info_ratelimited(raw_dev->dev,
-					"XAGA-YUVDMA %s\n", yregs);
-			}
-		}
-
-		/* XAGA: one-shot dump of every CAM_YUV ORIDMA channel after the
-		 * composed CQ has been applied. The CAM_YUV block writing past
-		 * its buffer corrupts the display framebuffer without raising an
-		 * IOMMU fault (the write lands in mapped memory), so the
-		 * programmed base/xsize/ysize is the only evidence - and it is
-		 * not reachable with p_regdump+p_yuv because p_yuv replays the
-		 * page-5 table.
-		 */
-		/* Only from frame 3 on: the first IRQs can fire before the composed
-		 * CQ has been applied, which is why yuv_base+0x4a40 read 0 while the
-		 * CQ carried a base for it. Reading after a few frames guarantees we
-		 * dump the applied state.
-		 */
-		if (p_sofdump && xaga_yuv_probe_left > 0 &&
-		    irq_info.frame_idx_inner >= 3) {
-			char yregs[1400];
-			char rregs[900];
-
-			xaga_yuv_probe_left--;
-			xaga_yuv_probe_regs(raw_dev, yregs, sizeof(yregs));
-			xaga_raw_dma_probe(raw_dev, rregs, sizeof(rregs));
-			dev_info(raw_dev->dev, "XAGA-RAWDMA f%u t%u %s\n",
-				 irq_info.frame_idx_inner, irq_info.irq_type, rregs);
-			dev_info(raw_dev->dev, "XAGA-YUVDMA f%u t%u %s\n",
-				 irq_info.frame_idx_inner, irq_info.irq_type, yregs);
-		}
 
 		/* error case */
 		if (unlikely(irq_info.irq_type == (1 << CAMSYS_IRQ_ERROR))) {
@@ -4201,8 +2935,9 @@ static int mtk_raw_of_probe(struct platform_device *pdev,
 			return -ENOMEM;
 	}
 
-	if (dev->dma_parms)
+	if (dev->dma_parms) {
 		dma_set_max_seg_size(dev, UINT_MAX);
+	}
 
 	/* base outer register */
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "base");
@@ -4640,7 +3375,26 @@ static int mtk_raw_sd_s_stream(struct v4l2_subdev *sd, int enable)
 	return 0;
 }
 
+static int mtk_raw_init_cfg(struct v4l2_subdev *sd,
+			    struct v4l2_subdev_state *cfg)
+{
+	struct v4l2_mbus_framefmt *mf;
+	unsigned int i;
+	struct mtk_raw_pipeline *pipe =
+		container_of(sd, struct mtk_raw_pipeline, subdev);
+	struct mtk_raw *raw = pipe->raw;
 
+	for (i = 0; i < sd->entity.num_pads; i++) {
+		mf = v4l2_subdev_state_get_format(cfg, i);
+		*mf = mfmt_default;
+		pipe->cfg[i].mbus_fmt = mfmt_default;
+
+		dev_dbg(raw->cam_dev, "%s init pad:%d format:0x%x\n",
+			sd->name, i, mf->code);
+	}
+
+	return 0;
+}
 
 static bool mtk_raw_try_fmt(struct v4l2_subdev *sd,
 			    struct v4l2_subdev_format *fmt)
@@ -5115,23 +3869,12 @@ int mtk_raw_set_src_pad_fmt(struct v4l2_subdev *sd,
 	}
 
 	fmt_desc = &node->desc.fmts[node->desc.default_fmt_idx];
-	/*
-	 * XAGA mainline: the Android HAL passes the resource configuration
-	 * through V4L2_CID_MTK_CAM_RAW_RESOURCE_CALC (cached in
-	 * pipe->user_res), not through a user pointer smuggled into
-	 * v4l2_subdev_format.reserved[]. Upstream isp7x dropped this lookup
-	 * entirely. Accept the legacy pointer when a caller still provides
-	 * one, otherwise fall back to the cached resource instead of failing:
-	 * failing here aborts S_FMT on every output pad the HAL configures
-	 * (main-stream/yuvo/rzh1n2to), which leaves those DMA outputs
-	 * unprogrammed and the request never completes.
-	 */
-	if (!mtk_raw_fmt_get_res(sd, fmt, &res))
-		res = pipe->user_res;
-
-	pr_info("XAGA-SFMT pad=%d(%s) which=%d w=%u h=%u code=0x%x\n",
-		fmt->pad, node->desc.name, fmt->which,
-		fmt->format.width, fmt->format.height, fmt->format.code);
+	if (!mtk_raw_fmt_get_res(sd, fmt, &res)) {
+		dev_info(dev,
+			"%s(%d): Set fmt pad:%d(%s), no mtk_cam_resource found\n",
+			__func__, fmt->which, fmt->pad, node->desc.name);
+		return -EINVAL;
+	}
 
 	if (node->desc.pad_ops->set_pad_fmt) {
 		/* call source pad's set_pad_fmt op to adjust fmt by pad */
@@ -5469,7 +4212,8 @@ static int mtk_cam_media_link_setup(struct media_entity *entity,
 		pipe->vdev_nodes[pad - MTK_RAW_SINK_NUM].enabled =
 			!!(flags & MEDIA_LNK_FL_ENABLED);
 
-	if (!media_entity_is_streaming(entity) && !(flags & MEDIA_LNK_FL_ENABLED))
+	if (!media_entity_is_streaming(entity) &&
+	    !(flags & MEDIA_LNK_FL_ENABLED))
 		memset(pipe->cfg, 0, sizeof(pipe->cfg));
 
 	if (pad == MTK_RAW_SINK && flags & MEDIA_LNK_FL_ENABLED)
@@ -5494,7 +4238,31 @@ mtk_cam_get_link_enabled_raw(struct v4l2_subdev *seninf)
 	return NULL;
 }
 
+static int
+mtk_raw_s_frame_interval(struct v4l2_subdev *sd,
+			 struct v4l2_subdev_state *state,
+			 struct v4l2_subdev_frame_interval *interval)
+{
+	struct mtk_raw_pipeline *pipe =
+		container_of(sd, struct mtk_raw_pipeline, subdev);
+	struct mtk_raw *raw = pipe->raw;
 
+	if (v4l2_frame_interval_which(interval) == V4L2_SUBDEV_FORMAT_TRY) {
+		dev_dbg(raw->cam_dev, "%s:pipe(%d):try res: fps = %d/%d",
+			__func__, pipe->id,
+			interval->interval.numerator,
+			interval->interval.denominator);
+		pipe->try_res_config.interval = interval->interval;
+	} else {
+		dev_dbg(raw->cam_dev, "%s:pipe(%d):current res: fps = %d/%d",
+			__func__, pipe->id,
+			interval->interval.numerator,
+			interval->interval.denominator);
+		pipe->res_config.interval = interval->interval;
+	}
+
+	return 0;
+}
 
 static const struct v4l2_subdev_core_ops mtk_raw_subdev_core_ops = {
 	.subscribe_event = mtk_raw_sd_subscribe_event,
@@ -5507,10 +4275,15 @@ static const struct v4l2_subdev_video_ops mtk_raw_subdev_video_ops = {
 
 static const struct v4l2_subdev_pad_ops mtk_raw_subdev_pad_ops = {
 	.link_validate = mtk_cam_link_validate,
-		.set_fmt = mtk_raw_set_fmt,
+	.set_frame_interval = mtk_raw_s_frame_interval,
+	.set_fmt = mtk_raw_set_fmt,
 	.get_fmt = mtk_raw_get_fmt,
 	.set_selection = mtk_raw_set_pad_selection,
 	.get_selection = mtk_raw_get_pad_selection,
+};
+
+static const struct v4l2_subdev_internal_ops mtk_raw_subdev_internal_ops = {
+	.init_state = mtk_raw_init_cfg,
 };
 
 static const struct v4l2_subdev_ops mtk_raw_subdev_ops = {
@@ -5527,7 +4300,7 @@ static const struct media_entity_operations mtk_cam_media_entity_ops = {
 static const struct v4l2_ioctl_ops mtk_cam_v4l2_vout_ioctl_ops = {
 	.vidioc_querycap = mtk_cam_vidioc_querycap,
 	.vidioc_enum_framesizes = mtk_cam_vidioc_enum_framesizes,
-	.vidioc_enum_fmt_vid_out = mtk_cam_vidioc_enum_fmt,
+	.vidioc_enum_fmt_vid_cap = mtk_cam_vidioc_enum_fmt,
 	.vidioc_g_fmt_vid_out_mplane = mtk_cam_vidioc_g_fmt,
 	.vidioc_s_fmt_vid_out_mplane = mtk_cam_vidioc_s_fmt,
 	.vidioc_try_fmt_vid_out_mplane = mtk_cam_vidioc_try_fmt,
@@ -5546,11 +4319,6 @@ static const struct v4l2_ioctl_ops mtk_cam_v4l2_vout_ioctl_ops = {
 
 static const struct v4l2_ioctl_ops mtk_cam_v4l2_vcap_ioctl_ops = {
 	.vidioc_querycap = mtk_cam_vidioc_querycap,
-	.vidioc_enum_input = mtk_cam_vidioc_enum_input,
-	.vidioc_g_input = mtk_cam_vidioc_g_input,
-	.vidioc_s_input = mtk_cam_vidioc_s_input,
-	.vidioc_g_parm = mtk_cam_vidioc_g_parm,
-	.vidioc_s_parm = mtk_cam_vidioc_s_parm,
 	.vidioc_enum_framesizes = mtk_cam_vidioc_enum_framesizes,
 	.vidioc_enum_fmt_vid_cap = mtk_cam_vidioc_enum_fmt,
 	.vidioc_g_fmt_vid_cap_mplane = mtk_cam_vidioc_g_fmt,
@@ -6440,17 +5208,11 @@ mtk_cam_dev_node_desc output_queues[] = {
 		.buf_type = V4L2_BUF_TYPE_META_OUTPUT,
 		.link_flags = MEDIA_LNK_FL_ENABLED |  MEDIA_LNK_FL_IMMUTABLE,
 		.image = false,
-		/*
-		 * XAGA: force the non-smem path.  CONFIG_MTK_SCP is enabled (for the
-		 * CCD remoteproc) but this port has no real SCP/CCD firmware backing
-		 * the ISP meta queues, so .smem_alloc must stay off.  The smem path
-		 * maps through cam->dev (camisp@1a000000) which has no IOMMU and
-		 * therefore rejects the page-backed dma-bufs the HAL allocates
-		 * (-EFAULT "contiguous chunk is too small" from
-		 * mtk_cam_vb2_map_dmabuf).  The normal path maps through an
-		 * IOMMU-mapped camera device instead.
-		 */
+#ifdef CONFIG_MTK_SCP
+		.smem_alloc = true,
+#else
 		.smem_alloc = false,
+#endif
 		.need_cache_sync_on_prepare = true,
 		.dma_port = MTKCAM_IPI_RAW_META_STATS_CFG,
 		.default_fmt_idx = 0,
@@ -7203,14 +5965,6 @@ static void mtk_raw_pipeline_ctrl_setup(struct mtk_raw_pipeline *pipe)
 	pipe->res_config.frz_limit = frz_limit.def;
 	pipe->res_config.bin_limit = bin_limit.def;
 	pipe->res_config.res_plan = res_plan_policy.def;
-	/* Vendor HAL conveys the raw seninf pixel mode through the resource
-	 * control (2x mode = value 1); without it mtk_raw_resource_calc()
-	 * leaves tgo_pxl_mode at 0 and the seninf mux runs at 1 pixel/clk,
-	 * which overruns at 4640x3472@30 and starves the raw TG of VS.
-	 * Default to the vendor value; a real resource control overrides it.
-	 */
-	pipe->res_config.tgo_pxl_mode = 1;
-	pipe->res_config.tgo_pxl_mode_before_raw = 1;
 	pipe->feature_pending = mtk_feature.def;
 	pipe->sync_id = frame_sync_id.def;
 	pipe->sensor_mode_update = cfg_res_update.def;
@@ -7239,6 +5993,7 @@ static int mtk_raw_pipeline_register(unsigned int id, struct device *dev,
 
 	/* Initialize subdev */
 	v4l2_subdev_init(sd, &mtk_raw_subdev_ops);
+	sd->internal_ops = &mtk_raw_subdev_internal_ops;
 	sd->entity.function = MEDIA_ENT_F_PROC_VIDEO_PIXEL_FORMATTER;
 	sd->entity.ops = &mtk_cam_media_entity_ops;
 	sd->flags = V4L2_SUBDEV_FL_HAS_DEVNODE | V4L2_SUBDEV_FL_HAS_EVENTS;
@@ -7468,6 +6223,8 @@ static void mtk_raw_remove(struct platform_device *pdev)
 
 	for (i = 0; i < raw_dev->num_clks; i++)
 		clk_put(raw_dev->clks[i]);
+
+	return;
 }
 
 static int mtk_raw_runtime_suspend(struct device *dev)
@@ -7685,8 +6442,9 @@ static int mtk_yuv_of_probe(struct platform_device *pdev,
 			return -ENOMEM;
 	}
 
-	if (dev->dma_parms)
+	if (dev->dma_parms) {
 		dma_set_max_seg_size(dev, UINT_MAX);
+	}
 
 	/* base outer register */
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "base");
@@ -7833,6 +6591,8 @@ static void mtk_yuv_remove(struct platform_device *pdev)
 
 	for (i = 0; i < drvdata->num_clks; i++)
 		clk_put(drvdata->clks[i]);
+
+	return;
 }
 
 /* driver for yuv part */
@@ -7873,54 +6633,6 @@ static int mtk_yuv_runtime_resume(struct device *dev)
 }
 
 #ifdef CAMSYS_TF_DUMP_71_1
-/* Global iommu fault hook: mainline mtk_iommu.c calls this on every
- * translation fault. Route to the per-device dump for raw A (the only
- * device doing CQ fetches in the current bring-up).
- */
-void mtk_cam_translation_fault_hook(int larb, int port, u64 iova)
-{
-	struct mtk_raw_device *raw_dev;
-	struct platform_device *pdev;
-	struct device *dev;
-	char buf[1400];
-
-	if (!((larb == 0 && port == 2) || (larb == 0 && port == 14)))
-		return;
-	pr_info("[XAGA-TF] hook fired larb=%d port=%d iova=0x%llx\n",
-		larb, port, iova);
-
-	dev = bus_find_device_by_name(&platform_bus_type, NULL,
-				      "1a030000.cam_raw_a");
-	if (!dev)
-		return;
-	pdev = to_platform_device(dev);
-	raw_dev = platform_get_drvdata(pdev);
-
-	/* larb0/port14 is the CAM_YUV output. Dump every channel base for the
-	 * first few faults so the bad channel is identifiable. This must NOT
-	 * depend on p_yuv: p_yuv replays the vendor page-5 table (a separate,
-	 * riskier experiment), while the fault happens on the stock path too.
-	 */
-	if (raw_dev && larb == 0 && port == 14) {
-		static int yuv_tf_dump;
-
-		if (yuv_tf_dump < 8) {
-			yuv_tf_dump++;
-			xaga_yuv_probe_regs(raw_dev, buf, sizeof(buf));
-			pr_info("[XAGA-TF] YUVDMA #%d %s\n", yuv_tf_dump, buf);
-		}
-	}
-
-	if (raw_dev && larb == 0 && port == 2)
-		/* LARB16 port 2 = CQI_R2; the callback's switch matches the
-		 * MTK_M4U_PORT_ID encoding (larb << 5 | port).
-		 */
-		mtk_cam_translation_fault_callback((16 << 5) | 2,
-						   (dma_addr_t)iova,
-						   raw_dev);
-	put_device(dev);
-}
-
 int mtk_cam_translation_fault_callback(int port, dma_addr_t mva, void *data)
 {
 #define REG_YSIZE_OFFSET	0x14
@@ -7935,7 +6647,6 @@ int mtk_cam_translation_fault_callback(int port, dma_addr_t mva, void *data)
 	unsigned int rawi_inner_addr, rawi_inner_addr_msb;
 	unsigned int inner_addr, inner_addr_msb, size;
 	unsigned int stride, ysize;
-	int i;
 
 	dequeued_frame_seq_no_inner =
 		readl_relaxed(raw_dev->base_inner + REG_FRAME_SEQ_NUM);
@@ -8029,153 +6740,6 @@ int mtk_cam_translation_fault_callback(int port, dma_addr_t mva, void *data)
 		dev_info(raw_dev->dev,
 			 "CQ_SUB_THR0_2: inner_addr_msb:0x%x, inner_addr:%08x, size:0x%x\n",
 			inner_addr_msb, inner_addr, size);
-
-		/* Extended probe: dump every CQ fetch-pointer bank we know of,
-		 * outer and inner, to find the one the SCQ DB-load fetch actually
-		 * samples (it reads iova=0 while all programmed pointers look
-		 * valid).
-		 */
-		dev_info(raw_dev->dev,
-			 "--CQ outer: EN=%08x THR0_CTL=%08x SUB_CTL=%08x SUBCQEN=%08x period=%08x\n",
-			 readl_relaxed(raw_dev->base + REG_CQ_EN),
-			 readl_relaxed(raw_dev->base + REG_CQ_THR0_CTL),
-			 readl_relaxed(raw_dev->base + REG_CQ_SUB_THR0_CTL),
-			 readl_relaxed(raw_dev->base + REG_CQ_SUB_CQ_EN),
-			 readl_relaxed(raw_dev->base + REG_SCQ_START_PERIOD));
-		dev_info(raw_dev->dev,
-			 "--CQ inner: EN=%08x THR0_CTL=%08x SUB_CTL=%08x SUBCQEN=%08x period=%08x\n",
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_EN),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_THR0_CTL),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_SUB_THR0_CTL),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_SUB_CQ_EN),
-			 readl_relaxed(raw_dev->base_inner + REG_SCQ_START_PERIOD));
-
-		dev_info(raw_dev->dev,
-			 "THR0 outer b/msb/size=%08x/%x/%x  inner=%08x/%x/%x\n",
-			 readl_relaxed(raw_dev->base + REG_CQ_THR0_BASEADDR),
-			 readl_relaxed(raw_dev->base + REG_CQ_THR0_BASEADDR_MSB),
-			 readl_relaxed(raw_dev->base + REG_CQ_THR0_DESC_SIZE),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_THR0_BASEADDR),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_THR0_BASEADDR_MSB),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_THR0_DESC_SIZE));
-		dev_info(raw_dev->dev,
-			 "SUB1 outer b/msb/size=%08x/%x/%x  inner=%08x/%x/%x\n",
-			 readl_relaxed(raw_dev->base + REG_CQ_SUB_THR0_BASEADDR_1),
-			 readl_relaxed(raw_dev->base + REG_CQ_SUB_THR0_BASEADDR_MSB_1),
-			 readl_relaxed(raw_dev->base + REG_CQ_SUB_THR0_DESC_SIZE_1),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_SUB_THR0_BASEADDR_1),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_SUB_THR0_BASEADDR_MSB_1),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_SUB_THR0_DESC_SIZE_1));
-		dev_info(raw_dev->dev,
-			 "SUB2 outer b/msb/size=%08x/%x/%x  inner=%08x/%x/%x\n",
-			 readl_relaxed(raw_dev->base + REG_CQ_SUB_THR0_BASEADDR_2),
-			 readl_relaxed(raw_dev->base + REG_CQ_SUB_THR0_BASEADDR_MSB_2),
-			 readl_relaxed(raw_dev->base + REG_CQ_SUB_THR0_DESC_SIZE_2),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_SUB_THR0_BASEADDR_2),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_SUB_THR0_BASEADDR_MSB_2),
-			 readl_relaxed(raw_dev->base_inner + REG_CQ_SUB_THR0_DESC_SIZE_2));
-
-		dev_info(raw_dev->dev,
-			 "CQI_R1 outer b/msb=%08x/%08x inner b/msb=%08x/%08x\n",
-			 readl_relaxed(raw_dev->base + REG_CQI_R1_BASE),
-			 readl_relaxed(raw_dev->base + REG_CQI_R1_BASE_MSB),
-			 readl_relaxed(raw_dev->base_inner + REG_CQI_R1_BASE),
-			 readl_relaxed(raw_dev->base_inner + REG_CQI_R1_BASE_MSB));
-		dev_info(raw_dev->dev,
-			 "CQI_R2 outer b/msb=%08x/%08x inner b/msb=%08x/%08x\n",
-			 readl_relaxed(raw_dev->base + REG_CQI_R2_BASE),
-			 readl_relaxed(raw_dev->base + REG_CQI_R2_BASE_MSB),
-			 readl_relaxed(raw_dev->base_inner + REG_CQI_R2_BASE),
-			 readl_relaxed(raw_dev->base_inner + REG_CQI_R2_BASE_MSB));
-		dev_info(raw_dev->dev,
-			 "CQI_R3 outer b/msb=%08x/%08x inner b/msb=%08x/%08x\n",
-			 readl_relaxed(raw_dev->base + REG_CQI_R3_BASE),
-			 readl_relaxed(raw_dev->base + REG_CQI_R3_BASE_MSB),
-			 readl_relaxed(raw_dev->base_inner + REG_CQI_R3_BASE),
-			 readl_relaxed(raw_dev->base_inner + REG_CQI_R3_BASE_MSB));
-		dev_info(raw_dev->dev,
-			 "CQI_R4 outer b/msb=%08x/%08x inner b/msb=%08x/%08x\n",
-			 readl_relaxed(raw_dev->base + REG_CQI_R4_BASE),
-			 readl_relaxed(raw_dev->base + REG_CQI_R4_BASE_MSB),
-			 readl_relaxed(raw_dev->base_inner + REG_CQI_R4_BASE),
-			 readl_relaxed(raw_dev->base_inner + REG_CQI_R4_BASE_MSB));
-
-		/* Full CQ engine block sweep: find the register the SCQ
-		 * DB-load fetch actually samples. Everything we wrote in sw
-		 * is known, so any value that differs is a live engine
-		 * internal pointer.
-		 */
-		for (i = 0x0; i < 0x400; i += 8) {
-			dev_info(raw_dev->dev,
-				 "CTLREG o%03x=%08x %08x i%03x=%08x %08x\n",
-				 i, readl_relaxed(raw_dev->base + i),
-				 readl_relaxed(raw_dev->base + i + 4),
-				 i, readl_relaxed(raw_dev->base_inner + i),
-				 readl_relaxed(raw_dev->base_inner + i + 4));
-		}
-		for (i = 0x400; i < 0x800; i += 8) {
-			dev_info(raw_dev->dev,
-				 "CQREG o%03x=%08x %08x i%03x=%08x %08x\n",
-				 i, readl_relaxed(raw_dev->base + i),
-				 readl_relaxed(raw_dev->base + i + 4),
-				 i, readl_relaxed(raw_dev->base_inner + i),
-				 readl_relaxed(raw_dev->base_inner + i + 4));
-		}
-		for (i = 0x800; i < 0x900; i += 8)
-			dev_info(raw_dev->dev,
-				 "CQREG o%03x=%08x %08x i%03x=%08x %08x\n",
-				 i, readl_relaxed(raw_dev->base + i),
-				 readl_relaxed(raw_dev->base + i + 4),
-				 i, readl_relaxed(raw_dev->base_inner + i),
-				 readl_relaxed(raw_dev->base_inner + i + 4));
-
-		/* CQI (CQ input DMA) engine area: the CQI_R2 port is the one
-		 * faulting at iova 0, and 0x4400-0x4600 was never covered by
-		 * the earlier sweeps.
-		 */
-		for (i = 0x4400; i < 0x4600; i += 8)
-			dev_info(raw_dev->dev,
-				 "CQIREG o%03x=%08x %08x i%03x=%08x %08x\n",
-				 i, readl_relaxed(raw_dev->base + i),
-				 readl_relaxed(raw_dev->base + i + 4),
-				 i, readl_relaxed(raw_dev->base_inner + i),
-				 readl_relaxed(raw_dev->base_inner + i + 4));
-
-		/* Vendor appends DCIF descriptors at raw_base+0x40c0 — a
-		 * second module page [0x4000..) that our sweeps never
-		 * covered. Some SCQ/DB-load address regs may live there.
-		 */
-		for (i = 0x4000; i < 0x4000; i += 8)
-			dev_info(raw_dev->dev,
-				 "PG4REG o%03x=%08x %08x i%03x=%08x %08x\n",
-				 i, readl_relaxed(raw_dev->base + i),
-				 readl_relaxed(raw_dev->base + i + 4),
-				 i, readl_relaxed(raw_dev->base_inner + i),
-				 readl_relaxed(raw_dev->base_inner + i + 4));
-		for (i = 0x4600; i < 0x5000; i += 8)
-			dev_info(raw_dev->dev,
-				 "PG4REG o%03x=%08x %08x i%03x=%08x %08x\n",
-				 i, readl_relaxed(raw_dev->base + i),
-				 readl_relaxed(raw_dev->base + i + 4),
-				 i, readl_relaxed(raw_dev->base_inner + i),
-				 readl_relaxed(raw_dev->base_inner + i + 4));
-
-		/* Dump the desc table actually sitting in DRAM at the THR0
-		 * base the engine was given, so a fetch mismatch (engine
-		 * reading 0 instead of this) can be pinned to table content.
-		 */
-		if (xaga_cq_va) {
-			int d;
-
-			for (d = 0; d < 0x80 && d < xaga_cq_size; d += 16)
-				dev_info(raw_dev->dev,
-					 "CQDRAM %04x: %8x %8x %8x %8x\n",
-					 d,
-					 ((u32 *)xaga_cq_va)[d / 4],
-					 ((u32 *)xaga_cq_va)[d / 4 + 1],
-					 ((u32 *)xaga_cq_va)[d / 4 + 2],
-					 ((u32 *)xaga_cq_va)[d / 4 + 3]);
-		}
 		break;
 	case M4U_PORT_L16_CAM2_RAWI_R2:
 	case M4U_PORT_L27_CAM2_RAWI_R2:

@@ -641,61 +641,6 @@ static u32 mtk_cam_seninf_get_cammux_err(struct seninf_ctx *ctx, int cam_mux)
 }
 
 
-/*
- * Seninf fan-out diagnostics: dump the top mux selection, the global cam-mux
- * enable and, for the RAW0 pad, both CAM_MUX targets (primary and the
- * secondary pad2cam2) including the raw PCSR CTRL/OPT/CHK_RES registers.
- */
-void mtk_cam_seninf_dump_fanout(struct seninf_ctx *ctx, const char *tag)
-{
-	int cam1, cam2;
-	void *pcsr;
-
-	if (!ctx)
-		return;
-
-	cam1 = ctx->pad2cam[PAD_SRC_RAW0];
-	cam2 = ctx->pad2cam2[PAD_SRC_RAW0];
-
-	dev_info(ctx->dev,
-		 "SENFANOUT[%s] top_mux0=0x%08x gcsr_mux_en=0x%08x pad2cam=%d pad2cam2=%d streaming=%d\n",
-		 tag,
-		 SENINF_READ_REG(ctx->reg_if_top, SENINF_TOP_MUX_CTRL_0),
-		 SENINF_READ_REG(ctx->reg_if_cam_mux_gcsr,
-				 SENINF_CAM_MUX_GCSR_MUX_EN),
-		 cam1, cam2, ctx->streaming);
-
-	if (cam1 != 0xff && cam1 < _seninf_ops->cam_mux_num) {
-		pcsr = ctx->reg_if_cam_mux_pcsr[cam1];
-		dev_info(ctx->dev,
-			 "SENFANOUT[%s] cam%d ctrl=0x%08x opt=0x%08x chk_ctl=0x%08x chk_res=0x%08x err=0x%08x irq=0x%08x en=%d src=%d\n",
-			 tag, cam1,
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_CTRL),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_OPT),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_CHK_CTL),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_CHK_RES),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_CHK_ERR_RES),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_IRQ_STATUS),
-			 _seninf_ops->_is_cammux_used(ctx, cam1),
-			 _seninf_ops->_get_cammux_ctrl(ctx, cam1));
-	}
-
-	if (cam2 != 0xff && cam2 < _seninf_ops->cam_mux_num) {
-		pcsr = ctx->reg_if_cam_mux_pcsr[cam2];
-		dev_info(ctx->dev,
-			 "SENFANOUT[%s] cam%d ctrl=0x%08x opt=0x%08x chk_ctl=0x%08x chk_res=0x%08x err=0x%08x irq=0x%08x en=%d src=%d\n",
-			 tag, cam2,
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_CTRL),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_OPT),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_CHK_CTL),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_CHK_RES),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_CHK_ERR_RES),
-			 SENINF_READ_REG(pcsr, SENINF_CAM_MUX_PCSR_IRQ_STATUS),
-			 _seninf_ops->_is_cammux_used(ctx, cam2),
-			 _seninf_ops->_get_cammux_ctrl(ctx, cam2));
-	}
-}
-
 static int mtk_cam_seninf_set_cammux_vc(struct seninf_ctx *ctx, int cam_mux,
 				 int vc_sel, int dt_sel, int vc_en, int dt_en)
 {
@@ -1703,10 +1648,6 @@ static int csirx_seninf_csi2_setting(struct seninf_ctx *ctx)
 		dev_info(ctx->dev,
 		"%s data_rate %lld bps cycles %lld\n",
 		__func__, data_rate, cycles);
-		dev_info(ctx->dev,
-		"XAGA-CSIRX-IN mipi_pixel_rate %lld bpp %d lanes %d cphy %d vc0 %d\n",
-		ctx->mipi_pixel_rate, bit_per_pixel, ctx->num_data_lanes,
-		ctx->is_cphy, vc ? 1 : 0);
 		SENINF_BITS(pSeninf_csi2, SENINF_CSI2_OPT,
 			    RG_CSI2_CPHY_SEL, 0);
 		SENINF_WRITE_REG(pSeninf_csi2, SENINF_CSI2_EN, csi_en);
@@ -3118,21 +3059,6 @@ static ssize_t mtk_cam_seninf_show_status(struct device *dev,
 				mtk_cam_seninf_get_cammux_res(ctx, vc->cam),
 				mtk_cam_seninf_get_cammux_err(ctx, vc->cam),
 				SENINF_READ_REG(pcammux, SENINF_CAM_MUX_PCSR_IRQ_STATUS));
-			if (seninf_fanout &&
-			    ctx->pad2cam2[vc->out_pad] != 0xff) {
-				int cam2 = ctx->pad2cam2[vc->out_pad];
-				void *pcammux2 = ctx->reg_if_cam_mux_pcsr[cam2];
-
-				SHOW(buf, len,
-				     "\tcam2[%d] en %d src %d exp 0x%x err 0x%x irq_stat 0x%x\n",
-				     cam2,
-				     _seninf_ops->_is_cammux_used(ctx, cam2),
-				     _seninf_ops->_get_cammux_ctrl(ctx, cam2),
-				     mtk_cam_seninf_get_cammux_exp(ctx, cam2),
-				     mtk_cam_seninf_get_cammux_err(ctx, cam2),
-				     SENINF_READ_REG(pcammux2,
-					     SENINF_CAM_MUX_PCSR_IRQ_STATUS));
-			}
 			SHOW(buf, len, "\t\tsize_err_cnt : <%d>\n",
 				ctx->size_err_cnt);
 

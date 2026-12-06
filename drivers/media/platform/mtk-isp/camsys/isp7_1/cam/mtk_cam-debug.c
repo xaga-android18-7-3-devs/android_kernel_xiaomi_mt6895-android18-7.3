@@ -5,6 +5,7 @@
 #ifdef CONFIG_DEBUG_FS
 
 #include <linux/freezer.h>
+#include <linux/string.h>
 #include <linux/vmalloc.h>
 #include <media/v4l2-event.h>
 #include "mtk_cam.h"

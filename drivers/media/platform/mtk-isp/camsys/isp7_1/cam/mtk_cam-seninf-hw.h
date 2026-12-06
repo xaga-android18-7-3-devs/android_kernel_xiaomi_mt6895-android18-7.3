@@ -67,9 +67,6 @@ struct mtk_cam_seninf_mux_meter {
 
 extern int update_isp_clk(struct seninf_ctx *ctx);
 
-/* Fan-out diagnostics (implemented in the phy hw file). */
-void mtk_cam_seninf_dump_fanout(struct seninf_ctx *ctx, const char *tag);
-
 struct mtk_cam_seninf_ops {
 	int (*_init_iomem)(struct seninf_ctx *ctx,
 			      void __iomem *if_base, void __iomem *ana_base);

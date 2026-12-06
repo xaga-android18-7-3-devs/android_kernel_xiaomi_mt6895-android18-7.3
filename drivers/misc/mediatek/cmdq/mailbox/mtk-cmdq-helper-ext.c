@@ -2116,7 +2116,7 @@ s32 cmdq_pkt_finalize(struct cmdq_pkt *pkt)
 	if (err < 0)
 		return err;
 
-	/* JUMP to end (match downstream; Android C3D thread22 uses this) */
+	/* JUMP to end */
 	err = cmdq_pkt_jump(pkt, CMDQ_JUMP_PASS);
 	if (err < 0)
 		return err;

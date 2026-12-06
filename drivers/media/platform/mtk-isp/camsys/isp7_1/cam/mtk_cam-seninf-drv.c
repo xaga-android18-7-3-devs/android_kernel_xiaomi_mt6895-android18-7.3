@@ -2,6 +2,7 @@
 // Copyright (c) 2019 MediaTek Inc.
 
 #include <linux/module.h>
+#include <linux/of_platform.h>
 #include <linux/delay.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
@@ -11,7 +12,6 @@
 #include <linux/of_graph.h>
 #include <linux/of_irq.h>
 #include <linux/of_device.h>
-#include <linux/of_platform.h>
 #include <linux/component.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
@@ -39,32 +39,6 @@
 
 #define V4L2_CID_MTK_SENINF_BASE	(V4L2_CID_USER_BASE | 0xf000)
 #define V4L2_CID_MTK_TEST_STREAMON	(V4L2_CID_MTK_SENINF_BASE + 1)
-
-/* 1 = allow two CAM_MUX consumers on the same seninf pad/VC (fan-out), so the
- * raw front-end (3A statistics) and a CAMSV (image) can stream the same sensor
- * VC at the same time. 0 = original single-target behaviour. */
-int seninf_fanout;
-module_param(seninf_fanout, int, 0644);
-MODULE_PARM_DESC(seninf_fanout, "1 = allow two camtgs per seninf pad (raw+camsv)");
-/* Pinned seninf mux pixel mode while fan-out is active: both consumers share
- * one mux/clock, so they must agree. 1 = 2 pixel/clk (the raw's tgo_pxl_mode,
- * the highest bandwidth requirement, so the mux clock is always sufficient). */
-int seninf_fanout_pxl = 1;
-module_param(seninf_fanout_pxl, int, 0644);
-/* Pixel mode for the second (CAMSV) mux in the two-mux fan-out; 3 = 8
- * pixel/clk, the CAMSV default, and it only lowers the required mux clock. */
-int seninf_fanout_pxl2 = 3;
-module_param(seninf_fanout_pxl2, int, 0644);
-/* 1 = force the fabricated RAW_W_DATA VC onto its own seninf mux (mainline
- * deviation). 0 = share the primary group's mux, exactly like the vendor
- * set_test_model() test-model-5 configuration: one mux, two CAM_MUXes. */
-int seninf_fanout_own_mux;
-module_param(seninf_fanout_own_mux, int, 0644);
-MODULE_PARM_DESC(seninf_fanout_own_mux, "1 = fabricated W VC gets its own mux");
-/* 1 = dump the CAM_MUX state even when fan-out is off (for A/B comparison) */
-int p_fanout_dump;
-module_param(p_fanout_dump, int, 0644);
-MODULE_PARM_DESC(p_fanout_dump, "1 = always dump CAM_MUX state");
 
 #define sd_to_ctx(__sd) container_of(__sd, struct seninf_ctx, subdev)
 #define notifier_to_ctx(__n) container_of(__n, struct seninf_ctx, notifier)
@@ -226,14 +200,8 @@ static int seninf_dfs_init(struct seninf_dfs *dfs, struct device *dev)
 
 	dfs->reg = devm_regulator_get_optional(dev, "dvfsrc-vmm");
 	if (IS_ERR(dfs->reg)) {
-		/*
-		 * XAGA: no dvfsrc-vmm provider on mainline. Continue anyway so
-		 * the OPP-derived DFS table still loads (update_isp_clk and the
-		 * CSI2 rate selection depend on dfs->cnt); __seninf_dfs_set
-		 * already guards the missing regulator with IS_ERR_OR_NULL.
-		 */
-		dev_info(dev, "can't get dvfsrc-vmm, DFS without voltage scaling\n");
-		dfs->reg = NULL;
+		dev_info(dev, "can't get dvfsrc-vmm\n");
+		return PTR_ERR(dfs->reg);
 	}
 
 	dfs->cnt = dev_pm_opp_get_opp_count(dev);
@@ -303,32 +271,8 @@ static int __seninf_dfs_set(struct seninf_ctx *ctx, unsigned long freq)
 		return -EINVAL;
 	}
 
-	if (IS_ERR_OR_NULL(dfs->reg)) {
-		ctx->isp_freq = old;
-		return 0;
-	}
-
-	/*
-	 * Ask for *at least* the OPP voltage and leave the upper bound open.
-	 *
-	 * This driver used to pass the top of its own OPP table as the
-	 * maximum, which is only meaningful on a rail it owns.  On xaga
-	 * "vmm_proxy_label" is a bare node with no driver, so the DTS points
-	 * dfs->reg at the *shared* dvfsrc-vcore rail, and opp_table_cam tops
-	 * out at 700 mV while the display's top step is 725 mV.  The bounded
-	 * request therefore became a rail-wide cap and every display vote
-	 * failed:
-	 *
-	 *   dvfsrc-vcore: Restricting voltage, 725000-700000uV
-	 *   mediatek-drm 14000000.dispsys_config: VCORE request for 725000 uV failed: -22
-	 *   [DISP][E]mtk_crtc_update_hrt_state: crtc0 level 3 was not applied: -22
-	 *
-	 * The display could no longer climb out of a buffer underrun and the
-	 * whole box wedged.  Every other vote in this driver (and in
-	 * mtk_cam-dvfs_qos.c) already uses INT_MAX for the same reason; the
-	 * rail's own constraints still bound the result.
-	 */
-	regulator_set_voltage(dfs->reg, dfs->volts[i], INT_MAX);
+	regulator_set_voltage(dfs->reg, dfs->volts[i],
+			      dfs->volts[dfs->cnt - 1]);
 
 	dev_info(ctx->dev, "freq %ld require %ld selected %ld\n",
 		 freq, require, dfs->freqs[i]);
@@ -466,10 +410,14 @@ static int get_seninf_ops(struct device *dev, struct seninf_core *core)
 	}
 	for (i = 0; i < SENINF_PHY_VER_NUM; i++) {
 		if (!strcasecmp(ver, csi_phy_versions[i])) {
-			g_seninf_ops = &mtk_csi_phy_3_0;
+			if (i == SENINF_PHY_2_0)
+				g_seninf_ops = &mtk_csi_phy_2_0;
+			else
+				g_seninf_ops = &mtk_csi_phy_3_0;
 
-			dev_info(dev, "%s: mtk_csi_phy_3_0 = 0x%x\n",
-			__func__, &mtk_csi_phy_3_0);
+			dev_info(dev, "%s: mtk_csi_phy_2_0 = 0x%x mtk_csi_phy_3_0 = 0x%x\n",
+			__func__,
+			&mtk_csi_phy_2_0, &mtk_csi_phy_3_0);
 
 			dev_info(dev, "%s: mtk_csi_phy_ver = %s i = %d 0x%x ret = %d\n",
 			__func__,
@@ -611,6 +559,7 @@ static int seninf_core_probe(struct platform_device *pdev)
 	}
 
 	dev_info(dev, "%s\n", __func__);
+
 	return 0;
 }
 
@@ -630,6 +579,8 @@ static void seninf_core_remove(struct platform_device *pdev)
 		kthread_stop(core->seninf_kworker_task);
 
 	dev_info(dev, "%s\n", __func__);
+
+	return;
 }
 
 static const struct of_device_id seninf_core_of_match[] = {
@@ -740,7 +691,19 @@ static const struct v4l2_mbus_framefmt fmt_default = {
 	.quantization = V4L2_QUANTIZATION_DEFAULT,
 };
 
+static int mtk_cam_seninf_init_cfg(struct v4l2_subdev *sd,
+				   struct v4l2_subdev_state *cfg)
+{
+	struct v4l2_mbus_framefmt *mf;
+	unsigned int i;
 
+	for (i = 0; i < sd->entity.num_pads; i++) {
+		mf = v4l2_subdev_state_get_format(cfg, i);
+		*mf = fmt_default;
+	}
+
+	return 0;
+}
 
 static int mtk_cam_seninf_set_fmt(struct v4l2_subdev *sd,
 				  struct v4l2_subdev_state *cfg,
@@ -749,7 +712,6 @@ static int mtk_cam_seninf_set_fmt(struct v4l2_subdev *sd,
 	struct seninf_ctx *ctx = sd_to_ctx(sd);
 	struct v4l2_mbus_framefmt *format;
 	char bSinkFormatChanged = 0;
-	int i;
 
 	if (fmt->pad < PAD_SINK || fmt->pad >= PAD_MAXCNT)
 		return -EINVAL;
@@ -758,16 +720,6 @@ static int mtk_cam_seninf_set_fmt(struct v4l2_subdev *sd,
 
 	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
 		*v4l2_subdev_state_get_format(cfg, fmt->pad) = fmt->format;
-		/*
-		 * A source pad mirrors the sink format.  Without this a TRY on
-		 * the sink pad leaves every source pad at zero, and userspace
-		 * (libcamera) that reads the source back gets 0x0/0x0.
-		 */
-		if (fmt->pad == PAD_SINK) {
-			for (i = PAD_SRC_RAW0; i < PAD_MAXCNT; i++)
-				*v4l2_subdev_state_get_format(cfg, i) =
-					fmt->format;
-		}
 		dev_dbg(ctx->dev, "s_fmt pad %d code/res 0x%x/%dx%d which %d=> 0x%x/%dx%d\n",
 			fmt->pad,
 			fmt->format.code,
@@ -785,14 +737,6 @@ static int mtk_cam_seninf_set_fmt(struct v4l2_subdev *sd,
 		format->code = fmt->format.code;
 		format->width = fmt->format.width;
 		format->height = fmt->format.height;
-
-		if (fmt->pad == PAD_SINK) {
-			for (i = PAD_SRC_RAW0; i < PAD_MAXCNT; i++) {
-				ctx->fmt[i].format.code = fmt->format.code;
-				ctx->fmt[i].format.width = fmt->format.width;
-				ctx->fmt[i].format.height = fmt->format.height;
-			}
-		}
 
 		if (bSinkFormatChanged && !ctx->is_test_model)
 			mtk_cam_seninf_get_vcinfo(ctx);
@@ -927,7 +871,6 @@ static int config_hw(struct seninf_ctx *ctx)
 {
 	int i, intf, skip_mux_ctrl;
 	int hsPol, vsPol, vc_sel, dt_sel, dt_en;
-	bool own_mux;
 	struct seninf_vcinfo *vcinfo;
 	struct seninf_vc *vc;
 	struct seninf_mux *mux, *mux_by_grp[SENINF_VC_MAXCNT] = {0};
@@ -951,39 +894,24 @@ static int config_hw(struct seninf_ctx *ctx)
 		vc = &vcinfo->vc[i];
 
 		vc->enable = mtk_cam_seninf_is_vc_enabled(ctx, vc);
-		/*
-		 * Fabricated RAW_W_DATA VC (seninf fan-out): it has no media
-		 * link of its own. It is enabled while the secondary consumer
-		 * is registered on the RAW0 pad (pad2cam2[]).
-		 */
-		if (!vc->enable && vc->feature == VC_RAW_W_DATA &&
-		    ctx->pad2cam2[PAD_SRC_RAW0] != 0xff)
-			vc->enable = 1;
 		if (!vc->enable) {
 			dev_info(ctx->dev, "vc[%d] pad %d. skip\n",
 				 i, vc->feature, vc->out_pad);
 			continue;
 		}
 
-		/*
-		 * Alloc mux by group. The fabricated RAW_W_DATA VC normally
-		 * shares the primary group's mux, exactly like the vendor
-		 * set_test_model() test model 5 (one mux, two CAM_MUXes).
-		 * seninf_fanout_own_mux=1 restores the mainline deviation that
-		 * forces it onto a second mux with its own pixel mode.
-		 */
-		own_mux = (vc->feature == VC_RAW_W_DATA) && seninf_fanout_own_mux;
-		if (!own_mux && mux_by_grp[vc->group]) {
+		/* alloc mux by group */
+		if (mux_by_grp[vc->group]) {
 			mux = mux_by_grp[vc->group];
 			skip_mux_ctrl = 1;
 		} else {
 			int pref_idx[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
 					10, 11, 12, 13, 14, 15,	16, 17, 18, 19, 20, 21 };
-			mux = mtk_cam_seninf_mux_get_pref(ctx,
-					pref_idx,
-					g_seninf_ops->pref_mux_num);
-			if (!own_mux)
-				mux_by_grp[vc->group] = mux;
+			mux = mux_by_grp[vc->group] =
+				//mtk_cam_seninf_mux_get(ctx);
+				mtk_cam_seninf_mux_get_pref(ctx,
+						pref_idx,
+						g_seninf_ops->pref_mux_num);
 			skip_mux_ctrl = 0;
 		}
 
@@ -994,24 +922,13 @@ static int config_hw(struct seninf_ctx *ctx)
 
 		vc->mux = mux->idx;
 		vc->cam = ctx->pad2cam[vc->out_pad];
-		if (vc->feature == VC_RAW_W_DATA && vc->cam == 0xff)
-			vc->cam = ctx->pad2cam2[PAD_SRC_RAW0];
-
-		/* The fabricated VC must report the pixel mode actually carried
-		 * by its mux: its own (pxl2) or the shared primary one (pxl). */
-		if (vc->feature == VC_RAW_W_DATA)
-			vc->pixel_mode = own_mux ? seninf_fanout_pxl2
-						 : seninf_fanout_pxl;
 
 		if (!skip_mux_ctrl) {
-			int pm = vc->pixel_mode;
-
 			g_seninf_ops->_mux(ctx, vc->mux);
 			g_seninf_ops->_set_mux_ctrl(ctx, vc->mux,
 						    hsPol, vsPol,
 				MIPI_SENSOR + vc->group,
-				pm);
-			vc->pixel_mode = pm;
+				vc->pixel_mode);
 
 			g_seninf_ops->_set_top_mux_ctrl(ctx, vc->mux, intf);
 
@@ -1035,10 +952,6 @@ static int config_hw(struct seninf_ctx *ctx)
 								 vc->cam,
 								 vc->pixel_mode);
 			g_seninf_ops->_cammux(ctx, vc->cam);
-			dev_info(ctx->dev,
-				 "fanout pad %d mux %d cam %d (vc %d dt 0x%x feature %d pm %d)\n",
-				 vc->out_pad, vc->mux, vc->cam, vc->vc, vc->dt,
-				 vc->feature, vc->pixel_mode);
 
 			dev_info(ctx->dev, "vc[%d] pad %d intf %d mux %d cam %d\n",
 				 i, vc->out_pad, intf, vc->mux, vc->cam,
@@ -1059,9 +972,6 @@ static int config_hw(struct seninf_ctx *ctx)
 			dev_info(ctx->dev, "not set camtg yet, vc[%d] pad %d intf %d mux %d cam %d\n",
 					 i, vc->out_pad, intf, vc->mux, vc->cam);
 	}
-
-	if (seninf_fanout || p_fanout_dump)
-		mtk_cam_seninf_dump_fanout(ctx, "cfg");
 	return 0;
 }
 
@@ -1118,7 +1028,6 @@ static int get_buffered_pixel_rate(struct seninf_ctx *ctx,
 
 	memset(&fi, 0, sizeof(fi));
 	fi.pad = sd_pad_idx;
-	/* kernel 7.2: which is a real field; TRY(0)+NULL state fails in the core */
 	fi.which = V4L2_SUBDEV_FORMAT_ACTIVE;
 	ret = v4l2_subdev_call(sd, pad, get_frame_interval, NULL, &fi);
 	if (ret) {
@@ -1195,6 +1104,7 @@ static int get_mbus_config(struct seninf_ctx *ctx, struct v4l2_subdev *sd)
 	}
 
 	ctx->is_cphy = cfg.type == V4L2_MBUS_CSI2_CPHY;
+
 	ctx->num_data_lanes = cfg.bus.mipi_csi2.num_data_lanes;
 
 	return 0;
@@ -1337,11 +1247,10 @@ static int mtk_senif_power_ctrl_ccu(struct seninf_core *core, int on_off)
 		if (ret)
 			dev_info(core->dev, "boot ccu rproc fail\n");
 
-		if (!IS_ERR_OR_NULL(core->dfs.reg))
+		if (core->dfs.reg)
 			regulator_enable(core->dfs.reg);
 	} else {
-		if (!IS_ERR_OR_NULL(core->dfs.reg) &&
-		    regulator_is_enabled(core->dfs.reg))
+		if (core->dfs.reg && regulator_is_enabled(core->dfs.reg))
 			regulator_disable(core->dfs.reg);
 
 		if (core->rproc_ccu_handle) {
@@ -1365,26 +1274,11 @@ static int seninf_s_stream(struct v4l2_subdev *sd, int enable)
 
 	core = dev_get_drvdata(ctx->dev->parent);
 	dev_info(ctx->dev, "%s\n",__func__);
-	if (enable && ctx->streaming) {
-		/*
-		 * XAGA: a second camsys ctx (the CAMSV PD pipe) joins the
-		 * already-streaming seninf. Keep the hw up and just count it.
-		 */
-		ctx->users++;
-		dev_info(ctx->dev, "%s: late join, users %d\n", __func__,
-			 ctx->users);
+	if (ctx->streaming == enable){
+		/* for continuous detection */
 		if (core->err_detect_init_flag)
 			g_seninf_ops->_enable_stream_err_detect(ctx);
 
-		return 0;
-	}
-	if (!enable && !ctx->streaming)
-		return 0;
-	if (!enable && ctx->users > 1) {
-		/* a ctx left, but another one still uses the seninf */
-		ctx->users--;
-		dev_info(ctx->dev, "%s: keep streaming, users %d\n", __func__,
-			 ctx->users);
 		return 0;
 	}
 
@@ -1465,13 +1359,12 @@ static int seninf_s_stream(struct v4l2_subdev *sd, int enable)
 	}
 
 	ctx->streaming = enable;
-	ctx->users = enable ? 1 : 0;
 	return 0;
 }
 
 static const struct v4l2_subdev_pad_ops seninf_subdev_pad_ops = {
 	.link_validate = mtk_cam_seninf_link_validate,
-		.set_fmt = mtk_cam_seninf_set_fmt,
+	.set_fmt = mtk_cam_seninf_set_fmt,
 	.get_fmt = mtk_cam_seninf_get_fmt,
 };
 
@@ -1527,7 +1420,7 @@ static const struct media_entity_operations seninf_media_ops = {
 
 static int seninf_notifier_bound(struct v4l2_async_notifier *notifier,
 				 struct v4l2_subdev *sd,
-				 struct v4l2_async_connection *asc)
+					 struct v4l2_async_connection *asc)
 {
 	struct seninf_ctx *ctx = notifier_to_ctx(notifier);
 	int ret;
@@ -1554,7 +1447,7 @@ static int seninf_notifier_bound(struct v4l2_async_notifier *notifier,
 
 static void seninf_notifier_unbind(struct v4l2_async_notifier *notifier,
 				   struct v4l2_subdev *sd,
-				   struct v4l2_async_connection *asc)
+					   struct v4l2_async_connection *asc)
 {
 	struct seninf_ctx *ctx = notifier_to_ctx(notifier);
 
@@ -1676,20 +1569,14 @@ static int seninf_close(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 
 	if (!ctx->open_refcnt) {
 		dev_info(ctx->dev, "%s open_refcnt %d\n", __func__, ctx->open_refcnt);
-		/*
-		 * XAGA: the SENINF lifecycle is owned by the camsys ctx's
-		 * stream_off (mtk_cam_ctx_stream_off() -> seninf s_stream 0),
-		 * which knows when the last user is gone.  Doing it again here
-		 * on every last subdev close raced with that path and
-		 * deadlocked in regulator_disable whenever another ctx (the raw
-		 * pipe) was still streaming on the same SENINF.
-		 *
-		 * Only the explicit test-model stream-off stays here.
-		 */
 #ifdef SENINF_DEBUG
 		if (ctx->is_test_streamon)
 			seninf_test_streamon(ctx, 0);
+		else if (ctx->streaming)
+#else
+		if (ctx->streaming)
 #endif
+			seninf_s_stream(&ctx->subdev, 0);
 	}
 
 	mutex_unlock(&ctx->mutex);
@@ -1700,6 +1587,7 @@ static int seninf_close(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 static const struct v4l2_subdev_internal_ops seninf_internal_ops = {
 	.open = seninf_open,
 	.close = seninf_close,
+	.init_state = mtk_cam_seninf_init_cfg,
 };
 
 static const char * const seninf_test_pattern_menu[] = {
@@ -1778,6 +1666,8 @@ static int register_subdev(struct seninf_ctx *ctx, struct v4l2_device *v4l2_dev)
 	struct device *dev = ctx->dev;
 	struct media_pad *pads = ctx->pads;
 	struct v4l2_async_notifier *notifier = &ctx->notifier;
+	struct v4l2_async_connection *asc;
+	struct fwnode_handle *ep;
 
 	v4l2_subdev_init(sd, &seninf_subdev_ops);
 
@@ -1802,10 +1692,8 @@ static int register_subdev(struct seninf_ctx *ctx, struct v4l2_device *v4l2_dev)
 	for (i = PAD_SRC_RAW0; i < PAD_MAXCNT; i++)
 		pads[i].flags = MEDIA_PAD_FL_SOURCE;
 
-	for (i = 0; i < PAD_MAXCNT; i++) {
+	for (i = 0; i < PAD_MAXCNT; i++)
 		ctx->pad2cam[i] = 0xff;
-		ctx->pad2cam2[i] = 0xff;
-	}
 
 	ret = media_entity_pads_init(&sd->entity, PAD_MAXCNT, pads);
 	if (ret < 0) {
@@ -1819,9 +1707,6 @@ static int register_subdev(struct seninf_ctx *ctx, struct v4l2_device *v4l2_dev)
 		return ret;
 	}
 
-	struct fwnode_handle *ep;
-	struct v4l2_async_connection *asc;
-
 	v4l2_async_nf_init(notifier, v4l2_dev);
 
 	fwnode_graph_for_each_endpoint(dev_fwnode(dev), ep) {
@@ -1829,10 +1714,7 @@ static int register_subdev(struct seninf_ctx *ctx, struct v4l2_device *v4l2_dev)
 						     struct v4l2_async_connection);
 		if (IS_ERR(asc)) {
 			ret = PTR_ERR(asc);
-			if (ret != -EEXIST) {
-				dev_info(dev, "failed to add fwnode remote\n");
-				goto err_unregister_subdev;
-			}
+			dev_info(dev, "no endpoint\n");
 		}
 	}
 
@@ -2056,6 +1938,8 @@ static void seninf_remove(struct platform_device *pdev)
 	mutex_destroy(&ctx->mutex);
 
 	dev_info(dev, "%s\n", __func__);
+
+	return;
 }
 
 static const struct of_device_id seninf_of_match[] = {
@@ -2225,8 +2109,6 @@ int mtk_cam_seninf_dump(struct v4l2_subdev *sd, u32 seq_id)
 
 	if (ctx->streaming) {
 		ret = g_seninf_ops->_debug(sd_to_ctx(sd));
-		if (seninf_fanout || p_fanout_dump)
-			mtk_cam_seninf_dump_fanout(ctx, "wd");
 #if ESD_RESET_SUPPORT
 		if (ret != 0)
 #else

@@ -66,6 +66,29 @@ static int imgsys_send(struct platform_device *pdev, enum hcp_id id,
 	else
 		ret = mtk_hcp_send_async(pdev, id, buf, len, req_fd);
 #endif
+	/*
+	 * XAGA debug: record what the kernel hands the SCP/HCP.
+	 *
+	 * The imgsys blocks are driven through the firmware, so the IPI payload
+	 * (id, length and the first words of the struct) is the data that
+	 * ultimately decides how TRAW gets configured.  Comparing this between
+	 * 5.10 and 7.3 tests whether the firmware is being fed differently.
+	 */
+	{
+		static int xaga_ipi_n;
+
+		if (buf && len >= sizeof(u32) && xaga_ipi_n < 80) {
+			const u32 *w = buf;
+
+			xaga_ipi_n++;
+			pr_info("XAGA-IPI[%d] id=%d len=%u fd=%d wait=%u ret=%d w=%08x %08x %08x %08x\n",
+				xaga_ipi_n, id, len, req_fd, wait, ret,
+				w[0],
+				len >= 8 ? w[1] : 0,
+				len >= 12 ? w[2] : 0,
+				len >= 16 ? w[3] : 0);
+		}
+	}
 	return 0;
 }
 

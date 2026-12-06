@@ -42,23 +42,6 @@
 
 #define CCD_READY 1
 
-extern unsigned int p_cqdump;
-
-struct mtk_raw_device;
-/* Arm the ULC statistics DMAs (defined in mtk_cam-raw.c). */
-void xaga_stats_arm(struct mtk_raw_device *dev);
-void xaga_stats_setup(struct mtk_raw_device *dev);
-
-struct device;
-struct mtk_cam_working_buf_entry;
-
-/*
- * Copy the CAM_YUV image into a vb2 buffer that is being returned to userspace.
- * Must be called while the buffer is still queued (defined in mtk_cam-raw.c).
- */
-struct vb2_buffer;
-void xaga_yuv_frame_copy(struct vb2_buffer *vb);
-
 #define MAX_STAGGER_EXP_AMOUNT 3
 
 #define MAX_PIPES_PER_STREAM 5
@@ -82,13 +65,6 @@ struct mtk_raw_pipeline;
 #define MTK_CAM_REQ_FLAG_SENINF_CHANGED			BIT(0)
 
 #define MTK_CAM_REQ_FLAG_SENINF_IMMEDIATE_UPDATE	BIT(1)
-
-#define MTK_CAM_REQ_FLAG_NO_REQ				BIT(2)
-
-#define MTK_CAM_REQ_FLAG_IN_RUNNING			BIT(3)
-
-/* number of internal requests used for request-less (standard) userspace */
-#define MTK_CAM_NO_REQ_NUM				16
 
 /* flags of mtk_cam_request_stream_data */
 #define MTK_CAM_REQ_S_DATA_FLAG_TG_FLASH		BIT(0)
@@ -365,7 +341,6 @@ struct mtk_cam_working_buf_pool {
 	void *working_buf_va;
 	void *msg_buf_va;
 	dma_addr_t working_buf_iova;
-	dma_addr_t msg_buf_iova;
 	int working_buf_fd;
 	int working_buf_size;
 	int msg_buf_fd;
@@ -528,15 +503,6 @@ struct mtk_cam_device {
 	unsigned int num_camsv_drivers;
 	unsigned int num_mraw_drivers;
 
-	/*
-	 * XAGA: expose only the CAMSV path in the media graph (no SENINF->RAW
-	 * or SENINF->MRAW links) and report the media device as "mtk-seninf".
-	 * This lets libcamera's simple pipeline find the CAMSV capture node
-	 * instead of a RAW one.  Opt-in via the "mediatek,camsv-only" DT
-	 * property; the vendor ISP graph is unchanged otherwise.
-	 */
-	bool camsv_only;
-
 	struct mtk_raw raw;
 	struct mtk_larb larb;
 	struct mtk_camsv sv;
@@ -559,16 +525,6 @@ struct mtk_cam_device {
 	struct list_head running_job_list;
 	unsigned int running_job_count;
 	spinlock_t running_job_lock;
-	/**
-	 * Internal per-pipe requests used when standard (request-less)
-	 * userspace queues buffers without a media request. A small pool
-	 * allows several frames to be in flight (one request per frame,
-	 * like the HAL flow). no_req_next rotates the qbuf slot;
-	 * no_req_seq assigns the per-frame sequence number.
-	 */
-	struct mtk_cam_request *no_req_req[MTKCAM_SUBDEV_MAX][MTK_CAM_NO_REQ_NUM];
-	unsigned int no_req_next[MTKCAM_SUBDEV_MAX];
-	unsigned int no_req_seq[MTKCAM_SUBDEV_MAX];
 	struct mtk_camsys_ctrl camsys_ctrl;
 
 	struct mtk_cam_debug_fs *debug_fs;
@@ -950,26 +906,8 @@ int mtk_cam_mraw_link_validate(struct v4l2_subdev *sd,
 struct mtk_cam_request *mtk_cam_get_req(struct mtk_cam_ctx *ctx,
 					unsigned int frame_seq_no);
 
-/**
- * Get (and lazily create) the internal request used for buffers queued
- * without a media request (standard v4l2 userspace). Each vb2 buffer
- * owns a dedicated pool object (slot = buffer index); the object is
- * renumbered in place every time its buffer is re-queued, so the pool
- * population equals the queue depth and never grows per frame.
- */
-struct mtk_cam_request *mtk_cam_no_req_get(struct mtk_cam_device *cam,
-					   struct mtk_cam_video_device *node,
-					   struct vb2_buffer *vb);
-
 void mtk_cam_req_update_seq(struct mtk_cam_ctx *ctx, struct mtk_cam_request *req,
 			    int seq);
-
-bool mtk_cam_sv_req_enqueue(struct mtk_cam_ctx *ctx,
-				struct mtk_cam_request *req, unsigned int idx);
-
-void mtk_cam_no_req_register_state(struct mtk_cam_ctx *ctx,
-				   struct mtk_cam_request *req,
-				   unsigned int pipe_id);
 
 struct mtk_cam_request_stream_data*
 mtk_cam_get_req_s_data(struct mtk_cam_ctx *ctx,

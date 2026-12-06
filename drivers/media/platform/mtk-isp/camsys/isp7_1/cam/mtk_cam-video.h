@@ -184,21 +184,6 @@ mtk_cam_dev_find_fmt(struct mtk_cam_dev_node_desc *desc, u32 format);
 int mtk_cam_vidioc_querycap(struct file *file, void *fh,
 			    struct v4l2_capability *cap);
 
-int mtk_cam_vidioc_enum_input(struct file *file, void *fh,
-			      struct v4l2_input *input);
-
-int mtk_cam_vidioc_g_input(struct file *file, void *fh,
-			   unsigned int *index);
-
-int mtk_cam_vidioc_s_input(struct file *file, void *fh,
-			   unsigned int index);
-
-int mtk_cam_vidioc_g_parm(struct file *file, void *fh,
-			  struct v4l2_streamparm *a);
-
-int mtk_cam_vidioc_s_parm(struct file *file, void *fh,
-			  struct v4l2_streamparm *a);
-
 int mtk_cam_vidioc_enum_framesizes(struct file *filp, void *priv,
 				   struct v4l2_frmsizeenum *sizes);
 

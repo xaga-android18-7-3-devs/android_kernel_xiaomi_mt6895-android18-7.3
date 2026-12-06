@@ -577,13 +577,6 @@ mtk_smi_larb_bind(struct device *dev, struct device *master, void *data)
 			larb->larbid = i;
 			larb->mmu = &larb_mmu[i].mmu;
 			larb->bank = larb_mmu[i].bank;
-			/*
-			 * init-power-on may have runtime-resumed this LARB before
-			 * the IOMMU bound it. In that case resume() will not run
-			 * again, so apply the mmu/bank/ostd configuration now.
-			 */
-			if (pm_runtime_active(dev))
-				larb->larb_gen->config_port(dev);
 			if (log_level & 1 << log_config_bit)
 				dev_notice(dev,
 					"[SMI]larb%d bind ptr_mmu:%p val_mmu_32:0x%x bit32:%u\n",
@@ -2302,7 +2295,6 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 	of_property_read_u32(dev->of_node, "mediatek,common-id", &common->commid);
 	pm_runtime_enable(dev);
 	platform_set_drvdata(pdev, common);
-	dev_info(dev, "mtk-smi-common probed, commid=%d\n", common->commid);
 
 	if (of_parse_phandle(dev->of_node, "mediatek,cmdq", 0))
 		kthr = kthread_run(smi_cmdq, dev, __func__);

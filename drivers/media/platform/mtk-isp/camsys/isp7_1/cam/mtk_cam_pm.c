@@ -131,6 +131,7 @@ static void mtk_cam_larb_remove(struct platform_device *pdev)
 	pm_runtime_disable(dev);
 
 	component_del(dev, &mtk_cam_pm_component_ops);
+	return;
 }
 
 static const struct of_device_id mtk_cam_larb_match[] = {

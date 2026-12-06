@@ -198,9 +198,9 @@ static int mtk_mminfra_pd_callback(struct notifier_block *nb,
 		mminfra_clk_set(true);
 		mminfra_cg_check(true);
 		count = atomic_inc_return(&clk_ref_cnt);
-		//cmdq_util_mminfra_cmd(0); // TEST: disable mminfra init SMC
-		//cmdq_util_mminfra_cmd(3); // TEST: disable mminfra rfifo init SMC
-		//do_mminfra_bkrs(true); // TEST: disable SCMI mminfra restore
+		cmdq_util_mminfra_cmd(0);
+		cmdq_util_mminfra_cmd(3); //mminfra rfifo init
+		do_mminfra_bkrs(true);
 		test_base = ioremap(0x1e800280, 4);
 		val = readl_relaxed(test_base);
 		if (val != 0xfff) {
@@ -221,7 +221,7 @@ static int mtk_mminfra_pd_callback(struct notifier_block *nb,
 		iounmap(test_base);
 		pr_notice("%s: enable clk ref_cnt=%d\n", __func__, count);
 	} else if (flags == GENPD_NOTIFY_PRE_OFF) {
-		//do_mminfra_bkrs(false); // TEST: disable SCMI mminfra backup
+		do_mminfra_bkrs(false);
 		count = atomic_read(&clk_ref_cnt);
 		if (count != 1) {
 			pr_notice("%s: wrong clk ref_cnt=%d in PRE_OFF\n",

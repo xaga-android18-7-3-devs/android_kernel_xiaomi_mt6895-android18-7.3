@@ -3,6 +3,7 @@
 // Copyright (c) 2019 MediaTek Inc.
 
 #include <linux/fs.h>
+#include <linux/string.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_address.h>

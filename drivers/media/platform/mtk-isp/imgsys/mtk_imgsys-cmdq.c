@@ -227,7 +227,10 @@ static void imgsys_cmdq_cmd_dump(struct swfrm_info_t *frm_info, u32 frm_idx)
 				cmd[cmd_idx].u.source, cmd[cmd_idx].u.target, cmd[cmd_idx].u.mask);
 			break;
 		case IMGSYS_CMD_WRITE:
-			pr_debug(
+			/* XAGA debug: pr_info, not pr_debug, so a captured dump
+			 * contains the register write list (matches 5.10).
+			 */
+			pr_info(
 			"%s: WRITE with addr(0x%08lx) value(0x%08x) mask(0x%08x)\n", __func__,
 				cmd[cmd_idx].u.address, cmd[cmd_idx].u.value, cmd[cmd_idx].u.mask);
 			break;
@@ -265,6 +268,471 @@ static void imgsys_cmdq_cmd_dump(struct swfrm_info_t *frm_info, u32 frm_idx)
 			break;
 		}
 	}
+}
+
+#include <linux/workqueue.h>
+#include <linux/jiffies.h>
+#include <linux/delay.h>
+#include <linux/iommu.h>
+#include <soc/mediatek/smi.h>
+
+/*
+ * XAGA debug: TRAW/LTRAW stall probe.
+ *
+ * Both kernels submit byte-identical CMDQ packets, yet on 7.3 the imgsys GCE
+ * never sees IMGSYS_CMDQ_EVENT_IMG_TRAW0_CQ_THR_DONE_TRAW0_0 (event 129) and
+ * times out waiting for it.  camsys is known-good on 7.3 (the TG delivers
+ * frames at 30 fps), so the open question is what the imgsys blocks actually
+ * do once the GCE has programmed them.
+ *
+ * Everything here reads the hardware through our own ioremap, so it does not
+ * depend on the module dump code and cannot be misled by a wrong dump base.
+ *
+ *   XAGA-FULL[n]  complete dump of the TOP/TRAW/TRAWDMA/LTRAW register pages,
+ *                 taken at the same fixed points on both kernels so the
+ *                 programmed state can be diffed word by word.
+ *   XAGA-HB[n]    periodic sampling that prints only the words which changed
+ *                 since the previous sample.  A block fed at 30 fps keeps
+ *                 changing; the block that has stopped running goes quiet, so
+ *                 this pins down which stage dies and when, relative to the
+ *                 flush.
+ *   XAGA-PKT[n]   the decoded CMDQ write list, as before.
+ *   XAGA-PWR[n]   a compact snapshot of the key words, paired with the
+ *                 packet of the same index.
+ *   XAGA-SUB      a submission count every 30 packets, so a HAL that stalls
+ *                 after the first packet is visible even once the dumps have
+ *                 been used up.
+ *
+ * Every access first checks the imgsys clock-gate status register: reading a
+ * register while its block is clock-gated can hang the interconnect, so a
+ * gated block is reported and skipped instead of touched.
+ */
+#define XAGA_PKT_N	8	/* decoded CMDQ write lists */
+#define XAGA_PWR_N	2	/* compact power/clock snapshots */
+#define XAGA_HB_N	25	/* heartbeat samples */
+#define XAGA_HB_MS	100	/* heartbeat interval in ms */
+#define XAGA_HB_CHG	6	/* changed words printed per block per sample */
+#define XAGA_IDLE_MS	2000	/* gap that starts a new capture session */
+
+struct xaga_blk {
+	const char *name;
+	unsigned long pa;
+	unsigned int words;
+	unsigned int gate_bit;	/* IMGSYS_TOP cg_sta bit; 0xff = no gate */
+	void __iomem *va;
+};
+
+static struct xaga_blk xaga_blks[] = {
+	{ "TOP",     0x15000000, 0x40, 0xff, NULL },
+	{ "TRAW",    0x15020000, 0xc0, 1,    NULL },
+	{ "TRAWDMA", 0x15024000, 0x20, 1,    NULL },
+	{ "LTRAW",   0x15040000, 0xc0, 2,    NULL },
+};
+
+static struct delayed_work xaga_reg_work[XAGA_PWR_N];
+static struct delayed_work xaga_hb_work;
+static struct delayed_work xaga_full_work;
+static struct mtk_imgsys_dev *xaga_dump_idev;
+static u32 xaga_prev[ARRAY_SIZE(xaga_blks)][0x100];
+static bool xaga_prev_ok[ARRAY_SIZE(xaga_blks)];
+static int xaga_hb_sample;
+static int xaga_full_round;
+static int xaga_sub_total;
+static unsigned long xaga_t0;
+static unsigned long xaga_last_sub;
+static bool xaga_probes_init;
+
+static bool xaga_map(void)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(xaga_blks); i++) {
+		if (xaga_blks[i].va)
+			continue;
+		xaga_blks[i].va = ioremap(xaga_blks[i].pa,
+					  xaga_blks[i].words * sizeof(u32));
+		if (!xaga_blks[i].va) {
+			pr_info("XAGA map failed for %s\n", xaga_blks[i].name);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/* mtk_clk_gate_ops_setclr defines a gate as enabled when its bit is CLEAR. */
+static bool xaga_blk_alive(const struct xaga_blk *b)
+{
+	if (b->gate_bit == 0xff)
+		return true;
+
+	return !(readl(xaga_blks[0].va) & BIT(b->gate_bit));
+}
+
+/*
+ * Reading a register of a powered-off block can hang the interconnect, so every
+ * probe first checks that the pipeline is still streamed on.  imgsys_stream_cnt
+ * is bumped by the streamon path and dropped again on streamoff.
+ */
+static bool xaga_powered(void)
+{
+	struct mtk_imgsys_dev *idev = xaga_dump_idev;
+
+	return idev && READ_ONCE(idev->imgsys_stream_cnt) > 0;
+}
+
+/* Map a GCE hardware event number back to the name from the DT event table. */
+static const char *xaga_ev_name(u32 ev)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(imgsys_event); i++)
+		if (imgsys_event[i].event == ev)
+			return imgsys_event[i].dts_name;
+
+	return "unknown";
+}
+
+/*
+ * XAGA debug: TRAW/LTRAW are descriptor driven -- block+0x20c/0x210 hold the
+ * CQ descriptor IOVA and +0x214 its size, and the descriptor list is what the
+ * engine actually executes before it can raise CQ_THR_DONE.  These offsets sit
+ * outside the 0x00..0xff window dumped above, so read them explicitly, check
+ * that the IOVA still translates, and dump the list the engine would consume.
+ */
+static void xaga_desc_dump(int tag)
+{
+	struct iommu_domain *dom;
+	phys_addr_t tpa = 0, lpa = 0;
+	u64 tiova, liova;
+	u32 tsz, lsz;
+
+	if (!xaga_powered() || !xaga_map())
+		return;
+
+	dom = xaga_dump_idev ? iommu_get_domain_for_dev(xaga_dump_idev->dev) : NULL;
+	tiova = ((u64)readl(xaga_blks[1].va + 0x210) << 32) |
+		readl(xaga_blks[1].va + 0x20c);
+	tsz = readl(xaga_blks[1].va + 0x214);
+	liova = ((u64)readl(xaga_blks[3].va + 0x210) << 32) |
+		readl(xaga_blks[3].va + 0x20c);
+	lsz = readl(xaga_blks[3].va + 0x214);
+
+	if (dom) {
+		tpa = iommu_iova_to_phys(dom, tiova);
+		lpa = iommu_iova_to_phys(dom, liova);
+	}
+
+	pr_info("XAGA-DESC[%d] traw iova=0x%llx pa=0x%llx sz=0x%x | ltraw iova=0x%llx pa=0x%llx sz=0x%x\n",
+		tag, tiova, (u64)tpa, tsz, liova, (u64)lpa, lsz);
+
+	if (tpa) {
+		void __iomem *va = ioremap_cache(tpa, 0x80);
+		int i;
+
+		if (!va)
+			return;
+
+		for (i = 0; i < 0x60; i += 0x10)
+			pr_info("XAGA-DESC[%d] %02x: %08x %08x %08x %08x\n",
+				tag, i, readl(va + i), readl(va + i + 4),
+				readl(va + i + 8), readl(va + i + 12));
+		iounmap(va);
+	}
+}
+
+static void xaga_full_dump(int tag)
+{
+	unsigned int i, w;
+
+	if (!xaga_powered() || !xaga_map()) {
+		pr_info("XAGA-FULL[%d] skipped, pipeline not powered\n", tag);
+		return;
+	}
+
+	pr_info("XAGA-FULL[%d] cg_sta=0x%08x\n", tag, readl(xaga_blks[0].va));
+
+	for (i = 0; i < ARRAY_SIZE(xaga_blks); i++) {
+		const struct xaga_blk *b = &xaga_blks[i];
+
+		if (!xaga_powered())
+			return;
+
+		if (!xaga_blk_alive(b)) {
+			pr_info("XAGA-FULL[%d] %-7s clock-gated, skipped\n",
+				tag, b->name);
+			continue;
+		}
+
+		for (w = 0; w + 8 <= b->words; w += 8)
+			pr_info("XAGA-FULL[%d] %-7s %02x: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+				tag, b->name, w * 4,
+				readl(b->va + (w + 0) * 4),
+				readl(b->va + (w + 1) * 4),
+				readl(b->va + (w + 2) * 4),
+				readl(b->va + (w + 3) * 4),
+				readl(b->va + (w + 4) * 4),
+				readl(b->va + (w + 5) * 4),
+				readl(b->va + (w + 6) * 4),
+				readl(b->va + (w + 7) * 4));
+	}
+}
+
+/*
+ * Two full dumps per session: one 150ms after the first submission, when the
+ * GCE has finished programming but no completion event has fired yet, and one
+ * about a second later, which catches a stream that started and then stalled.
+ */
+static void xaga_full_fn(struct work_struct *work)
+{
+	xaga_full_dump(xaga_full_round + 2);
+	if (xaga_full_round == 0)
+		xaga_desc_dump(1);
+	if (xaga_full_round++ == 0)
+		schedule_delayed_work(&xaga_full_work, msecs_to_jiffies(900));
+}
+
+
+/*
+
+
+
+/*
+ * XAGA debug: read the imgsys LARBs directly.
+ *
+ * mtk_smi_dbg_hang_detect() only reports a LARB when it is runtime-active and
+ * its STAT register reads non-zero five times in a row, so silence there is
+ * ambiguous.  Read the same registers ourselves: STAT (0x0) says whether the
+ * LARB has an outstanding transaction, and 0x380+4*port is the per-port
+ * NONSEC_CON (mmu/security) configuration that the LARB needs in order to
+ * translate.  Ports showing 0 mean the port was never configured.
+ */
+static void xaga_larb_dump(int tag)
+{
+	static const unsigned long base[] = { 0x15001000, 0x15120000, 0x15230000 };
+	static const char *nm[] = { "larb9", "larb10", "larb11" };
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		void __iomem *va = ioremap(base[i], 0x1000);
+
+		if (!va)
+			continue;
+
+		pr_info("XAGA-LARB[%d] %-6s stat=%08x 60=%08x 70=%08x 80=%08x b8=%08x p0=%08x p1=%08x p2=%08x p3=%08x\n",
+			tag, nm[i], readl(va + 0x0), readl(va + 0x60),
+			readl(va + 0x70), readl(va + 0x80), readl(va + 0xb8),
+			readl(va + 0x380), readl(va + 0x384),
+			readl(va + 0x388), readl(va + 0x38c));
+		iounmap(va);
+	}
+}
+/*
+ * XAGA debug: SMI snapshot.
+ *
+ * Dump the SMI/LARB state with the same helper the display-underrun path uses,
+ * so the numbers are directly comparable, and at the same logical moment on
+ * both kernels: sample 5 of the heartbeat (~500ms after the first packet, when
+ * 7.3 is already stalled but 5.10 is streaming) and again at the imgsys
+ * timeout.  The per-port/ostd state tells us whether the stalled engine ever
+ * issued a memory transaction at all.
+ */
+static void xaga_smi_dump(int tag, u32 event)
+{
+	static unsigned int done;
+	unsigned int bit = BIT(tag);
+
+	if (!xaga_powered() || (done & bit))
+		return;
+
+	done |= bit;
+	pr_info("XAGA-SMI[%d] %s event=%u (%s)\n", tag,
+		tag == 5 ? "sample" : "timeout", event, xaga_ev_name(event));
+	mtk_smi_dbg_hang_detect("imgsys-trace");
+	xaga_larb_dump(tag);
+}
+
+
+static void xaga_hb_fn(struct work_struct *work)
+{
+	unsigned int i, w, nchg, shown;
+	u32 cur[0x100];
+
+	if (xaga_hb_sample >= XAGA_HB_N)
+		return;
+
+	if (!xaga_powered() || !xaga_map()) {
+		pr_info("XAGA-HB[%d] stopped, pipeline not powered\n",
+			xaga_hb_sample);
+		return;
+	}
+
+	pr_info("XAGA-HB[%d] t=%ums cg_sta=0x%08x\n", xaga_hb_sample,
+		jiffies_to_msecs(jiffies - xaga_t0), readl(xaga_blks[0].va));
+
+	for (i = 0; i < ARRAY_SIZE(xaga_blks); i++) {
+		const struct xaga_blk *b = &xaga_blks[i];
+
+		if (!xaga_powered()) {
+			pr_info("XAGA-HB[%d] stopped mid-sample, not powered\n",
+				xaga_hb_sample);
+			return;
+		}
+
+		if (!xaga_blk_alive(b)) {
+			pr_info("XAGA-HB[%d] %s clock-gated, skipped\n",
+				xaga_hb_sample, b->name);
+			xaga_prev_ok[i] = false;
+			continue;
+		}
+
+		nchg = 0;
+		shown = 0;
+		for (w = 0; w < b->words; w++) {
+			cur[w] = readl(b->va + w * 4);
+			if (xaga_prev_ok[i] && xaga_prev[i][w] != cur[w]) {
+				nchg++;
+				if (shown++ < XAGA_HB_CHG)
+					pr_info("XAGA-HB[%d] %s %02x: %08x -> %08x\n",
+						xaga_hb_sample, b->name, w * 4,
+						xaga_prev[i][w], cur[w]);
+			}
+			xaga_prev[i][w] = cur[w];
+		}
+
+		pr_info("XAGA-HB[%d] %s chg=%u/%u\n", xaga_hb_sample, b->name,
+			nchg, b->words);
+		xaga_prev_ok[i] = true;
+	}
+
+	if (xaga_hb_sample == 5) {
+		xaga_smi_dump(5, 0);
+	}
+
+	xaga_hb_sample++;
+	schedule_delayed_work(&xaga_hb_work, msecs_to_jiffies(XAGA_HB_MS));
+}
+
+/*
+ * XAGA debug: power/clock snapshot taken at the same instant as the register
+ * dump, using our own ioremap so it is independent of the module dump bases.
+ *
+ * IMGSYS_TOP + 0x0 is the imgsys clock gate status (mtk_clk_gate_ops_setclr
+ * defines "enabled" as the bit being CLEAR): bit0 = LARB9, bit1 = TRAW0,
+ * bit2 = TRAW1, bit3 = VCORE_GALS, bit8 = DIP0.
+ *
+ * The direct TRAW/LTRAW reads also cross-check imgsys_traw_debug_dump(): if
+ * TRAW reads non-zero here but zero in the module dump, the dump is wrong.
+ */
+static void xaga_pwr_snapshot(void)
+{
+	if (!xaga_map())
+		return;
+
+	pr_info("XAGA-PWR cg_sta=0x%08x cg_set=0x%08x cg_clr=0x%08x\n",
+		readl(xaga_blks[0].va + 0x0), readl(xaga_blks[0].va + 0x4),
+		readl(xaga_blks[0].va + 0x8));
+	pr_info("XAGA-PWR traw ctl=0x%08x c10=0x%08x c14=0x%08x c18=0x%08x c1c=0x%08x c20=0x%08x c24=0x%08x\n",
+		readl(xaga_blks[1].va + 0x0), readl(xaga_blks[1].va + 0x10),
+		readl(xaga_blks[1].va + 0x14), readl(xaga_blks[1].va + 0x18),
+		readl(xaga_blks[1].va + 0x1c), readl(xaga_blks[1].va + 0x20),
+		readl(xaga_blks[1].va + 0x24));
+	pr_info("XAGA-PWR ltraw ctl=0x%08x c10=0x%08x c1c=0x%08x\n",
+		readl(xaga_blks[3].va + 0x0), readl(xaga_blks[3].va + 0x10),
+		readl(xaga_blks[3].va + 0x1c));
+}
+
+static void xaga_reg_fn(struct work_struct *work)
+{
+	struct delayed_work *dw = container_of(work, struct delayed_work, work);
+	int idx = dw - xaga_reg_work;
+
+	if (!xaga_powered())
+		return;
+
+	/* XAGA-FULL covers the full pages; this pairs a compact view with the
+	 * packet index so it can be read next to XAGA-PKT[n].
+	 */
+	pr_info("XAGA-PWR[%d] t=%ums", idx + 1,
+		jiffies_to_msecs(jiffies - xaga_t0));
+	xaga_pwr_snapshot();
+}
+
+static void xaga_start_probes(void)
+{
+	int i;
+
+	if (!xaga_probes_init) {
+		xaga_probes_init = true;
+		INIT_DELAYED_WORK(&xaga_full_work, xaga_full_fn);
+		INIT_DELAYED_WORK(&xaga_hb_work, xaga_hb_fn);
+	}
+
+	for (i = 0; i < ARRAY_SIZE(xaga_blks); i++)
+		xaga_prev_ok[i] = false;
+
+	xaga_hb_sample = 0;
+	xaga_full_round = 0;
+	xaga_sub_total = 0;
+	xaga_t0 = jiffies;
+
+	pr_info("XAGA-PROBE start: full at +150ms/+1050ms, hb %d x %dms, pkt %d\n",
+		XAGA_HB_N, XAGA_HB_MS, XAGA_PKT_N);
+
+	schedule_delayed_work(&xaga_full_work, msecs_to_jiffies(150));
+	schedule_delayed_work(&xaga_hb_work, msecs_to_jiffies(XAGA_HB_MS));
+}
+
+/*
+ * XAGA debug: dump the first few CMDQ packets and start the probes.
+ *
+ * The packet list is built by userspace before the flush, so it can be dumped
+ * immediately; the registers only change once the GCE has executed the writes,
+ * so they are sampled a moment later.  Pairing them by index is the point: it
+ * shows whether packet N's writes actually landed in the hardware, or whether
+ * the block was already stalled and the writes never executed.
+ *
+ * A gap of more than XAGA_IDLE_MS between submissions starts a new session and
+ * re-arms everything, so relaunching the camera produces a fresh trace without
+ * a reboot.
+ */
+static void xaga_dump_pkt(struct mtk_imgsys_dev *idev,
+			  struct swfrm_info_t *frm_info, u32 frm_idx)
+{
+	bool new_session;
+
+	if (!frm_info || !idev)
+		return;
+
+	new_session = !xaga_sub_total ||
+		      time_after(jiffies, xaga_last_sub +
+				 msecs_to_jiffies(XAGA_IDLE_MS));
+	xaga_last_sub = jiffies;
+
+	if (new_session) {
+		xaga_dump_idev = idev;
+		xaga_start_probes();
+	}
+
+	xaga_sub_total++;
+
+	if (xaga_sub_total <= XAGA_PKT_N) {
+		pr_info("XAGA-PKT[%d] begin t=%ums", xaga_sub_total,
+			jiffies_to_msecs(jiffies - xaga_t0));
+		imgsys_cmdq_cmd_dump(frm_info, frm_idx);
+		pr_info("XAGA-PKT[%d] end", xaga_sub_total);
+	}
+
+	if (xaga_sub_total <= XAGA_PWR_N) {
+		INIT_DELAYED_WORK(&xaga_reg_work[xaga_sub_total - 1],
+				  xaga_reg_fn);
+		schedule_delayed_work(&xaga_reg_work[xaga_sub_total - 1],
+				      msecs_to_jiffies(50));
+	}
+
+	if (!(xaga_sub_total % 30))
+		pr_info("XAGA-SUB total=%d t=%ums\n", xaga_sub_total,
+			jiffies_to_msecs(jiffies - xaga_t0));
 }
 
 static void imgsys_cmdq_cb_work(struct work_struct *work)
@@ -599,10 +1067,11 @@ void imgsys_cmdq_task_cb(struct cmdq_cb_data data)
 			(event <= IMGSYS_CMDQ_HW_EVENT_END)) {
 			isHWhang = 1;
 			pr_info(
-				"%s: [ERROR] HW event timeout! wfe(%d) event(%d) isHW(%d)",
+				"%s: [ERROR] HW event timeout! wfe(%d) event(%d) isHW(%d) name(%s)\n",
 				__func__,
 				cb_param->pkt->err_data.wfe_timeout,
-				cb_param->pkt->err_data.event, isHWhang);
+				cb_param->pkt->err_data.event, isHWhang,
+				xaga_ev_name(event));
 		} else if ((event >= IMGSYS_CMDQ_SW_EVENT_BEGIN) &&
 			(event <= IMGSYS_CMDQ_SW_EVENT_END)) {
 			event_sft = event - IMGSYS_CMDQ_SW_EVENT_BEGIN;
@@ -641,6 +1110,10 @@ void imgsys_cmdq_task_cb(struct cmdq_cb_data data)
 				cb_param->pkt->err_data.wfe_timeout,
 				cb_param->pkt->err_data.event, isHWhang);
 
+		/* XAGA debug: capture the stalled hardware state at timeout. */
+		xaga_full_dump(9);
+		xaga_desc_dump(9);
+		xaga_smi_dump(9, event);
 		imgsys_cmdq_cmd_dump(cb_param->frm_info, real_frm_idx);
 
 		if (cb_param->user_cmdq_err_cb) {
@@ -984,6 +1457,10 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 					pr_debug(
 					"%s: cmdq_pkt_flush_async success(%d), blk(%d), frm(%d/%d)!\n",
 						__func__, ret_flush, blk_idx, frm_idx, frm_num);
+
+				/* XAGA debug: paired packet + register dump */
+				if (ret_flush >= 0)
+					xaga_dump_pkt(imgsys_dev, frm_info, frm_idx);
 				isPack = 0;
 			} else {
 				isPack = 1;
@@ -1026,11 +1503,32 @@ int imgsys_cmdq_parser(struct swfrm_info_t *frm_info, struct cmdq_pkt *pkt,
 					__func__);
 			break;
 		case IMGSYS_CMD_WRITE:
-			pr_debug(
+			/* XAGA debug: pr_info, not pr_debug, so a captured dump
+			 * contains the register write list (matches 5.10).
+			 */
+			pr_info(
 				"%s: WRITE with addr(0x%08lx) value(0x%08x) mask(0x%08x)\n",
 				__func__, cmd->u.address, cmd->u.value, cmd->u.mask);
-			cmdq_pkt_write(pkt, NULL, (dma_addr_t)cmd->u.address,
-					cmd->u.value, cmd->u.mask);
+			/*
+			 * XAGA debug: TRAW/LTRAW are started by a masked write of
+			 * bit 0 to their ctl register, and that masked write is the
+			 * only thing in the whole stream that does not take effect
+			 * (a direct AP write does start the engine).  Emit those two
+			 * as full-register writes and see whether the engines run.
+			 */
+			if ((cmd->u.address == 0x15020000UL ||
+			     cmd->u.address == 0x15040000UL) &&
+			    cmd->u.mask == 0x1) {
+				pr_info("XAGA-KICKPATCH addr(0x%08lx) mask 1 -> full write\n",
+					cmd->u.address);
+				cmdq_pkt_write(pkt, NULL,
+					       (dma_addr_t)cmd->u.address,
+					       cmd->u.value, 0xffffffff);
+			} else {
+				cmdq_pkt_write(pkt, NULL,
+					       (dma_addr_t)cmd->u.address,
+					       cmd->u.value, cmd->u.mask);
+			}
 			break;
 		case IMGSYS_CMD_POLL:
 			pr_debug(

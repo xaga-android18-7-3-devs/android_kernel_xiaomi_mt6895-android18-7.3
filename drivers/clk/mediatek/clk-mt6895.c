@@ -15,22 +15,9 @@
 
 #include "clk-mtk.h"
 #include "clk-mux.h"
-#include "clk-pll.h"
 #include "clk-gate.h"
 
 #include <dt-bindings/clock/mt6895-clk.h>
-
-/*
- * Downstream MT6895 uses the old MediaTek hardware-voter mux API. Mainline
- * does not provide MUX_HWV; the display/mminfra muxes work fine as normal
- * gated CLR/SET/UPD muxes for this bring-up, so discard the HWV arguments.
- */
-#define MUX_HWV(_id, _name, _parents, _mux_ofs, _mux_set_ofs, _mux_clr_ofs, \
-_hwv_sta_ofs, _hwv_set_ofs, _hwv_clr_ofs, _shift, _width, \
-_gate, _upd_ofs, _upd)\
-MUX_GATE_HWV_CLR_SET_UPD(_id, _name, _parents, _mux_ofs, _mux_set_ofs, \
-_mux_clr_ofs, _hwv_sta_ofs, _hwv_set_ofs, _hwv_clr_ofs, \
-_shift, _width, _gate, _upd_ofs, _upd)
 
 /* bringup config */
 #define MT_CCF_BRINGUP		1
@@ -2717,78 +2704,42 @@ static const struct mtk_composite top_composites[] = {
 		.pcwibits = MT6895_INTEGER_BITS,			\
 	}
 
-/*
- * MT6895's MFGPLL/MFGSCPLL use a higher VCO floor than the generic
- * MT6895_PLL_FMIN. The generic 1500MHz floor makes mtk_pll_calc_values()
- * pick postdiv=2 for 852MHz (VCO=1704MHz), which does not lock. With the
- * downstream 750MHz-950MHz/posdiv4 range we need postdiv=4 (VCO=3408MHz),
- * so use a 2000MHz floor for the two GPU PLLs.
- */
-#define MT6895_MFG_PLL_FMIN	(2000UL * MHZ)
-
-#define PLL_MFG(_id, _name, _reg, _en_reg, _en_mask, _pll_en_bit,	\
+#define PLL_HV(_id, _name, _reg, _en_reg, _div_en_msk, _pll_en_bit,	\
 			_pwr_reg, _flags, _rst_bar_mask,		\
 			_pd_reg, _pd_shift, _tuner_reg,			\
 			_tuner_en_reg, _tuner_en_bit,			\
-			_pcw_reg, _pcw_shift, _pcwbits) {		\
+			_pcw_reg, _pcw_shift, _pcwbits,	\
+			_hwv_set_ofs, _hwv_clr_ofs, _hwv_sta_ofs,	\
+			_hwv_done_ofs, _hwv_set_sta_ofs, _hwv_clr_sta_ofs,	\
+			_hwv_shift) {		\
 		.id = _id,						\
 		.name = _name,						\
 		.reg = _reg,						\
 		.en_reg = _en_reg,					\
-		.en_mask = _en_mask,					\
+		.en_mask = _div_en_msk,					\
 		.pll_en_bit = _pll_en_bit,				\
 		.pwr_reg = _pwr_reg,					\
-		.flags = (_flags | PLL_CFLAGS),				\
-		.rst_bar_mask = _rst_bar_mask,				\
+		.flags = (_flags | PLL_CFLAGS | CLK_USE_HW_VOTER | HWV_CHK_FULL_STA),	\
+		.rst_bar_mask = _rst_bar_mask,			\
 		.fmax = MT6895_PLL_FMAX,				\
-		.fmin = MT6895_MFG_PLL_FMIN,				\
+		.fmin = MT6895_PLL_FMIN,					\
 		.pd_reg = _pd_reg,					\
 		.pd_shift = _pd_shift,					\
 		.tuner_reg = _tuner_reg,				\
-		.tuner_en_reg = _tuner_en_reg,			\
+		.tuner_en_reg = _tuner_en_reg,				\
 		.tuner_en_bit = _tuner_en_bit,				\
 		.pcw_reg = _pcw_reg,					\
 		.pcw_shift = _pcw_shift,				\
 		.pcwbits = _pcwbits,					\
 		.pcwibits = MT6895_INTEGER_BITS,			\
+		.hwv_set_ofs = _hwv_set_ofs,	\
+		.hwv_clr_ofs = _hwv_clr_ofs,	\
+		.hwv_sta_ofs = _hwv_sta_ofs,	\
+		.hwv_done_ofs = _hwv_done_ofs,	\
+		.hwv_set_sta_ofs = _hwv_set_sta_ofs,	\
+		.hwv_clr_sta_ofs = _hwv_clr_sta_ofs,	\
+		.hwv_shift = _hwv_shift,	\
 	}
-
-#define PLL_HV(_id, _name, _reg, _en_reg, _div_en_msk, _pll_en_bit,\
-_pwr_reg, _flags, _rst_bar_mask,\
-_pd_reg, _pd_shift, _tuner_reg,\
-_tuner_en_reg, _tuner_en_bit,\
-_pcw_reg, _pcw_shift, _pcwbits,\
-_hwv_set_ofs, _hwv_clr_ofs, _hwv_sta_ofs,\
-_hwv_done_ofs, _hwv_set_sta_ofs, _hwv_clr_sta_ofs,\
-_hwv_shift) {\
-.id = _id,\
-.name = _name,\
-.reg = _reg,\
-.en_reg = _en_reg,\
-.en_mask = _div_en_msk,\
-.pll_en_bit = _pll_en_bit,\
-.pwr_reg = _pwr_reg,\
-.flags = (_flags | PLL_CFLAGS | CLK_USE_HW_VOTER | HWV_CHK_FULL_STA),\
-.rst_bar_mask = _rst_bar_mask,\
-.fmax = MT6895_PLL_FMAX,\
-.fmin = MT6895_PLL_FMIN,\
-.pd_reg = _pd_reg,\
-.pd_shift = _pd_shift,\
-.tuner_reg = _tuner_reg,\
-.tuner_en_reg = _tuner_en_reg,\
-.tuner_en_bit = _tuner_en_bit,\
-.pcw_reg = _pcw_reg,\
-.pcw_shift = _pcw_shift,\
-.pcwbits = _pcwbits,\
-.pcwibits = MT6895_INTEGER_BITS,\
-.hwv_set_ofs = _hwv_set_ofs,\
-.hwv_clr_ofs = _hwv_clr_ofs,\
-.hwv_sta_ofs = _hwv_sta_ofs,\
-.hwv_done_ofs = _hwv_done_ofs,\
-.hwv_set_sta_ofs = _hwv_set_sta_ofs,\
-.hwv_clr_sta_ofs = _hwv_clr_sta_ofs,\
-.hwv_shift = _hwv_shift,\
-}
 
 static const struct mtk_pll_data apmixed_plls[] = {
 	PLL(CLK_APMIXED_ARMPLL_LL, "armpll_ll", ARMPLL_LL_CON0/*base*/,
@@ -2886,7 +2837,7 @@ static const struct mtk_pll_data apmixed_plls[] = {
 };
 
 static const struct mtk_pll_data mfg_ao_plls[] = {
-	PLL_MFG(CLK_MFG_AO_MFGPLL, "mfg_ao_mfgpll", MFGPLL_CON0/*base*/,
+	PLL(CLK_MFG_AO_MFGPLL, "mfg_ao_mfgpll", MFGPLL_CON0/*base*/,
 		MFGPLL_CON0, 0, 0/*en*/,
 		MFGPLL_CON3/*pwr*/, 0, BIT(0)/*rstb*/,
 		MFGPLL_CON1, 24/*pd*/,
@@ -2895,7 +2846,7 @@ static const struct mtk_pll_data mfg_ao_plls[] = {
 };
 
 static const struct mtk_pll_data mfgsc_ao_plls[] = {
-	PLL_MFG(CLK_MFGSC_AO_MFGSCPLL, "mfgsc_ao_mfgscpll", MFGSCPLL_CON0/*base*/,
+	PLL(CLK_MFGSC_AO_MFGSCPLL, "mfgsc_ao_mfgscpll", MFGSCPLL_CON0/*base*/,
 		MFGSCPLL_CON0, 0, 0/*en*/,
 		MFGSCPLL_CON3/*pwr*/, 0, BIT(0)/*rstb*/,
 		MFGSCPLL_CON1, 24/*pd*/,
@@ -2904,58 +2855,51 @@ static const struct mtk_pll_data mfgsc_ao_plls[] = {
 };
 
 static int clk_mt6895_pll_registration(enum subsys_id id,
-const struct mtk_pll_data *plls,
-struct platform_device *pdev,
-int num_plls)
+		const struct mtk_pll_data *plls,
+		struct platform_device *pdev,
+		int num_plls)
 {
-struct clk_hw_onecell_data *clk_data;
-int r;
-struct device_node *node = pdev->dev.of_node;
+	struct clk_onecell_data *clk_data;
+	int r;
+	struct device_node *node = pdev->dev.of_node;
 
-void __iomem *base;
-struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-
-#if MT_CCF_BRINGUP
-pr_notice("%s init begin\n", __func__);
-#endif
-
-if (id < 0 || id >= PLL_SYS_NUM) {
-pr_notice("%s init invalid id(%d)\n", __func__, id);
-return 0;
-}
-
-base = devm_ioremap_resource(&pdev->dev, res);
-if (IS_ERR(base)) {
-pr_err("%s(): ioremap failed\n", __func__);
-return PTR_ERR(base);
-}
-
-clk_data = mtk_alloc_clk_data(num_plls);
-if (!clk_data)
-return -ENOMEM;
-
-r = mtk_clk_register_plls(&pdev->dev, plls, num_plls, clk_data);
-if (r)
-goto err_free_clk_data;
-
-r = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
-if (r)
-goto err_unregister_plls;
-
-plls_data[id] = plls;
-plls_base[id] = base;
+	void __iomem *base;
+	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 
 #if MT_CCF_BRINGUP
-pr_notice("%s init end\n", __func__);
+	pr_notice("%s init begin\n", __func__);
 #endif
 
-return 0;
+	if (id < 0 || id >= PLL_SYS_NUM) {
+		pr_notice("%s init invalid id(%d)\n", __func__, id);
+		return 0;
+	}
 
-err_unregister_plls:
-mtk_clk_unregister_plls(plls, num_plls, clk_data);
-err_free_clk_data:
-mtk_free_clk_data(clk_data);
-return r;
+	base = devm_ioremap_resource(&pdev->dev, res);
+	if (IS_ERR(base)) {
+		pr_err("%s(): ioremap failed\n", __func__);
+		return PTR_ERR(base);
+	}
+
+	clk_data = mtk_alloc_clk_data(num_plls);
+
+	mtk_clk_register_plls(node, plls, num_plls,
+			clk_data);
+
+	r = of_clk_add_provider(node, of_clk_src_onecell_get, clk_data);
+
+	if (r)
+		pr_err("%s(): could not register clock provider: %d\n",
+			__func__, r);
+
+	plls_data[id] = plls;
+	plls_base[id] = base;
+
+#if MT_CCF_BRINGUP
+	pr_notice("%s init end\n", __func__);
+#endif
+
+	return r;
 }
 
 static int clk_mt6895_apmixed_probe(struct platform_device *pdev)
@@ -2978,7 +2922,7 @@ static int clk_mt6895_mfgsc_ao_probe(struct platform_device *pdev)
 
 static int clk_mt6895_top_probe(struct platform_device *pdev)
 {
-	struct clk_hw_onecell_data *clk_data;
+	struct clk_onecell_data *clk_data;
 	int r;
 	struct device_node *node = pdev->dev.of_node;
 
@@ -3000,13 +2944,13 @@ static int clk_mt6895_top_probe(struct platform_device *pdev)
 	mtk_clk_register_factors(top_divs, ARRAY_SIZE(top_divs),
 			clk_data);
 
-	mtk_clk_register_muxes(&pdev->dev, top_muxes, ARRAY_SIZE(top_muxes), node,
+	mtk_clk_register_muxes(top_muxes, ARRAY_SIZE(top_muxes), node,
 			&mt6895_clk_lock, clk_data);
 
-	mtk_clk_register_composites(&pdev->dev, top_composites, ARRAY_SIZE(top_composites),
+	mtk_clk_register_composites(top_composites, ARRAY_SIZE(top_composites),
 			base, &mt6895_clk_lock, clk_data);
 
-	r = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
+	r = of_clk_add_provider(node, of_clk_src_onecell_get, clk_data);
 
 	if (r)
 		pr_err("%s(): could not register clock provider: %d\n",
@@ -3021,7 +2965,7 @@ static int clk_mt6895_top_probe(struct platform_device *pdev)
 
 static int clk_mt6895_vlp_ck_probe(struct platform_device *pdev)
 {
-	struct clk_hw_onecell_data *clk_data;
+	struct clk_onecell_data *clk_data;
 	int r;
 	struct device_node *node = pdev->dev.of_node;
 
@@ -3043,10 +2987,10 @@ static int clk_mt6895_vlp_ck_probe(struct platform_device *pdev)
 	mtk_clk_register_factors(vlp_ck_divs, ARRAY_SIZE(vlp_ck_divs),
 			clk_data);
 
-	mtk_clk_register_muxes(&pdev->dev, vlp_ck_muxes, ARRAY_SIZE(vlp_ck_muxes), node,
+	mtk_clk_register_muxes(vlp_ck_muxes, ARRAY_SIZE(vlp_ck_muxes), node,
 			&mt6895_clk_lock, clk_data);
 
-	r = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
+	r = of_clk_add_provider(node, of_clk_src_onecell_get, clk_data);
 
 	if (r)
 		pr_err("%s(): could not register clock provider: %d\n",
@@ -3089,13 +3033,14 @@ static void pll_force_off_internal(const struct mtk_pll_data *plls,
 	}
 }
 
-static void __maybe_unused mt6895_pll_force_off(void)
+void mt6895_pll_force_off(void)
 {
 	int i;
 
 	for (i = 0; i < PLL_SYS_NUM; i++)
 		pll_force_off_internal(plls_data[i], plls_base[i]);
 }
+EXPORT_SYMBOL(mt6895_pll_force_off);
 
 static const struct of_device_id of_match_clk_mt6895[] = {
 	{

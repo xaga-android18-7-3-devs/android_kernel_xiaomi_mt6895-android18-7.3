@@ -12,8 +12,6 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/vmalloc.h>
-#include <linux/mfd/syscon.h>
-#include <linux/regmap.h>
 
 #include <media/v4l2-device.h>
 #include <media/v4l2-event.h>
@@ -243,7 +241,26 @@ static int mtk_mraw_sd_s_stream(struct v4l2_subdev *sd, int enable)
 	return 0;
 }
 
+static int mtk_mraw_init_cfg(struct v4l2_subdev *sd,
+		struct v4l2_subdev_state *cfg)
+{
+	struct v4l2_mbus_framefmt *mf;
+	unsigned int i;
+	struct mtk_mraw_pipeline *pipe =
+		container_of(sd, struct mtk_mraw_pipeline, subdev);
+	struct mtk_mraw *mraw = pipe->mraw;
 
+	for (i = 0; i < sd->entity.num_pads; i++) {
+		mf = v4l2_subdev_state_get_format(cfg, i);
+		*mf = mraw_mfmt_default;
+		pipe->cfg[i].mbus_fmt = mraw_mfmt_default;
+
+		dev_dbg(mraw->cam_dev, "%s init pad:%d format:0x%x\n",
+			sd->name, i, mf->code);
+	}
+
+	return 0;
+}
 
 static int mtk_mraw_try_fmt(struct v4l2_subdev *sd,
 			  struct v4l2_subdev_format *fmt)
@@ -471,8 +488,12 @@ static const struct v4l2_subdev_video_ops mtk_mraw_subdev_video_ops = {
 
 static const struct v4l2_subdev_pad_ops mtk_mraw_subdev_pad_ops = {
 	.link_validate = mtk_cam_mraw_link_validate,
-		.set_fmt = mtk_mraw_set_fmt,
+	.set_fmt = mtk_mraw_set_fmt,
 	.get_fmt = mtk_mraw_get_fmt,
+};
+
+static const struct v4l2_subdev_internal_ops mtk_mraw_subdev_internal_ops = {
+	.init_state = mtk_mraw_init_cfg,
 };
 
 static const struct v4l2_subdev_ops mtk_mraw_subdev_ops = {
@@ -546,17 +567,11 @@ mtk_cam_dev_node_desc mraw_output_queues[] = {
 		.buf_type = V4L2_BUF_TYPE_META_OUTPUT,
 		.link_flags = MEDIA_LNK_FL_ENABLED |  MEDIA_LNK_FL_IMMUTABLE,
 		.image = false,
-		/*
-		 * XAGA: force the non-smem path.  CONFIG_MTK_SCP is enabled (for the
-		 * CCD remoteproc) but this port has no real SCP/CCD firmware backing
-		 * the ISP meta queues, so .smem_alloc must stay off.  The smem path
-		 * maps through cam->dev (camisp@1a000000) which has no IOMMU and
-		 * therefore rejects the page-backed dma-bufs the HAL allocates
-		 * (-EFAULT "contiguous chunk is too small" from
-		 * mtk_cam_vb2_map_dmabuf).  The normal path maps through an
-		 * IOMMU-mapped camera device instead.
-		 */
+#ifdef CONFIG_MTK_SCP
+		.smem_alloc = true,
+#else
 		.smem_alloc = false,
+#endif
 		.dma_port = MTKCAM_IPI_MRAW_META_STATS_CFG,
 		.fmts = meta_fmts,
 		.default_fmt_idx = 0,
@@ -1310,129 +1325,23 @@ static int push_msgfifo(struct mtk_mraw_device *dev,
 	return 0;
 }
 
-/*
- * XAGA: the RAW path tolerates the SW_CTL poll timeout when the DMA is idle
- * and still performs the follow-up hardware reset.  The MRAW path instead
- * bails out and leaves SW_CTL asserted, holding the whole MRAW block in
- * software reset: MOD_EN can then never be programmed by the CQ and the pipe
- * never raises a CQ-done interrupt (SPI 497 count stays 0).
- *
- *   p_mraw_tol = 0 : vendor behaviour (goto RESET_FAILURE)
- *   p_mraw_tol = 1 : mirror the RAW path, always run the hw reset
- *
- * Default 1: measured on xaga, the vendor behaviour leaves SW_CTL asserted and
- * the whole MRAW pipe then never starts (SPI 497 stays at 0, no CQ-done, so the
- * camera HAL's channel-6 meta buffers are never returned).
- */
-int p_mraw_tol = 1;
-module_param(p_mraw_tol, int, 0644);
-
-/*
- * XAGA: force the per-MRAW module clock gate open in hardware.
- *
- * clk_summary can report cam_mr_mraw0 with enable_count=1 while its
- * hardware-enable bit reads 0: the CCF believes the gate is open, so
- * clk_prepare_enable() is a no-op, and the entire MRAW register block then
- * reads as zero -- mraw_reset() never gets its SW_CTL ack and MOD_EN writes
- * are lost (the COLD/DEAD state).  Re-assert the gate directly through the
- * camsys_mraw clock-controller syscon: clr register 0x8, shifts 3..6 for
- * MRAW0..3.
- */
-static void mtk_mraw_assert_module_gate(struct mtk_mraw_device *dev)
-{
-	static struct regmap *mraw_clk;
-	unsigned int sta_before = 0, sta_after = 0;
-	int ret;
-
-	if (!mraw_clk) {
-		mraw_clk = syscon_regmap_lookup_by_compatible(
-					"mediatek,mt6895-camsys_mraw");
-		if (IS_ERR(mraw_clk)) {
-			mraw_clk = NULL;
-			pr_info("XAGA-MRAWGATE: camsys_mraw syscon not found\n");
-			return;
-		}
-	}
-
-	regmap_read(mraw_clk, 0x0, &sta_before);
-	ret = regmap_write(mraw_clk, 0x8, BIT(0) | BIT(3 + dev->id));
-	regmap_read(mraw_clk, 0x0, &sta_after);
-
-	dev_info(dev->dev,
-		 "XAGA-MRAWGATE id=%u sta_before=0x%x write=%d sta_after=0x%x\n",
-		 dev->id, sta_before, ret, sta_after);
-}
-
 void mraw_reset(struct mtk_mraw_device *dev)
 {
 	int sw_ctl;
 	int ret;
-	int attempt;
 
 	dev_dbg(dev->dev, "%s\n", __func__);
 
-	/*
-	 * XAGA: capture the block state BEFORE the reset.  The DEAD state is
-	 * "the MRAW never sets SW_CTL bit 1".  If MOD_EN/CQ_EN were never set
-	 * (i.e. the block was never enabled), that would explain a cold block
-	 * refusing to ack -- and would fit the observed clustering (once a
-	 * session has enabled it, later resumes ack fine).
-	 */
-	dev_info(dev->dev,
-		 "XAGA-MRAWRST before SW_CTL=0x%x MOD_EN=0x%x CQ_EN=0x%x\n",
-		 readl(dev->base + REG_MRAW_CTL_SW_CTL),
-		 readl(dev->base + REG_MRAW_CTL_MOD_EN),
-		 readl(dev->base + REG_MRAW_CQ_EN));
+	writel(0, dev->base + REG_MRAW_CTL_SW_CTL);
+	writel(1, dev->base + REG_MRAW_CTL_SW_CTL);
+	wmb(); /* make sure committed */
 
-	/*
-	 * XAGA: a COLD MRAW block never acks the reset -- break the deadlock.
-	 *
-	 * Measured (#724 logging):
-	 *   LIVE : MOD_EN=0x6883  CQ_EN=0x100004  SW_CTL=0x2  ret=0
-	 *   DEAD : MOD_EN=0x0     CQ_EN=0x0       SW_CTL=0x0  ret=-110 (ETIMEDOUT)
-	 * The block is enabled by the composed CQ, so on a cold resume MOD_EN is
-	 * still 0, the reset cannot be acked, the driver's CQ_EN writes are then
-	 * lost, and the block stays dead -- a deadlock (93c).  LIVE runs are just
-	 * the ones where a PREVIOUS session had already enabled it, which is the
-	 * observed clustering.  Enable it here so the first reset can be acked.
-	 * The value is the measured LIVE value, not an invented one.
-	 */
-	if (!readl(dev->base + REG_MRAW_CTL_MOD_EN)) {
-		writel(0x6883, dev->base + REG_MRAW_CTL_MOD_EN);
-		wmb(); /* make sure committed */
-		dev_info(dev->dev,
-			 "XAGA-MRAWRST cold block: wrote MOD_EN=0x6883\n");
-	}
-
-	/*
-	 * XAGA: RETRY the reset until the MRAW acknowledges it.
-	 *
-	 * The poll below waits for the MRAW to ack by setting SW_CTL bit 1.
-	 * The old code (p_mraw_tol=1) carried on to the hw reset even when that
-	 * ack never arrived, leaving the block unusable: CQ_EN writes were lost
-	 * (read back 0), the CQ never ran and the pipe raised no interrupts --
-	 * the DEAD state.  Measured: LIVE runs have SW_CTL=0x2 / CQ_EN=0x100004;
-	 * DEAD runs have SW_CTL=0x0 / CQ_EN=0x0.  Retrying gives the block
-	 * another chance to ack, matching the observed LIVE clustering.
-	 */
-	for (attempt = 0; attempt < 5; attempt++) {
-		writel(0, dev->base + REG_MRAW_CTL_SW_CTL);
-		writel(1, dev->base + REG_MRAW_CTL_SW_CTL);
-		wmb(); /* make sure committed */
-
-		ret = readx_poll_timeout(readl,
-					 dev->base + REG_MRAW_CTL_SW_CTL,
-					 sw_ctl, sw_ctl & 0x2,
-					 1 /* delay, us */,
-					 100000 /* timeout, us */);
-		if (!ret)
-			break;
-
-		dev_info(dev->dev, "%s: timeout (attempt %d)\n",
-			 __func__, attempt + 1);
-	}
+	ret = readx_poll_timeout(readl, dev->base + REG_MRAW_CTL_SW_CTL, sw_ctl,
+				 sw_ctl & 0x2,
+				 1 /* delay, us */,
+				 100000 /* timeout, us */);
 	if (ret < 0) {
-		dev_info(dev->dev, "%s: reset ACK never arrived\n", __func__);
+		dev_info(dev->dev, "%s: timeout\n", __func__);
 
 		dev_info(dev->dev,
 			 "tg_sen_mode: 0x%x, ctl_en: 0x%x, ctl_sw_ctl:0x%x, frame_no:0x%x\n",
@@ -1444,8 +1353,7 @@ void mraw_reset(struct mtk_mraw_device *dev)
 
 		mtk_smi_dbg_hang_detect("camsys-mraw");
 
-		if (!p_mraw_tol)
-			goto RESET_FAILURE;
+		goto RESET_FAILURE;
 	}
 
 	// do hw rst
@@ -1454,11 +1362,6 @@ void mraw_reset(struct mtk_mraw_device *dev)
 	wmb(); /* make sure committed */
 
 RESET_FAILURE:
-	dev_info(dev->dev,
-		 "XAGA-MRAWRST after SW_CTL=0x%x MOD_EN=0x%x CQ_EN=0x%x ret=%d\n",
-		 readl(dev->base + REG_MRAW_CTL_SW_CTL),
-		 readl(dev->base + REG_MRAW_CTL_MOD_EN),
-		 readl(dev->base + REG_MRAW_CQ_EN), ret);
 	return;
 }
 
@@ -1472,8 +1375,6 @@ mtk_cam_dev_get_mraw_pipeline(struct mtk_cam_device *cam,
 		return &cam->mraw.pipelines[pipe_id - MTKCAM_SUBDEV_MRAW_0];
 }
 
-
-static void mtk_mraw_assert_cam_con(void);
 
 int mtk_cam_mraw_pipeline_config(
 	struct mtk_cam_ctx *ctx, unsigned int idx)
@@ -1496,19 +1397,6 @@ int mtk_cam_mraw_pipeline_config(
 			ctx->stream_id);
 		return ret;
 	}
-
-	/*
-	 * XAGA: open the cam_main MRAW bus gate (cam_m_cam_mraw_con) BEFORE the
-	 * first runtime resume of this stream.  When it is left gated the whole
-	 * camsys_mraw register block reads as zero -- the COLD/DEAD state where
-	 * mraw_reset()'s SW_CTL poll never acks and the MOD_EN write is lost --
-	 * because mraw_reset() runs from the pm_runtime_get_sync() below and the
-	 * module clock-gate writes cannot land while the block is inaccessible.
-	 * stream_on() does open the gate too, but only after the reset has
-	 * already failed, which is why later ("warm") sessions work and the
-	 * first one after boot does not.
-	 */
-	mtk_mraw_assert_cam_con();
 
 	for (i = 0; i < ARRAY_SIZE(mraw->devs); i++)
 		if (mraw_pipe->enabled_mraw & 1<<i)
@@ -1795,19 +1683,6 @@ int mtk_cam_mraw_cq_config(struct mtk_mraw_device *dev)
 
 	dev->sof_count = 0;
 
-	/*
-	 * XAGA: DEAD-vs-LIVE discriminator.  If SW_CTL still holds the MRAW in
-	 * software reset then CQ_EN writes are lost, REG_CQ_EN reads back 0, the
-	 * CQ never runs and the pipe raises no interrupts -- exactly the DEAD
-	 * signature.  Log it so a DEAD run can be compared with a LIVE one.
-	 */
-	dev_info(dev->dev,
-		 "XAGA-MRAWCFG MOD_EN=0x%x SW_CTL=0x%x CQ_EN=0x%x CQ_THR0=0x%x\n",
-		 readl_relaxed(dev->base + REG_MRAW_CTL_MOD_EN),
-		 readl_relaxed(dev->base + REG_MRAW_CTL_SW_CTL),
-		 readl_relaxed(dev->base + REG_MRAW_CQ_EN),
-		 readl_relaxed(dev->base + REG_MRAW_CQ_THR0_CTL));
-
 	dev_info(dev->dev, "%s - REG_CQ_EN:0x%x ,REG_CQ_THR0_CTL:0x%8x\n",
 		__func__,
 			readl_relaxed(dev->base + REG_MRAW_CQ_EN),
@@ -2024,40 +1899,6 @@ int mtk_cam_mraw_dev_config(
 	return 0;
 }
 
-#define XAGA_CAM_MAIN_CON_CLR_OFS	0x8
-#define XAGA_CAM_MAIN_CAM_MRAW_CON_BIT	BIT(6)
-
-/*
- * XAGA: open the MRAW con gate (a clock gate in the cam_main syscon).
- *
- * This was previously called from mtk_mraw_runtime_resume(), i.e. on EVERY
- * runtime resume, which caused the silent hard hang (see 59/65).  Removing the
- * call entirely fixed the hang but left the gate CLOSED, so the MRAW block was
- * unclocked: REG_CQ_EN / REG_MRAW_CQ_THR0_CTL read 0, register writes were
- * lost, the CQ never ran and mraw1 raised no interrupts at all (see 76).
- * Opening it ONCE PER STREAM keeps the MRAW alive without putting a syscon
- * write on the resume path.
- */
-static void mtk_mraw_assert_cam_con(void)
-{
-	static struct regmap *cam_main_clk;
-	int ret;
-
-	if (!cam_main_clk) {
-		cam_main_clk = syscon_regmap_lookup_by_compatible(
-					"mediatek,mt6895-cam_main_r1a");
-		if (IS_ERR(cam_main_clk)) {
-			cam_main_clk = NULL;
-			return;
-		}
-	}
-
-	ret = regmap_write(cam_main_clk, XAGA_CAM_MAIN_CON_CLR_OFS,
-			   XAGA_CAM_MAIN_CAM_MRAW_CON_BIT);
-	if (ret)
-		pr_info("XAGA-MRAW: cannot open cam_mraw con gate: %d\n", ret);
-}
-
 int mtk_cam_mraw_dev_stream_on(
 	struct mtk_cam_ctx *ctx,
 	unsigned int idx,
@@ -2085,8 +1926,6 @@ int mtk_cam_mraw_dev_stream_on(
 		}
 
 	if (streaming) {
-		mtk_mraw_assert_cam_con();
-
 		mraw_dev->fbc_iszero_cnt = 0;
 		mraw_dev->wcnt_no_dup_cnt = 0;
 		mraw_dev->last_wcnt = 0;
@@ -2154,6 +1993,7 @@ static int  mtk_mraw_pipeline_register(
 
 	/* Initialize subdev */
 	v4l2_subdev_init(sd, &mtk_mraw_subdev_ops);
+	sd->internal_ops = &mtk_mraw_subdev_internal_ops;
 	sd->entity.function = MEDIA_ENT_F_PROC_VIDEO_PIXEL_FORMATTER;
 	sd->entity.ops = &mtk_mraw_media_entity_ops;
 	sd->flags = V4L2_SUBDEV_FL_HAS_DEVNODE | V4L2_SUBDEV_FL_HAS_EVENTS;
@@ -2552,56 +2392,6 @@ static irqreturn_t mtk_irq_mraw(int irq, void *data)
 	irq_status4	= readl_relaxed(mraw_dev->base + REG_MRAW_CTL_INT4_STATUS);
 	irq_status5 = readl_relaxed(mraw_dev->base + REG_MRAW_CTL_INT5_STATUS);
 	irq_status6	= readl_relaxed(mraw_dev->base + REG_MRAW_CTL_INT6_STATUS);
-
-	/*
-	 * XAGA: clear the latched status bits (write-1-to-clear).
-	 *
-	 * Without this the MRAW's SOF bit stays asserted after the handler
-	 * returns, the level-triggered GIC line re-enters immediately and the
-	 * MRAW interrupts at the handler round-trip rate:
-	 *
-	 *   mraw1 +2,586,000 in 8 s   (~323k IRQ/s, SOF every ~33 us)
-	 *   every one logs "irq_type 2, req:1/1" - the frame counter never
-	 *   advances, so these are re-fires, not real frames
-	 *   logd 88% CPU, camerahalserver 84% CPU, load 3.7
-	 *
-	 * which is what saturates the box, bursts the display underflows and
-	 * trips mtk_ctx_watchdog.  On a read-clear register this write is a
-	 * no-op, so it is safe either way.
-	 */
-	/*
-	 * XAGA: clear ONLY the latched SOF bit.
-	 *
-	 * The original blanket clear of all six status registers also cleared
-	 * MRAWCTL_CQ_THR0_DONE_ST, which lives in INT6_STATUS and is the bit the
-	 * handler turns into CAMSYS_IRQ_SETTING_DONE (see the irq_status6 test
-	 * further down).  Clearing it out from under the frame handshake dropped
-	 * the MRAW's CQ-done: measured SETTING_DONE counts fell from 38 (#706)
-	 * to 1 (#707), [1st-CQD] then reports "all done:0", the raw TG never
-	 * starts (VF off, 0 raw SOFs) and the camera delivers zero frames.
-	 *
-	 * Only the SOF bit actually needs clearing - that is the one that storms
-	 * (323k IRQ/s, SOF every ~33us).  Leave INT2..INT6 to the driver's own
-	 * handling.
-	 */
-	writel_relaxed(irq_status & MRAWCTL_SOF_INT_ST,
-		       mraw_dev->base + REG_MRAW_CTL_INT_STATUS);
-
-	/*
-	 * XAGA: MRAW reference for the no-frame investigation.  The MRAW DOES
-	 * raise SOF while the RAW does not, so log the same one-shot set as
-	 * XAGA-RAWEN and diff the two.
-	 */
-	{
-		u32 en = readl_relaxed(mraw_dev->base + REG_MRAW_CTL_INT_EN);
-
-		dev_info_ratelimited(dev,
-			 "XAGA-MRAWEN INT_EN=0x%x INT_STAT=0x%x SOF_ST=%d TG_SEN=0x%x\n",
-			 en, irq_status,
-			 !!(irq_status & MRAWCTL_SOF_INT_ST),
-			 readl_relaxed(mraw_dev->base + REG_MRAW_TG_SEN_MODE));
-	}
-
 	dequeued_imgo_seq_no =
 		readl_relaxed(mraw_dev->base + REG_MRAW_FRAME_SEQ_NUM);
 	dequeued_imgo_seq_no_inner =
@@ -3043,23 +2833,9 @@ static void mtk_mraw_remove(struct platform_device *pdev)
 	pm_runtime_disable(dev);
 
 	component_del(dev, &mtk_mraw_component_ops);
+	return;
 }
 
-/*
- * XAGA mainline: CLK_CAM_MAIN_CAM_MRAW_CON is the MRAW subsystem's "con"
- * (bus) clock living in the CAM_MAIN clock controller.  Its only CCF
- * consumer is scpsys, which enables it on CAM_MRAW power-on.  The gate can
- * nevertheless end up closed in hardware while the common clock framework
- * still holds an enable reference on it, and once that happens the whole
- * MRAW register block (modules *and* their clock-gate controller) reads as
- * zero: mraw_reset() polls REG_MRAW_CTL_SW_CTL forever, no MRAW session can
- * be configured and streaming never starts.
- *
- * CAMSYS MRAW is the only user of that gate, so simply re-assert it out of
- * the CAM_MAIN clock controller whenever the MRAW device is resumed.  The
- * clear register (0x8) of the CAM_MAIN gate block banks the
- * cam_m_cam_mraw_con gate at bit 6.
- */
 static int mtk_mraw_runtime_suspend(struct device *dev)
 {
 	struct mtk_mraw_device *mraw_dev = dev_get_drvdata(dev);
@@ -3099,22 +2875,6 @@ static int mtk_mraw_runtime_resume(struct device *dev)
 			return ret;
 		}
 	}
-	/*
-	 * XAGA: REVERTED the gate-before-reset change (#722) -- measured no
-	 * improvement (live 3->1, dead 3->5 over 10 cycles), so the cam_main
-	 * gate is not what stops the block acking.
-	 *
-	 * Instead, log the clock state: in DEAD runs the MRAW never ACKs its
-	 * reset (5/5 retries time out).  If a clock failed to enable, or is
-	 * running at 0 Hz, the block cannot ack -- and this is the last
-	 * unobserved candidate for the DEAD state.
-	 */
-	for (i = 0; i < mraw_dev->num_clks; i++)
-		dev_info(dev, "XAGA-MRAWCLK clk[%d] rate=%lu\n",
-			 i, clk_get_rate(mraw_dev->clks[i]));
-
-	mtk_mraw_assert_module_gate(mraw_dev);
-
 	mraw_reset(mraw_dev);
 
 	return 0;

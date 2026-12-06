@@ -16,8 +16,8 @@
 
 #define SV_IMG_MAX_WIDTH		8192
 #define SV_IMG_MAX_HEIGHT		6144
-#define SV_IMG_MIN_WIDTH		80
-#define SV_IMG_MIN_HEIGHT		60
+#define SV_IMG_MIN_WIDTH		0
+#define SV_IMG_MIN_HEIGHT		0
 
 /* camsv hardware capability definition: */
 /* [15:0]: hardware scenario             */
@@ -288,12 +288,10 @@ int mtk_cam_sv_dmao_disable(struct mtk_camsv_device *dev);
 int mtk_cam_sv_fbc_disable(struct mtk_camsv_device *dev);
 int mtk_cam_sv_vf_on(struct mtk_camsv_device *dev, unsigned int is_on);
 int mtk_cam_sv_is_vf_on(struct mtk_camsv_device *dev);
-void mtk_cam_sv_dump_state(struct mtk_camsv_device *sv_dev, const char *tag);
 int mtk_cam_sv_enquehwbuf(struct mtk_camsv_device *dev,
 	dma_addr_t ba, unsigned int seq_no);
 bool mtk_cam_sv_finish_buf(struct mtk_cam_request_stream_data *s_data);
 int mtk_cam_find_sv_dev_index(struct mtk_cam_ctx *ctx, unsigned int idx);
-void mtk_cam_sv_dev_detach(struct mtk_cam_ctx *ctx, int sv_idx);
 int mtk_cam_sv_update_all_buffer_ts(struct mtk_cam_ctx *ctx, u64 ts_ns);
 int mtk_cam_sv_apply_all_buffers(struct mtk_cam_ctx *ctx);
 int mtk_cam_sv_apply_next_buffer(struct mtk_cam_ctx *ctx, unsigned int pipe_id, u64 ts_ns);

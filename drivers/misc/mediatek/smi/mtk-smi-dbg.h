@@ -1,21 +1,27 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Minimal stub for the downstream MediaTek SMI debug driver.
- * The full mtk-smi-dbg.c is not ported yet; these stubs keep MMINFRA
- * buildable without changing its downstream source structure.
+ * Copyright (c) 2021 MediaTek Inc.
  */
-#ifndef __MTK_SMI_DBG_H__
-#define __MTK_SMI_DBG_H__
 
-#include <linux/notifier.h>
+#ifndef __MTK_SMI_DEBUG_H
+#define __MTK_SMI_DEBUG_H
+
+#if IS_ENABLED(CONFIG_MTK_SMI)
+
+int mtk_smi_dbg_register_notifier(struct notifier_block *nb);
+int mtk_smi_dbg_unregister_notifier(struct notifier_block *nb);
+#else
 
 static inline int mtk_smi_dbg_register_notifier(struct notifier_block *nb)
 {
-return 0;
+	return 0;
 }
 
-static inline void mtk_smi_dbg_cg_status(void)
+static inline int mtk_smi_dbg_unregister_notifier(struct notifier_block *nb)
 {
+	return 0;
 }
 
-#endif
+#endif /* CONFIG_MTK_SMI */
+
+#endif /* __MTK_SMI_DEBUG_H */

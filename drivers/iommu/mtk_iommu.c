@@ -795,7 +795,8 @@ static int mtk_iommu_isr_pause_timer_init(struct mtk_iommu_data *data)
 	return 0;
 }
 
-static int mtk_iommu_isr_pause(struct mtk_iommu_data *data, int delay)
+/* XAGA debug: kept for reference, the throttle is currently disabled. */
+static int __maybe_unused mtk_iommu_isr_pause(struct mtk_iommu_data *data, int delay)
 {
 	/* disable all intr */
 	mtk_iommu_isr_setup(data, 0);
@@ -808,18 +809,21 @@ static int mtk_iommu_isr_pause(struct mtk_iommu_data *data, int delay)
 
 static void mtk_iommu_isr_record(struct mtk_iommu_data *data)
 {
-	/* we allow one irq in 1s, or we will disable them after isr_cnt s. */
-	if (!data->isr_cnt || time_after(jiffies, data->first_jiffies + data->isr_cnt * HZ)) {
-		data->isr_cnt = 1;
-		data->first_jiffies = jiffies;
-	} else {
-		data->isr_cnt++;
-		if (data->isr_cnt >= MTK_IOMMU_ISR_COUNT_MAX) {
-			/* irq too many! disable irq for a while, to avoid HWT timeout*/
-			mtk_iommu_isr_pause(data, MTK_IOMMU_ISR_DISABLE_TIME);
-			data->isr_cnt = 0;
-		}
-	}
+	/*
+	 * XAGA debug: fault reporting is NOT throttled.
+	 *
+	 * The vendor code disables the fault interrupt for
+	 * MTK_IOMMU_ISR_DISABLE_TIME (10s) once MTK_IOMMU_ISR_COUNT_MAX (5)
+	 * faults have been seen in a window.  That is what produced the
+	 * "6 faults every ~10s" bursts: the real fault rate is continuous and
+	 * everything inside the 10s pause is invisible.  Until we know why
+	 * TRAW never completes we need every fault, so keep the IRQ enabled.
+	 *
+	 * NOTE: this can produce a very large log if a master really is
+	 * stuck, so capture with a timeout.
+	 */
+	data->isr_cnt = 0;
+	data->first_jiffies = jiffies;
 }
 
 static void mtk_iommu_tlb_flush_check(struct mtk_iommu_data *data, bool range)
@@ -1300,6 +1304,21 @@ static irqreturn_t mtk_iommu_isr(int irq, void *dev_id)
 		}
 		pa34_32 = FIELD_GET(F_MMU_INVAL_PA_34_32_MASK, fault_iova);
 		fault_pa |= (u64)pa34_32 << 32;
+
+		/*
+		 * XAGA debug: ask the page table itself whether this IOVA is
+		 * mapped.  pgtbl_pa == 0 means the entry really is absent (the
+		 * hardware used an IOVA this table never saw); a non-zero PA
+		 * means the entry is present and the hardware still faulted,
+		 * i.e. a stale/unflushed translation rather than a bad address.
+		 */
+		if (dom->iop)
+			pr_info("XAGA-TF iova=0x%llx pgtbl_pa=0x%llx comm=%d port=%d %s\n",
+				fault_iova,
+				(u64)dom->iop->iova_to_phys(dom->iop, fault_iova),
+				F_MMU_INT_ID_COMM_ID(regval),
+				F_MMU_INT_ID_PORT_ID(regval),
+				write ? "write" : "read");
 
 #if IS_ENABLED(CONFIG_MTK_IOMMU_MISC_DBG)
 		pr_info("%s base:0x%x fault type=0x%x iova=0x%llx pa=0x%llx layer=%d %s, pgtable=0x%x, tfrp_pa=0x%llx, 0x114=0x%x\n",

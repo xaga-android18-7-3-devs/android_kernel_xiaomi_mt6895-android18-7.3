@@ -2,7 +2,6 @@
 //
 // Copyright (c) 2019 MediaTek Inc.
 
-#include <linux/clk.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
 
@@ -15,41 +14,6 @@
 static unsigned int debug_mmqos;
 module_param(debug_mmqos, uint, 0644);
 MODULE_PARM_DESC(debug_mmqos, "activates debug mmqos");
-
-/*
- * XAGA: cam_sel (the camisp "cam" clock) is never scaled by this driver, so
- * the seninf/ISP clock stays at its boot default (546 MHz, mainpll_d4). The
- * OPP table only lists up to 624 MHz, but the mux's parents include mmpll_d4
- * at 687.5 MHz. Allow forcing the rate from sysfs, e.g.
- *   echo 687500 > /sys/module/mtk_cam_isp/parameters/p_cam_clk_khz
- */
-static struct clk *xaga_cam_clk;
-static int p_cam_clk_khz;
-
-static int xaga_cam_clk_set(const char *val, const struct kernel_param *kp)
-{
-	unsigned long req, got;
-	int ret;
-
-	ret = param_set_int(val, kp);
-	if (ret)
-		return ret;
-	if (!xaga_cam_clk || !p_cam_clk_khz)
-		return 0;
-	req = (unsigned long)p_cam_clk_khz * 1000;
-	ret = clk_set_rate(xaga_cam_clk, req);
-	got = clk_get_rate(xaga_cam_clk);
-	pr_info("XAGA-CAMCLK req %lu got %lu ret %d\n", req, got, ret);
-	return ret;
-}
-
-static const struct kernel_param_ops xaga_cam_clk_ops = {
-	.set = xaga_cam_clk_set,
-	.get = param_get_int,
-};
-
-module_param_cb(p_cam_clk_khz, &xaga_cam_clk_ops, &p_cam_clk_khz, 0644);
-MODULE_PARM_DESC(p_cam_clk_khz, "force the cam_sel clock rate in kHz (0 = leave)");
 
 enum raw_qos_port_id {
 	imgo_r1 = 0,
@@ -385,7 +349,7 @@ void mtk_cam_dvfs_update_clk(struct mtk_cam_device *cam)
 		mtk_cam_dvfs_get_clkidx(cam);
 		dev_dbg(cam->dev, "[%s] update idx:%d clk:%d volt:%d", __func__,
 			dvfs->clklv_idx, dvfs->clklv_target, dvfs->voltlv[dvfs->clklv_idx]);
-		if (!IS_ERR_OR_NULL(dvfs->reg_vmm)) {
+		if (dvfs->reg_vmm) {
 			current_volt = regulator_get_voltage(dvfs->reg_vmm);
 			if (dvfs->voltlv[dvfs->clklv_idx] < current_volt) {
 				err = set_clk_src(dvfs, dvfs->clklv_idx);
@@ -431,29 +395,6 @@ void mtk_cam_dvfs_init(struct mtk_cam_device *cam)
 
 	memset((void *)dvfs_info, 0x0, sizeof(struct mtk_camsys_dvfs));
 	dvfs_info->dev = cam->dev;
-
-	/*
-	 * XAGA: grab the cam mux clock before the OPP/regulator paths, which
-	 * bail out to opp_default_table on mainline (no dvfsrc-vmm provider).
-	 * Without this p_cam_clk_khz has no handle to act on.
-	 */
-	if (!of_property_read_string(dev->of_node, "mux_name", &mux_name)) {
-		xaga_cam_clk = devm_clk_get(dev, mux_name);
-		if (IS_ERR(xaga_cam_clk))
-			xaga_cam_clk = NULL;
-	}
-
-	/*
-	 * XAGA: resolve the interconnect paths before the OPP/regulator checks
-	 * below, which bail out to opp_default_table on mainline (there is no
-	 * dvfsrc-vmm provider).  At the original call site -- after the OPP
-	 * parsing, just before "Get CLK handles" -- every mtk_icc_set_bw() in
-	 * this file was therefore skipped and the camera issued no LARB/DRAM
-	 * bandwidth votes, starving the display as soon as the camera DMA ran.
-	 * mtk_cam_qos_init() only resolves ICC paths; it has no OPP dependency.
-	 */
-	mtk_cam_qos_init(cam);
-
 	ret = dev_pm_opp_of_add_table(dvfs_info->dev);
 	if (ret < 0) {
 		dev_info(dvfs_info->dev, "fail to init opp table: %d\n", ret);
@@ -462,7 +403,6 @@ void mtk_cam_dvfs_init(struct mtk_cam_device *cam)
 	dvfs_info->reg_vmm = devm_regulator_get_optional(dvfs_info->dev, "dvfs-vmm");
 	if (IS_ERR(dvfs_info->reg_vmm)) {
 		dev_info(dvfs_info->dev, "can't get dvfsrc-vcore\n");
-		dvfs_info->reg_vmm = NULL;
 		goto opp_default_table;
 	}
 
@@ -481,17 +421,12 @@ void mtk_cam_dvfs_init(struct mtk_cam_device *cam)
 		dev_info(cam->dev, "[%s] idx=%d, clk=%d volt=%d\n",
 			 __func__, i, dvfs_info->clklv[i], dvfs_info->voltlv[i]);
 	}
+	mtk_cam_qos_init(cam);
 
 	/* Get CLK handles */
 	ret = of_property_read_string(dev->of_node, "mux_name", &mux_name);
 	dev_info(dev, "mux name(%s)\n", mux_name);
 	dvfs_info->mux = devm_clk_get(dev, mux_name);
-	xaga_cam_clk = dvfs_info->mux;
-	if (p_cam_clk_khz && xaga_cam_clk) {
-		clk_set_rate(xaga_cam_clk, (unsigned long)p_cam_clk_khz * 1000);
-		dev_info(dev, "XAGA-CAMCLK boot %d kHz -> %lu\n",
-			 p_cam_clk_khz, clk_get_rate(xaga_cam_clk));
-	}
 
 	/* Get CLK source */
 	of_property_for_each_string(
@@ -566,7 +501,6 @@ void mtk_cam_qos_bw_calc(struct mtk_cam_ctx *ctx, unsigned long raw_dmas, bool f
 
 	if (ctx->sensor) {
 		fi.pad = 0;
-		/* kernel 7.2: which is a real field; TRY(0)+NULL state fails */
 		fi.which = V4L2_SUBDEV_FORMAT_ACTIVE;
 		v4l2_subdev_call(ctx->sensor, pad, get_frame_interval, NULL, &fi);
 		fps = fi.interval.denominator / fi.interval.numerator;

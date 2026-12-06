@@ -4,6 +4,7 @@
  */
 
 #include <linux/arm-smccc.h>
+#include <linux/string.h>
 #include <linux/soc/mediatek/mtk-cmdq-ext.h>
 #include "cmdq_sec_mtee.h"
 
@@ -16,8 +17,8 @@ void cmdq_sec_mtee_setup_context(struct cmdq_sec_mtee_context *tee)
 	struct arm_smccc_res res;
 
 	memset(tee, 0, sizeof(*tee));
-	strscpy(tee->ta_uuid, ta_uuid, sizeof(tee->ta_uuid));
-	strscpy(tee->wsm_uuid, wsm_uuid, sizeof(tee->wsm_uuid));
+	strscpy(tee->ta_uuid, ta_uuid, sizeof(ta_uuid));
+	strscpy(tee->wsm_uuid, wsm_uuid, sizeof(wsm_uuid));
 
 	arm_smccc_smc(0xBC00000B, 1, 0, 0, 0, 0, 0, 0, &res);
 	if (res.a0 == 1)

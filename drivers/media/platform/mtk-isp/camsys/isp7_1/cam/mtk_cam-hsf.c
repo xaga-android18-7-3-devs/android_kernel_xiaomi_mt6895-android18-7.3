@@ -43,8 +43,25 @@ static struct device *mtk_cam_find_raw_dev_hsf(struct mtk_cam_device *cam,
 
 struct dma_buf *mtk_cam_dmabuf_alloc(struct mtk_cam_ctx *ctx, unsigned int size)
 {
-	/* mainline port: no secure heap (TEE) support, HSF path disabled */
-	return NULL;
+	struct mtk_cam_device *cam = ctx->cam;
+	struct dma_heap *heap_type;
+	struct dma_buf *dbuf;
+
+	heap_type = dma_heap_find("mtk_prot_region-aligned");
+
+	if (!heap_type) {
+		dev_info(cam->dev, "heap type error\n");
+		return NULL;
+	}
+
+	dbuf = dma_heap_buffer_alloc(heap_type, size,
+		O_CLOEXEC | O_RDWR, DMA_HEAP_VALID_HEAP_FLAGS);
+	if (IS_ERR(dbuf)) {
+		dev_info(cam->dev, "region-based hsf buffer allocation fail\n");
+		return NULL;
+	}
+	dev_info(cam->dev, "%s done dbuf = 0x%x\n", __func__, dbuf);
+	return dbuf;
 }
 
 int mtk_cam_dmabuf_get_iova(struct mtk_cam_ctx *ctx,
@@ -95,6 +112,7 @@ void mtk_cam_dmabuf_free_iova(struct mtk_cam_ctx *ctx, struct mtk_cam_dma_map *d
 	}
 	dma_buf_unmap_attachment(dmap->attach, dmap->table, DMA_TO_DEVICE);
 	dma_buf_detach(dmap->dbuf, dmap->attach);
+	dma_heap_buffer_free(dmap->dbuf);
 }
 
 #ifdef USING_CCU
@@ -421,6 +439,7 @@ int mtk_cam_hsf_config(struct mtk_cam_ctx *ctx, unsigned int raw_id)
 	struct mtk_cam_dma_map *dma_map_chk = NULL;
 	struct device *dev;
 	struct mtk_raw_device *raw_dev;
+	struct arm_smccc_res res;
 
 #ifdef PERFORMANCE_HSF
 	int ms_0 = 0, ms_1 = 0, ms = 0;
@@ -495,6 +514,7 @@ int mtk_cam_hsf_config(struct mtk_cam_ctx *ctx, unsigned int raw_id)
 		dma_map_chk->dma_addr, dma_map_chk->hsf_handle);
 	share_buf->chunk_hsfhandle = dma_map_chk->hsf_handle;
 	share_buf->chunk_iova =  dma_map_chk->dma_addr;
+	arm_smccc_smc(MTK_SIP_KERNEL_DAPC_CAM_CONTROL, 1, 0, 0, 0, 0, 0, 0, &res);
 	ccu_hsf_config(ctx, 1);
 
 //enable devapc
@@ -525,6 +545,7 @@ int mtk_cam_hsf_uninit(struct mtk_cam_ctx *ctx)
 	struct mtk_cam_device *cam = ctx->cam;
 	struct mtk_cam_hsf_ctrl *hsf_config = NULL;
 	int ret = 0;
+	struct arm_smccc_res res;
 #ifdef PERFORMANCE_HSF
 	int ms_0 = 0, ms_1 = 0, ms = 0;
 	struct timeval time
@@ -542,6 +563,7 @@ int mtk_cam_hsf_uninit(struct mtk_cam_ctx *ctx)
 		dev_info(cam->dev, "HSF camera unint fail ret = %d\n", ret);
 		return -1;
 	}
+	arm_smccc_smc(MTK_SIP_KERNEL_DAPC_CAM_CONTROL, 0, 0, 0, 0, 0, 0, 0, &res);
 
 	ccu_hsf_config(ctx, 0);
 	mtk_cam_dmabuf_free_iova(ctx, hsf_config->cq_buf);
@@ -561,12 +583,4 @@ int mtk_cam_hsf_uninit(struct mtk_cam_ctx *ctx)
 	kfree(hsf_config->chk_buf);
 	kfree(ctx->hsf);
 	return 0;
-}
-
-/* mainline port: CCU remoteproc not ported; HSF path stays disabled */
-int mtk_ccu_rproc_ipc_send(struct platform_device *pdev,
-	enum mtk_ccu_feature_type feature,
-	unsigned int msg_id, void *data, unsigned int len)
-{
-	return -EOPNOTSUPP;
 }
