@@ -32,6 +32,7 @@
 #include <linux/soc/mediatek/infracfg.h>
 #include <linux/arm-smccc.h>
 #include <asm/barrier.h>
+#include <soc/mediatek/mtk-iommu.h>
 #include <soc/mediatek/smi.h>
 #if IS_ENABLED(CONFIG_MTK_SMI)
 #include <../misc/mediatek/smi/mtk-smi-dbg.h>
@@ -1974,10 +1975,16 @@ static const struct iommu_ops mtk_iommu_ops = {
 	},
 };
 
-static int mtk_iommu_hw_init(const struct mtk_iommu_data *data)
+/*
+ * Programme the register file of one IOMMU instance.
+ *
+ * Split out of mtk_iommu_hw_init() so that it can also be run from
+ * mtk_iommu_hw_reinit(): the IOMMU core may attach a client (and therefore
+ * run the one-shot hw init) while the client's power domain is still off.
+ */
+static void mtk_iommu_hw_program(const struct mtk_iommu_data *data)
 {
 	u32 regval;
-	int i;
 
 	if (data->plat_data->m4u_plat == M4U_MT8173) {
 		regval = F_MMU_PREFETCH_RT_REPLACE_MOD |
@@ -2032,6 +2039,13 @@ static int mtk_iommu_hw_init(const struct mtk_iommu_data *data)
 		regval = lower_32_bits(data->protect_base) |
 			upper_32_bits(data->protect_base);
 	writel_relaxed(regval, data->base + REG_MMU_IVRP_PADDR);
+}
+
+static int mtk_iommu_hw_init(const struct mtk_iommu_data *data)
+{
+	int i;
+
+	mtk_iommu_hw_program(data);
 
 #if IS_ENABLED(CONFIG_MTK_IOMMU_MISC_SECURE)
 	if (MTK_IOMMU_HAS_FLAG(data->plat_data, IOMMU_SEC_BK_EN))
@@ -2089,6 +2103,72 @@ static const struct component_master_ops mtk_iommu_com_ops = {
 	.bind		= mtk_iommu_bind,
 	.unbind		= mtk_iommu_unbind,
 };
+
+/*
+ * Re-programme an IOMMU instance after its power domain has really come up.
+ *
+ * Since "iommu: Get DT/ACPI parsing into the proper probe path" the core
+ * attaches every device carrying an "iommus" property during the bus walk in
+ * iommu_device_register(), even devices that have no driver bound yet.  For
+ * an IOMMU whose register file is power-gated by a loadable power driver
+ * (the APU banks, gated by apu_top) that walk runs while the domain is still
+ * off: every write is dropped, the read-back is 0, and because
+ * mt6895_data_apu0/1 set PM_OPS_SKIP the runtime PM restore path never
+ * replays the programming either.  data->m4u_dom stays latched, so the one
+ * shot hw init in mtk_iommu_attach_device() never runs again.
+ *
+ * The client's power driver is expected to call this once the domain is up
+ * (see mt6895_apu_power_on()), before the device starts DMA.
+ */
+int mtk_iommu_hw_reinit(struct device *iommu_dev)
+{
+	struct mtk_iommu_data *data = dev_get_drvdata(iommu_dev);
+	struct mtk_iommu_domain *dom;
+	int ret;
+
+	if (!data || !data->m4u_dom) {
+		pr_info("%s: %s has no hw init yet, skip\n", __func__,
+			dev_name(iommu_dev));
+		return -EINVAL;
+	}
+	dom = data->m4u_dom;
+
+	ret = pm_runtime_resume_and_get(data->dev);
+	if (ret < 0) {
+		pr_info("%s: %s pm resume failed %d\n", __func__,
+			dev_name(iommu_dev), ret);
+		return ret;
+	}
+
+	mtk_iommu_hw_program(data);
+
+#if IS_ENABLED(CONFIG_MTK_IOMMU_MISC_SECURE)
+	if (MTK_IOMMU_HAS_FLAG(data->plat_data, IOMMU_SEC_BK_EN))
+		mtk_iommu_sec_bk_init_by_atf(data->plat_data->iommu_type,
+				data->plat_data->iommu_id);
+#endif
+
+	writel(dom->cfg.arm_v7s_cfg.ttbr & MMU_PT_ADDR_MASK,
+	       data->base + REG_MMU_PT_BASE_ADDR);
+
+#if IS_ENABLED(CONFIG_MTK_IOMMU_MISC_SECURE)
+	if (MTK_IOMMU_HAS_FLAG(data->plat_data, IOMMU_MAU_EN))
+		mtk_iommu_mau_init(data);
+#endif
+
+	pr_info("%s: (%d,%d) reprogrammed, PT_BASE:0x%x CTRL:0x%x MISC:0x%x IVRP:0x%x\n",
+		__func__, data->plat_data->iommu_type,
+		data->plat_data->iommu_id,
+		readl_relaxed(data->base + REG_MMU_PT_BASE_ADDR),
+		readl_relaxed(data->base + REG_MMU_CTRL_REG),
+		readl_relaxed(data->base + REG_MMU_MISC_CTRL),
+		readl_relaxed(data->base + REG_MMU_IVRP_PADDR));
+
+	pm_runtime_put(data->dev);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mtk_iommu_hw_reinit);
 
 static int mtk_iommu_pd_callback(struct notifier_block *nb,
 			unsigned long flags, void *data)
