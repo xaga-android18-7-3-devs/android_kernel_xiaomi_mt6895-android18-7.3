@@ -12,6 +12,7 @@
 #include <linux/of_platform.h>
 #include <linux/pm_runtime.h>
 #include <linux/kernel.h>
+#include <soc/mediatek/mtk-iommu.h>
 
 #include "mt-plat/aee.h"
 
@@ -449,6 +450,18 @@ iommu_get_error:
 		apusys_rv_aee_warn("APUSYS_RV", "APUSYS_RV_RPM_GET_ERROR");
 		goto error_put_iommu_dev;
 	}
+
+	/*
+	 * The IOMMU core runs a bank's one-shot hardware init when the first
+	 * client is attached.  On this kernel that attach happens during the
+	 * bus walk inside iommu_device_register(), i.e. while the APU power
+	 * domain is still off, so every register write of that init was
+	 * dropped; PM_OPS_SKIP on the APU banks means the runtime PM restore
+	 * path never replays it either.  Power is up now - reprogramme both
+	 * banks so the RV starts with a valid page table base.
+	 */
+	mtk_iommu_hw_reinit(apu->apu_iommu0);
+	mtk_iommu_hw_reinit(apu->apu_iommu1);
 
 	return 0;
 

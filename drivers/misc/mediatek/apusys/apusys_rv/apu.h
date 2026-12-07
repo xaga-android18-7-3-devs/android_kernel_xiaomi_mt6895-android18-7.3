@@ -167,6 +167,9 @@ struct mtk_apu {
 	struct mtk_apu_platdata	*platdata;
 	struct device *power_dev;
 	struct device *apu_iommu0, *apu_iommu1;
+
+	/* APU_TOP reference taken in probe, released once the uP is up */
+	bool pwr_ref_held;
 };
 
 #define TCM_SIZE (128UL * 1024UL)

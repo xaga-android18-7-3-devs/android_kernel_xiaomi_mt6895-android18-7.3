@@ -64,7 +64,18 @@ static int __apu_run(struct rproc *rproc)
 		return -EINVAL;
 	}
 
-	hw_ops->power_on(apu);
+	ret = hw_ops->power_on(apu);
+	if (ret) {
+		/*
+		 * Starting the uP with the APU (and therefore its IOMMU) not
+		 * powered leaves a bus master issuing untranslated accesses: an
+		 * EMI MPU violation storm that wedges the whole SoC.  Report the
+		 * power failure instead of booting into it.
+		 */
+		dev_info(dev, "%s: power on failed(%d), keeping uP stopped\n",
+			 __func__, ret);
+		return ret;
+	}
 	hw_ops->start(apu);
 
 	/* check if boot success */
@@ -90,6 +101,19 @@ static int __apu_run(struct rproc *rproc)
 	dev_info(dev,
 		 "APU uP boot done. boot time: %llu s, %llu ns. fw_ver: %s\n",
 		 (uint64_t)delta.tv_sec, (uint64_t)delta.tv_nsec, run->fw_ver);
+
+	/*
+	 * The uP is up, so release the APU_TOP reference held since probe.
+	 * power_on() keeps its own reference, so the domain stays powered;
+	 * releasing this one is what lets the firmware's deep idle request
+	 * (DPIDLE_CMD_PDN_UNLOCK -> power_off) actually suspend the domain
+	 * once the APU is idle.  With it held, mt6895_apu_power_off() polls
+	 * pm_runtime_suspended(power_dev) for 10s and fails with -ETIMEDOUT.
+	 */
+	if (apu->pwr_ref_held) {
+		apu->pwr_ref_held = false;
+		pm_runtime_put(apu->power_dev);
+	}
 
 	return 0;
 
@@ -469,8 +493,22 @@ static int apu_probe(struct platform_device *pdev)
 	}
 
 	pm_runtime_put_sync(&pdev->dev);
-	if (data->flags & F_AUTO_BOOT)
+	/*
+	 * For F_AUTO_BOOT the uP is booted by apu_attach(), which runs right
+	 * after probe.  Keep the APU_TOP reference taken above alive until
+	 * mt6895_apu_power_off() instead of releasing it here: in this window
+	 * the domain has nothing else holding it, so it autosuspends, and on
+	 * this port the RCX never clears APU_RPC_INTF_PWR_RDY for the sleep
+	 * request.  That suspend then fails after its 500 ms timeout and leaves
+	 * runtime PM wedged, so the pending pm_runtime_get_sync(power_dev) in
+	 * mt6895_apu_power_on() returns -EINVAL and the uP used to be started
+	 * anyway, on a powered-off APU.  apu->power_dev's reference is released
+	 * by mt6895_apu_power_off().
+	 */
+	if (!(data->flags & F_AUTO_BOOT))
 		pm_runtime_put_sync(apu->power_dev);
+	else
+		apu->pwr_ref_held = true;
 
 	return 0;
 
