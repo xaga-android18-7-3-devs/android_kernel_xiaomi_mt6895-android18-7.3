@@ -827,14 +827,15 @@ static int imgsensor_set_ctrl(struct v4l2_ctrl *ctrl)
 	 * Applying V4L2 control value only happens
 	 * when power is up for streaming
 	 */
-	{
-		pmr = pm_runtime_get_if_in_use(dev);
-		if (ctrl->id != V4L2_CID_VSYNC_NOTIFY)
-			dev_info(dev, "XAGA-SCTRL id 0x%x val %d pm_if_in_use %d\n",
-				 ctrl->id, ctrl->val, pmr);
-		if (pmr == 0)
-			return 0;
-	}
+	/*
+	 * Only drop a reference we actually took.  Runtime PM is not enabled for
+	 * this driver, so the get returns -EINVAL, and an unconditional put
+	 * underflows dev->power.usage_count on every control set (there is one
+	 * VSYNC_NOTIFY per frame).
+	 */
+	pmr = pm_runtime_get_if_in_use(dev);
+	if (pmr == 0)
+		return 0;
 
 	switch (ctrl->id) {
 	case V4L2_CID_VSYNC_NOTIFY:
@@ -1234,14 +1235,6 @@ static int imgsensor_set_ctrl(struct v4l2_ctrl *ctrl)
 		break;
 	}
 
-	/*
-	 * Only drop a reference we actually took.  Runtime PM is not enabled
-	 * for this driver (IMGSENSOR_USE_PM_FRAMEWORK is undefined), so the
-	 * get above returns -EINVAL rather than 1, and an unconditional put
-	 * underflows dev->power.usage_count once per control - which includes
-	 * one VSYNC_NOTIFY per frame, so the warning alone flooded the kernel
-	 * log with hundreds of lines per capture session.
-	 */
 	if (pmr > 0)
 		pm_runtime_put(dev);
 

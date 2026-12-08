@@ -424,55 +424,11 @@ static int imgsensor_close(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 	return 0;
 }
 
-/*
- * The board either runs the vendor ISP graph (default) or the CAMSV-only
- * graph that libcamera drives, selected by "mediatek,camsv-only" on the
- * camsys master node.  The two need different media bus codes:
- *
- *   - the vendor HAL picks a sensor mode from the MTK-extended encoding
- *     (0x10000000 | mode << 16 | stdcode) and therefore needs one entry per
- *     mode;
- *   - libcamera's MediaBusFormatInfo does not understand that encoding, so
- *     it rejects the sensor as non-Bayer, and it rejects the same code being
- *     reported more than once.
- *
- * The sensor nodes cannot see the master property directly, so look it up on
- * the camsys node once and cache the answer.
- */
-static bool adaptor_camsv_only(struct adaptor_ctx *ctx)
-{
-	struct device_node *np;
-
-	if (!ctx->camsv_only_valid) {
-		np = of_find_compatible_node(NULL, NULL, "mediatek,camisp");
-		ctx->camsv_only = np &&
-			of_property_read_bool(np, "mediatek,camsv-only");
-		of_node_put(np);
-		ctx->camsv_only_valid = 1;
-	}
-
-	return ctx->camsv_only;
-}
-
 static int imgsensor_enum_mbus_code(struct v4l2_subdev *sd,
 				  struct v4l2_subdev_state *cfg,
 				  struct v4l2_subdev_mbus_code_enum *code)
 {
 	struct adaptor_ctx *ctx = to_ctx(sd);
-
-	/*
-	 * CAMSV-only: report the plain standard Bayer code exactly once.  All
-	 * sensor modes share one Bayer order; mode selection still works by
-	 * size through s_fmt().
-	 */
-	if (adaptor_camsv_only(ctx)) {
-		if (code->index > 0)
-			return -EINVAL;
-
-		code->code = ctx->fmt_code;
-
-		return 0;
-	}
 
 	if (code->index >= ctx->mode_cnt)
 		return -EINVAL;
@@ -552,8 +508,7 @@ static void update_pad_format(struct adaptor_ctx *ctx,
 {
 	fmt->format.width = mode->width;
 	fmt->format.height = mode->height;
-	fmt->format.code = adaptor_camsv_only(ctx) ? ctx->fmt_code :
-		to_mtk_ext_fmt_code(ctx->fmt_code, mode->id);
+	fmt->format.code = to_mtk_ext_fmt_code(ctx->fmt_code, mode->id);
 	fmt->format.field = V4L2_FIELD_NONE;
 }
 
@@ -795,20 +750,14 @@ static int imgsensor_get_frame_interval(struct v4l2_subdev *sd,
 	mutex_lock(&ctx->mutex);
 	fi->interval.numerator = 10;
 
-	/*
-	 * s/g_frame_interval are pad ops now and the core hands out a state for
-	 * the ACTIVE case as well, so the try/active choice has to come from
-	 * fi->which (downstream used the reserved field for it).  Testing the
-	 * state pointer made every ACTIVE query report the pending mode's
-	 * framerate: after s_fmt(ACTIVE) selected a new sensor mode the HAL was
-	 * told the old one's fps, negotiated the resources with a frame rate
-	 * that does not belong to the geometry, and the cam coordinator
-	 * aborted the session (target(4640x2612) suggest(4640x2612)).
-	 */
+	/* s/g_frame_interval are pad ops now: the core passes a state for the
+	 * ACTIVE case as well, so the choice has to come from fi->which (it
+	 * carries the downstream reserved[0] = V4L2_SUBDEV_FORMAT_TRY ABI). */
 	if (fi->which == V4L2_SUBDEV_FORMAT_TRY)
 		fi->interval.denominator = ctx->try_format_mode->max_framerate;
 	else
 		fi->interval.denominator = ctx->cur_mode->max_framerate;
+
 
 	mutex_unlock(&ctx->mutex);
 

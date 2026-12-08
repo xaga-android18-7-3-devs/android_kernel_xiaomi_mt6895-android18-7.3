@@ -128,10 +128,6 @@ struct adaptor_ctx {
 	unsigned int is_streaming:1;
 	unsigned int is_sensor_inited:1;
 
-	/* cached "mediatek,camsv-only" of the camsys master */
-	unsigned int camsv_only:1;
-	unsigned int camsv_only_valid:1;
-
 	int open_refcnt;
 	int power_refcnt;
 	/*debug var*/
