@@ -26,6 +26,8 @@
 #include <media/v4l2-fh.h>
 #include <media/v4l2-ioctl.h>
 
+#include <trace/hooks/v4l2core.h>
+
 /**
  * struct v4l2_subdev_stream_config - Used for storing stream configuration.
  *
@@ -808,12 +810,18 @@ static long subdev_do_ioctl(struct file *file, unsigned int cmd, void *arg,
 
 	case VIDIOC_SUBDEV_S_FMT: {
 		struct v4l2_subdev_format *format = arg;
+		int ret = 0;
 
 		if (format->which != V4L2_SUBDEV_FORMAT_TRY && ro_subdev)
 			return -EPERM;
 
 		if (!client_supports_streams)
 			format->stream = 0;
+
+		trace_android_vh_v4l2subdev_set_fmt(sd, state, format, &ret);
+		trace_android_rvh_v4l2subdev_set_fmt(sd, state, format, &ret);
+		if (ret)
+			return ret;
 
 		memset(format->reserved, 0, sizeof(format->reserved));
 		memset(format->format.reserved, 0, sizeof(format->format.reserved));
@@ -902,12 +910,18 @@ static long subdev_do_ioctl(struct file *file, unsigned int cmd, void *arg,
 
 	case VIDIOC_SUBDEV_S_FRAME_INTERVAL: {
 		struct v4l2_subdev_frame_interval *fi = arg;
+		int ret = 0;
 
 		if (!client_supports_streams)
 			fi->stream = 0;
 
 		if (fi->which != V4L2_SUBDEV_FORMAT_TRY && ro_subdev)
 			return -EPERM;
+
+		trace_android_vh_v4l2subdev_set_frame_interval(sd, state, fi, &ret);
+		trace_android_rvh_v4l2subdev_set_frame_interval(sd, state, fi, &ret);
+		if (ret)
+			return ret;
 
 		memset(fi->reserved, 0, sizeof(fi->reserved));
 		return v4l2_subdev_call(sd, pad, set_frame_interval, state, fi);
@@ -937,12 +951,18 @@ static long subdev_do_ioctl(struct file *file, unsigned int cmd, void *arg,
 
 	case VIDIOC_SUBDEV_S_SELECTION: {
 		struct v4l2_subdev_selection *sel = arg;
+		int ret = 0;
 
 		if (sel->which != V4L2_SUBDEV_FORMAT_TRY && ro_subdev)
 			return -EPERM;
 
 		if (!client_supports_streams)
 			sel->stream = 0;
+
+		trace_android_vh_v4l2subdev_set_selection(sd, state, sel, &ret);
+		trace_android_rvh_v4l2subdev_set_selection(sd, state, sel, &ret);
+		if (ret)
+			return ret;
 
 		memset(sel->reserved, 0, sizeof(sel->reserved));
 		return v4l2_subdev_call(
