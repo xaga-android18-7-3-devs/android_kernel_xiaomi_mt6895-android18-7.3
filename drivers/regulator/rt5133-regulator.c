@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
-// Copyright (C) 2025 Richtek Technology Corp.
-// Author: ChiYuan Huang <cy_huang@richtek.com>
-// Author: ShihChia Chang <jeff_chang@richtek.com>
+//
+// Copyright (c) 2021 Mediatek Inc.
 
 #include <linux/crc8.h>
 #include <linux/delay.h>
@@ -14,17 +13,17 @@
 #include <linux/of.h>
 #include <linux/regmap.h>
 #include <linux/regulator/driver.h>
+#include <linux/extdev_io_class.h>
+
+#define RT5133_DRV_VERSION		"1.0.2_MTK"
 
 #define RT5133_REG_CHIP_INFO		0x00
 #define RT5133_REG_RST_CTRL		0x06
 #define RT5133_REG_BASE_CTRL		0x09
 #define RT5133_REG_GPIO_CTRL		0x0B
 #define RT5133_REG_BASE_EVT		0x10
-#define RT5133_REG_LDO_PGB_STAT		0x15
 #define RT5133_REG_BASE_MASK		0x16
 #define RT5133_REG_LDO_SHDN		0x19
-#define RT5133_REG_LDO_ON		0x1A
-#define RT5133_REG_LDO_OFF		0x1B
 #define RT5133_REG_LDO1_CTRL1		0x20
 #define RT5133_REG_LDO1_CTRL2		0x21
 #define RT5133_REG_LDO1_CTRL3		0x22
@@ -54,13 +53,12 @@
 #define RT5133_LDO_REG_BASE(_id)	(0x20 + ((_id) - 1) * 4)
 
 #define RT5133_VENDOR_ID_MASK		GENMASK(7, 4)
+#define RT5133_VENDOR_ID		0x70
 #define RT5133_RESET_CODE		0xB1
 
 #define RT5133_FOFF_BASE_MASK		BIT(1)
 #define RT5133_OCSHDN_ALL_MASK		BIT(7)
-#define RT5133_OCSHDN_ALL_SHIFT		(7)
 #define RT5133_PGBSHDN_ALL_MASK		BIT(6)
-#define RT5133_PGBSHDN_ALL_SHIFT	(6)
 
 #define RT5133_OCPTSEL_MASK		BIT(5)
 #define RT5133_PGBPTSEL_MASK		BIT(4)
@@ -69,9 +67,9 @@
 #define RT5133_LDO_ENABLE_MASK		BIT(7)
 #define RT5133_LDO_VSEL_MASK		GENMASK(7, 5)
 #define RT5133_LDO_AD_MASK		BIT(2)
-#define RT5133_LDO_SOFT_START_MASK	GENMASK(1, 0)
 
 #define RT5133_GPIO_NR			3
+#define RT5133_GPIOEN_MASK(_id)		(BIT(7 - (_id)) | BIT(3 - (_id)))
 
 #define RT5133_LDO_PGB_EVT_MASK		GENMASK(23, 16)
 #define RT5133_LDO_PGB_EVT_SHIFT	16
@@ -107,18 +105,14 @@ enum {
 	RT5133_REGULATOR_MAX
 };
 
-struct chip_data {
-	const struct regulator_desc *regulators;
-	const u8 vendor_id;
-};
-
 struct rt5133_priv {
 	struct device *dev;
 	struct regmap *regmap;
 	struct gpio_desc *enable_gpio;
 	struct regulator_dev *rdev[RT5133_REGULATOR_MAX];
 	struct gpio_chip gc;
-	const struct chip_data *cdata;
+	struct extdev_desc extdev_desc;
+	struct extdev_io_device *extdev;
 	unsigned int gpio_output_flag;
 	u8 crc8_tbls[CRC8_TABLE_SIZE];
 };
@@ -133,10 +127,6 @@ static const unsigned int vout_type2_tables[] = {
 
 static const unsigned int vout_type3_tables[] = {
 	900000, 950000, 1000000, 1050000, 1100000, 1150000, 1200000, 1800000
-};
-
-static const unsigned int vout_type4_tables[] = {
-	855000, 900000, 950000, 1000000, 1040000, 1090000, 1140000, 1710000
 };
 
 static const struct regulator_ops rt5133_regulator_ops = {
@@ -155,13 +145,70 @@ static const struct regulator_ops rt5133_base_regulator_ops = {
 	.is_enabled = regulator_is_enabled_regmap,
 };
 
-#define RT5133_REGULATOR_DESC(_name, _node_name, vtables, _supply) \
+static int rt5133_of_parse_cb(struct device_node *node,
+			      const struct regulator_desc *desc,
+			      struct regulator_config *config)
+{
+	struct rt5133_priv *priv = config->driver_data;
+	unsigned int base_addr = 0;
+
+	const struct {
+		const char *prop_name;
+		unsigned int min;
+		unsigned int max;
+		unsigned int def_val;
+		unsigned int addr_offset;
+		unsigned int mask;
+	} base_props[] = {
+		{ "oc_shutdown_all", 0, 1, 0,
+			RT5133_REG_LDO_SHDN, RT5133_OCSHDN_ALL_MASK },
+		{ "pgb_shutdown_all", 0, 1, 0,
+			RT5133_REG_LDO_SHDN, RT5133_PGBSHDN_ALL_MASK }
+	}, ldo_props[] = {
+		{ "oc_ptsel", 0, 1, 0, 0, RT5133_OCPTSEL_MASK },
+		{ "pgb_ptsel", 0, 1, 0, 0, RT5133_PGBPTSEL_MASK },
+		{ "soft_start_time_sel", 0, 3, 1, 0, RT5133_STBTDSEL_MASK }
+	}, *props;
+	int i, props_size;
+
+	if (desc->id == RT5133_REGULATOR_BASE) {
+		props = base_props;
+		props_size = ARRAY_SIZE(base_props);
+	} else {
+		props = ldo_props;
+		props_size = ARRAY_SIZE(ldo_props);
+		base_addr = RT5133_LDO_REG_BASE(desc->id);
+	}
+
+	for (i = 0; i < props_size; i++) {
+		int shift = ffs(props[i].mask) - 1, ret;
+		unsigned int val;
+
+		ret = of_property_read_u32(node, props[i].prop_name, &val);
+		if (ret)
+			val = props[i].def_val;
+
+		if (val > props[i].max)
+			val = props[i].max;
+
+		ret = regmap_update_bits(priv->regmap,
+					 base_addr + props[i].addr_offset,
+					 props[i].mask, val << shift);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+#define RT5133_REGULATOR_DESC(_name, vtables, _supply) \
 {\
 	.name = #_name,\
 	.id = RT5133_REGULATOR_##_name,\
-	.of_match = of_match_ptr(#_node_name),\
+	.of_match = of_match_ptr(#_name),\
 	.regulators_node = of_match_ptr("regulators"),\
 	.supply_name = _supply,\
+	.of_parse_cb = rt5133_of_parse_cb,\
 	.type = REGULATOR_VOLTAGE,\
 	.owner = THIS_MODULE,\
 	.ops = &rt5133_regulator_ops,\
@@ -178,10 +225,11 @@ static const struct regulator_ops rt5133_base_regulator_ops = {
 static const struct regulator_desc rt5133_regulators[] = {
 	/* For digital part, base current control */
 	{
-		.name = "base",
+		.name = "rt5133,base",
 		.id = RT5133_REGULATOR_BASE,
-		.of_match = of_match_ptr("base"),
+		.of_match = of_match_ptr("BASE"),
 		.regulators_node = of_match_ptr("regulators"),
+		.of_parse_cb = rt5133_of_parse_cb,
 		.type = REGULATOR_VOLTAGE,
 		.owner = THIS_MODULE,
 		.ops = &rt5133_base_regulator_ops,
@@ -189,43 +237,14 @@ static const struct regulator_desc rt5133_regulators[] = {
 		.enable_mask = RT5133_FOFF_BASE_MASK,
 		.enable_is_inverted = true,
 	},
-	RT5133_REGULATOR_DESC(LDO1, ldo1, vout_type1_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO2, ldo2, vout_type1_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO3, ldo3, vout_type2_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO4, ldo4, vout_type2_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO5, ldo5, vout_type2_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO6, ldo6, vout_type2_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO7, ldo7, vout_type3_tables, "vin"),
-	RT5133_REGULATOR_DESC(LDO8, ldo8, vout_type3_tables, "vin"),
-};
-
-static const struct regulator_desc rt5133a_regulators[] = {
-	/* For digital part, base current control */
-	{
-		.name = "base",
-		.id = RT5133_REGULATOR_BASE,
-		.of_match = of_match_ptr("base"),
-		.regulators_node = of_match_ptr("regulators"),
-		.type = REGULATOR_VOLTAGE,
-		.owner = THIS_MODULE,
-		.ops = &rt5133_base_regulator_ops,
-		.enable_reg = RT5133_REG_BASE_CTRL,
-		.enable_mask = RT5133_FOFF_BASE_MASK,
-		.enable_is_inverted = true,
-	},
-	RT5133_REGULATOR_DESC(LDO1, ldo1, vout_type1_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO2, ldo2, vout_type1_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO3, ldo3, vout_type2_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO4, ldo4, vout_type2_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO5, ldo5, vout_type2_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO6, ldo6, vout_type2_tables, "base"),
-	RT5133_REGULATOR_DESC(LDO7, ldo7, vout_type3_tables, "vin"),
-	RT5133_REGULATOR_DESC(LDO8, ldo8, vout_type4_tables, "vin"),
-};
-
-static const struct chip_data regulator_data[] = {
-	{ rt5133_regulators, 0x70},
-	{ rt5133a_regulators, 0x80},
+	RT5133_REGULATOR_DESC(LDO1, vout_type1_tables, "rt5133,base"),
+	RT5133_REGULATOR_DESC(LDO2, vout_type1_tables, "rt5133,base"),
+	RT5133_REGULATOR_DESC(LDO3, vout_type2_tables, "rt5133,base"),
+	RT5133_REGULATOR_DESC(LDO4, vout_type2_tables, "rt5133,base"),
+	RT5133_REGULATOR_DESC(LDO5, vout_type2_tables, "rt5133,base"),
+	RT5133_REGULATOR_DESC(LDO6, vout_type2_tables, "rt5133,base"),
+	RT5133_REGULATOR_DESC(LDO7, vout_type3_tables, "rt5133-ldo1"),
+	RT5133_REGULATOR_DESC(LDO8, vout_type3_tables, "rt5133-ldo1"),
 };
 
 static int rt5133_gpio_direction_output(struct gpio_chip *gpio,
@@ -233,12 +252,9 @@ static int rt5133_gpio_direction_output(struct gpio_chip *gpio,
 {
 	struct rt5133_priv *priv = gpiochip_get_data(gpio);
 
-	if (offset >= RT5133_GPIO_NR)
-		return -EINVAL;
-
 	return regmap_update_bits(priv->regmap, RT5133_REG_GPIO_CTRL,
-				  BIT(7 - offset) | BIT(3 - offset),
-				  value ? BIT(7 - offset) | BIT(3 - offset) : 0);
+				  BIT(7-offset)|BIT(3-offset),
+				  value ? BIT(7-offset)|BIT(3-offset) : 0);
 }
 
 static int rt5133_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -248,29 +264,14 @@ static int rt5133_gpio_get(struct gpio_chip *chip, unsigned int offset)
 	return !!(priv->gpio_output_flag & BIT(offset));
 }
 
-static int rt5133_get_gpioen_mask(unsigned int offset, unsigned int *mask)
-{
-	if (offset >= RT5133_GPIO_NR)
-		return -EINVAL;
-
-	*mask = (BIT(7 - offset) | BIT(3 - offset));
-
-	return 0;
-}
-
-static int rt5133_gpio_set(struct gpio_chip *chip, unsigned int offset, int set_val)
+static int rt5133_gpio_set(struct gpio_chip *chip, unsigned int offset,
+			   int set_val)
 {
 	struct rt5133_priv *priv = gpiochip_get_data(chip);
-	unsigned int mask = 0, val = 0, next_flag = priv->gpio_output_flag;
-	int ret = 0;
-
-	ret = rt5133_get_gpioen_mask(offset, &mask);
-	if (ret) {
-		dev_err(priv->dev, "%s get gpion en mask failed, offset(%d)\n", __func__, offset);
-		return ret;
-	}
-
-	val = set_val ? mask : 0;
+	unsigned int mask = RT5133_GPIOEN_MASK(offset);
+	unsigned int val = set_val ? mask : 0;
+	unsigned int next_flag = priv->gpio_output_flag;
+	int ret;
 
 	if (set_val)
 		next_flag |= BIT(offset);
@@ -279,12 +280,13 @@ static int rt5133_gpio_set(struct gpio_chip *chip, unsigned int offset, int set_
 
 	ret = regmap_update_bits(priv->regmap, RT5133_REG_GPIO_CTRL, mask, val);
 	if (ret) {
-		dev_err(priv->dev, "Failed to set gpio [%d] val %d\n", offset,
+		dev_err(priv->dev, "Failed to set gpio [%u] val %d\n", offset,
 			set_val);
 		return ret;
 	}
 
 	priv->gpio_output_flag = next_flag;
+
 	return 0;
 }
 
@@ -296,10 +298,8 @@ static irqreturn_t rt5133_intr_handler(int irq_number, void *data)
 
 	ret = regmap_bulk_read(priv->regmap, RT5133_REG_BASE_EVT, &intr_evts,
 			       RT5133_INTR_BYTE_NR);
-	if (ret) {
-		dev_err(priv->dev, "%s, read event failed\n", __func__);
-		return IRQ_NONE;
-	}
+	if (ret)
+		goto out_intr_handler;
 
 	handle_evts = intr_evts & RT5133_BASE_EVT_MASK;
 	/*
@@ -307,12 +307,11 @@ static irqreturn_t rt5133_intr_handler(int irq_number, void *data)
 	 * this event will also be trigger. Skip it
 	 */
 	if (handle_evts & ~RT5133_VREF_EVT_MASK)
-		dev_dbg(priv->dev, "base event occurred [0x%02x]\n",
-			handle_evts);
+		dev_info(priv->dev, "base event occurred [0x%02x]\n",
+			 handle_evts);
 
 	handle_evts = (intr_evts & RT5133_LDO_OC_EVT_MASK) >>
 		RT5133_LDO_OC_EVT_SHIFT;
-
 	for (i = RT5133_REGULATOR_LDO1; i < RT5133_REGULATOR_MAX && handle_evts; i++) {
 		if (!(handle_evts & BIT(i - 1)))
 			continue;
@@ -333,9 +332,12 @@ static irqreturn_t rt5133_intr_handler(int irq_number, void *data)
 	ret = regmap_bulk_write(priv->regmap, RT5133_REG_BASE_EVT, &intr_evts,
 				RT5133_INTR_BYTE_NR);
 	if (ret)
-		dev_err(priv->dev, "%s, clear event failed\n", __func__);
+		goto out_intr_handler;
 
 	return IRQ_HANDLED;
+
+out_intr_handler:
+	return IRQ_NONE;
 }
 
 static int rt5133_enable_interrupts(int irq_no, struct rt5133_priv *priv)
@@ -365,6 +367,17 @@ static int rt5133_enable_interrupts(int irq_no, struct rt5133_priv *priv)
 					 dev_name(priv->dev), priv);
 }
 
+static int rt5133_dbg_io_read(void *drvdata, u16 reg, void *val, u16 size)
+{
+	return regmap_bulk_read((struct regmap *)drvdata, reg, val, size);
+}
+
+static int rt5133_dbg_io_write(void *drvdata, u16 reg,
+			       const void *val, u16 size)
+{
+	return regmap_bulk_write((struct regmap *)drvdata, reg, val, size);
+}
+
 static int rt5133_regmap_hw_read(void *context, const void *reg_buf,
 				 size_t reg_size, void *val_buf,
 				 size_t val_size)
@@ -389,8 +402,7 @@ static int rt5133_regmap_hw_read(void *context, const void *reg_buf,
 
 	if (ret < 0)
 		goto out_read_err;
-
-	if (ret != read_len) {
+	else if (ret != read_len) {
 		ret = -EIO;
 		goto out_read_err;
 	}
@@ -402,7 +414,6 @@ static int rt5133_regmap_hw_read(void *context, const void *reg_buf,
 	}
 
 	memcpy(val_buf, buf + RT5133_PREDATA_LEN, val_size);
-	dev_dbg(priv->dev, "%s, reg = 0x%02x, data = 0x%02x\n", __func__, reg, *(u8 *)val_buf);
 
 out_read_err:
 	kfree(buf);
@@ -436,8 +447,6 @@ static int rt5133_regmap_hw_write(void *context, const void *data, size_t count)
 	ret = i2c_smbus_write_i2c_block_data(client, reg, write_len,
 					     buf + RT5133_PREDATA_LEN);
 
-	dev_dbg(priv->dev, "%s, reg = 0x%02x, data = 0x%02x\n", __func__, reg,
-		*(u8 *)(buf + RT5133_PREDATA_LEN));
 	kfree(buf);
 	return ret;
 }
@@ -450,33 +459,10 @@ static const struct regmap_bus rt5133_regmap_bus = {
 	.max_raw_write = RT5133_MAX_I2C_BLOCK_SIZE,
 };
 
-static bool rt5133_is_volatile_reg(struct device *dev, unsigned int reg)
-{
-	switch (reg) {
-	case RT5133_REG_CHIP_INFO:
-	case RT5133_REG_BASE_EVT...RT5133_REG_LDO_PGB_STAT:
-	case RT5133_REG_LDO_ON...RT5133_REG_LDO_OFF:
-	case RT5133_REG_LDO1_CTRL1:
-	case RT5133_REG_LDO2_CTRL1:
-	case RT5133_REG_LDO3_CTRL1:
-	case RT5133_REG_LDO4_CTRL1:
-	case RT5133_REG_LDO5_CTRL1:
-	case RT5133_REG_LDO6_CTRL1:
-	case RT5133_REG_LDO7_CTRL1:
-	case RT5133_REG_LDO8_CTRL1:
-		return true;
-	default:
-		return false;
-	};
-}
-
 static const struct regmap_config rt5133_regmap_config = {
 	.reg_bits = 8,
 	.val_bits = 8,
 	.max_register = RT5133_REG_LDO8_CTRL4,
-	.cache_type = REGCACHE_FLAT,
-	.num_reg_defaults_raw = RT5133_REG_LDO8_CTRL4 + 1,
-	.volatile_reg = rt5133_is_volatile_reg,
 };
 
 static int rt5133_chip_reset(struct rt5133_priv *priv)
@@ -497,47 +483,16 @@ static int rt5133_chip_reset(struct rt5133_priv *priv)
 static int rt5133_validate_vendor_info(struct rt5133_priv *priv)
 {
 	unsigned int val = 0;
-	int i, ret;
+	int ret;
 
 	ret = regmap_read(priv->regmap, RT5133_REG_CHIP_INFO, &val);
 	if (ret)
 		return ret;
 
-	for (i = 0; i < ARRAY_SIZE(regulator_data); i++) {
-		if ((val & RT5133_VENDOR_ID_MASK) ==
-						regulator_data[i].vendor_id){
-			priv->cdata = &regulator_data[i];
-			break;
-		}
-	}
-	if (!priv->cdata) {
-		dev_err(priv->dev, "Failed to find regulator match version\n");
+	if ((val & RT5133_VENDOR_ID_MASK) != RT5133_VENDOR_ID)
 		return -ENODEV;
-	}
 
 	return 0;
-}
-
-static int rt5133_parse_dt(struct rt5133_priv *priv)
-{
-	unsigned int val = 0;
-	int ret = 0;
-
-	if (!device_property_read_bool(priv->dev, "richtek,oc-shutdown-all"))
-		val = 0;
-	else
-		val = 1 << RT5133_OCSHDN_ALL_SHIFT;
-	ret = regmap_update_bits(priv->regmap, RT5133_REG_LDO_SHDN,
-				 RT5133_OCSHDN_ALL_MASK, val);
-	if (ret)
-		return ret;
-
-	if (!device_property_read_bool(priv->dev, "richtek,pgb-shutdown-all"))
-		val = 0;
-	else
-		val = 1 << RT5133_PGBSHDN_ALL_SHIFT;
-	return regmap_update_bits(priv->regmap, RT5133_REG_LDO_SHDN,
-				  RT5133_PGBSHDN_ALL_MASK, val);
 }
 
 static int rt5133_probe(struct i2c_client *i2c)
@@ -546,6 +501,7 @@ static int rt5133_probe(struct i2c_client *i2c)
 	struct regulator_config config = {0};
 	int i, ret;
 
+	dev_info(&i2c->dev, "%s start(%s)\n", __func__, RT5133_DRV_VERSION);
 	priv = devm_kzalloc(&i2c->dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
@@ -555,14 +511,33 @@ static int rt5133_probe(struct i2c_client *i2c)
 
 	priv->enable_gpio = devm_gpiod_get_optional(&i2c->dev, "enable",
 						    GPIOD_OUT_HIGH);
-	if (IS_ERR(priv->enable_gpio))
-		dev_err(&i2c->dev, "Failed to request HWEN gpio, check if default en=high\n");
+	if (IS_ERR(priv->enable_gpio)) {
+		dev_err(&i2c->dev, "Failed to request HWEN gpio\n");
+		return PTR_ERR(priv->enable_gpio);
+	}
 
 	priv->regmap = devm_regmap_init(&i2c->dev, &rt5133_regmap_bus, priv,
 					&rt5133_regmap_config);
 	if (IS_ERR(priv->regmap)) {
 		dev_err(&i2c->dev, "Failed to register regmap\n");
 		return PTR_ERR(priv->regmap);
+	}
+
+	priv->extdev_desc.dirname = devm_kasprintf(&i2c->dev,
+						   GFP_KERNEL, "RT5133.%s",
+						   dev_name(&i2c->dev));
+	priv->extdev_desc.devname = dev_name(&i2c->dev);
+	priv->extdev_desc.typestr = devm_kasprintf(&i2c->dev, GFP_KERNEL,
+						   "I2C,RT5133");
+	priv->extdev_desc.rmap = priv->regmap;
+	priv->extdev_desc.io_read = rt5133_dbg_io_read;
+	priv->extdev_desc.io_write = rt5133_dbg_io_write;
+	priv->extdev = devm_extdev_io_device_register(&i2c->dev,
+						      &priv->extdev_desc);
+	if (IS_ERR(priv->extdev)) {
+		dev_err(&i2c->dev, "failed to register extdev_io device\n",
+			__func__);
+		return PTR_ERR(priv->extdev);
 	}
 
 	ret = rt5133_validate_vendor_info(priv);
@@ -583,19 +558,13 @@ static int rt5133_probe(struct i2c_client *i2c)
 
 	for (i = 0; i < RT5133_REGULATOR_MAX; i++) {
 		priv->rdev[i] = devm_regulator_register(&i2c->dev,
-							priv->cdata->regulators + i,
+							rt5133_regulators + i,
 							&config);
 		if (IS_ERR(priv->rdev[i])) {
 			dev_err(&i2c->dev,
 				"Failed to register [%d] regulator\n", i);
 			return PTR_ERR(priv->rdev[i]);
 		}
-	}
-
-	ret = rt5133_parse_dt(priv);
-	if (ret) {
-		dev_err(&i2c->dev, "%s, Failed to parse dt\n", __func__);
-		return ret;
 	}
 
 	priv->gc.label = dev_name(&i2c->dev);
@@ -605,7 +574,6 @@ static int rt5133_probe(struct i2c_client *i2c)
 	priv->gc.set = rt5133_gpio_set;
 	priv->gc.get = rt5133_gpio_get;
 	priv->gc.direction_output = rt5133_gpio_direction_output;
-	priv->gc.can_sleep = true;
 
 	ret = devm_gpiochip_add_data(&i2c->dev, &priv->gc, priv);
 	if (ret)
@@ -619,24 +587,35 @@ static int rt5133_probe(struct i2c_client *i2c)
 
 	i2c_set_clientdata(i2c, priv);
 
+	dev_info(&i2c->dev, "%s done.\n", __func__);
 	return ret;
 }
 
-static const struct of_device_id __maybe_unused rt5133_of_match_table[] = {
+static void rt5133_remove(struct i2c_client *i2c)
+{
+	struct rt5133_priv *priv = i2c_get_clientdata(i2c);
+
+	extdev_io_device_unregister(priv->extdev);
+}
+
+static const struct of_device_id __maybe_unused rt5133_ofid_tbls[] = {
 	{ .compatible = "richtek,rt5133", },
 	{ }
 };
-MODULE_DEVICE_TABLE(of, rt5133_of_match_table);
+MODULE_DEVICE_TABLE(of, rt5133_ofid_tbls);
 
 static struct i2c_driver rt5133_driver = {
 	.driver = {
 		.name = "rt5133",
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
-		.of_match_table = rt5133_of_match_table,
+		.owner = THIS_MODULE,
+		.of_match_table = of_match_ptr(rt5133_ofid_tbls),
 	},
 	.probe = rt5133_probe,
+	.remove = rt5133_remove,
 };
 module_i2c_driver(rt5133_driver);
 
+MODULE_AUTHOR("Jeff Chang <jeff_chang@richtek.com>");
 MODULE_DESCRIPTION("RT5133 Regulator Driver");
 MODULE_LICENSE("GPL v2");
+MODULE_VERSION(RT5133_DRV_VERSION);
