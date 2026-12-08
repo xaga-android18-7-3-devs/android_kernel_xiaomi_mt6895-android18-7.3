@@ -1,17 +1,22 @@
+#include "../mtk-imgsys-dma.h"
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2019 MediaTek Inc.
  */
 #include <linux/slab.h>
+#include <linux/file.h>
+#include <linux/mutex.h>
 #include <linux/kref.h>
-#include <linux/iosys-map.h>
-#include <linux/dma-heap.h>
-#include <uapi/linux/dma-heap.h>
 #include "mtk_heap.h"
 #include "mtk-hcp_isp71.h"
-#include <linux/dma-mapping.h>
 
 static struct mtk_hcp_reserve_mblock *mb;
+static DEFINE_MUTEX(isp71_working_lock);
+static bool isp71_working_active;
+static unsigned int isp71_block_count;
+static unsigned int isp71_gce_users;
+static bool isp71_cpu_access[NUMS_MEM_ID];
+static bool isp71_reserved_fd[NUMS_MEM_ID];
 
 static struct mtk_hcp_reserve_mblock isp71_smvr_mblock[] = {
 	{
@@ -21,7 +26,7 @@ static struct mtk_hcp_reserve_mblock isp71_smvr_mblock[] = {
 		.start_phys = 0x0,
 		.start_virt = 0x0,
 		.start_dma  = 0x0,
-		.size = 0x4200000,  /*66MB: 24 * round_up(DIP_FRM_SZ, PAGE)*/
+		.size = 0x400000,   /*need more than 4MB*/
 		.is_dma_buf = true,
 		.mmap_cnt = 0,
 		.mem_priv = NULL,
@@ -193,7 +198,7 @@ static struct mtk_hcp_reserve_mblock isp71_smvr_mblock[] = {
 		.start_phys = 0x0,
 		.start_virt = 0x0,
 		.start_dma  = 0x0,
-		.size = 0x22D0000,
+		.size = 0x2200000,
 		.is_dma_buf = true,
 		.mmap_cnt = 0,
 		.mem_priv = NULL,
@@ -214,7 +219,7 @@ struct mtk_hcp_reserve_mblock isp71_reserve_mblock[] = {
 		.start_phys = 0x0,
 		.start_virt = 0x0,
 		.start_dma  = 0x0,
-		.size = 0x4200000,  /*66MB: 24 * round_up(DIP_FRM_SZ, PAGE)*/
+		.size = 0x400000,   /*need more than 4MB*/
 		.is_dma_buf = true,
 		.mmap_cnt = 0,
 		.mem_priv = NULL,
@@ -326,7 +331,7 @@ struct mtk_hcp_reserve_mblock isp71_reserve_mblock[] = {
 		.start_phys = 0x0,
 		.start_virt = 0x0,
 		.start_dma  = 0x0,
-		.size = 0x130000,   /*1MB + 245KB*/
+		.size = 0x100000,   /*1MB*/
 		.is_dma_buf = true,
 		.mmap_cnt = 0,
 		.mem_priv = NULL,
@@ -342,7 +347,7 @@ struct mtk_hcp_reserve_mblock isp71_reserve_mblock[] = {
 		.start_phys = 0x0,
 		.start_virt = 0x0,
 		.start_dma  = 0x0,
-		.size = 0x1F0000,   /*2MB + 31KB*/
+		.size = 0x170000,   /*1MB + 500KB*/
 		.is_dma_buf = true,
 		.mmap_cnt = 0,
 		.mem_priv = NULL,
@@ -386,7 +391,7 @@ struct mtk_hcp_reserve_mblock isp71_reserve_mblock[] = {
 		.start_phys = 0x0,
 		.start_virt = 0x0,
 		.start_dma  = 0x0,
-		.size = 0x1610000,
+		.size = 0x1800000,
 		.is_dma_buf = true,
 		.mmap_cnt = 0,
 		.mem_priv = NULL,
@@ -400,7 +405,7 @@ struct mtk_hcp_reserve_mblock isp71_reserve_mblock[] = {
 
 phys_addr_t isp71_get_reserve_mem_phys(unsigned int id)
 {
-	if ((id < 0) || (id >= NUMS_MEM_ID)) {
+	if (!mb || id >= NUMS_MEM_ID) {
 		pr_info("[HCP] no reserve memory for %d", id);
 		return 0;
 	} else {
@@ -411,7 +416,7 @@ EXPORT_SYMBOL(isp71_get_reserve_mem_phys);
 
 void *isp71_get_reserve_mem_virt(unsigned int id)
 {
-	if ((id < 0) || (id >= NUMS_MEM_ID)) {
+	if (!mb || id >= NUMS_MEM_ID) {
 		pr_info("[HCP] no reserve memory for %d", id);
 		return 0;
 	} else
@@ -421,7 +426,7 @@ EXPORT_SYMBOL(isp71_get_reserve_mem_virt);
 
 phys_addr_t isp71_get_reserve_mem_dma(unsigned int id)
 {
-	if ((id < 0) || (id >= NUMS_MEM_ID)) {
+	if (!mb || id >= NUMS_MEM_ID) {
 		pr_info("[HCP] no reserve memory for %d", id);
 		return 0;
 	} else {
@@ -432,7 +437,7 @@ EXPORT_SYMBOL(isp71_get_reserve_mem_dma);
 
 phys_addr_t isp71_get_reserve_mem_size(unsigned int id)
 {
-	if ((id < 0) || (id >= NUMS_MEM_ID)) {
+	if (!mb || id >= NUMS_MEM_ID) {
 		pr_info("[HCP] no reserve memory for %d", id);
 		return 0;
 	} else {
@@ -443,7 +448,7 @@ EXPORT_SYMBOL(isp71_get_reserve_mem_size);
 
 uint32_t isp71_get_reserve_mem_fd(unsigned int id)
 {
-	if ((id < 0) || (id >= NUMS_MEM_ID)) {
+	if (!mb || id >= NUMS_MEM_ID) {
 		pr_info("[HCP] no reserve memory for %d", id);
 		return 0;
 	} else
@@ -453,343 +458,210 @@ EXPORT_SYMBOL(isp71_get_reserve_mem_fd);
 
 void *isp71_get_gce_virt(void)
 {
-	return mb[IMG_MEM_G_ID].start_virt;
+	return mb ? mb[IMG_MEM_G_ID].start_virt : NULL;
 }
 EXPORT_SYMBOL(isp71_get_gce_virt);
 
 void *isp71_get_hwid_virt(void)
 {
-	return mb[DIP_MEM_FOR_HW_ID].start_virt;
+	return mb ? mb[DIP_MEM_FOR_HW_ID].start_virt : NULL;
 }
 EXPORT_SYMBOL(isp71_get_hwid_virt);
 
 
-/*
- * XAGA: pick the backing dma_heap for a reserve block.
- *
- * The DIP working buffer (IMG_MEM_FOR_HW_ID) is addressed as "base + offset" by
- * everyone downstream: mtk_imgsys_hw_working_buf_addr_setup() derives every
- * per-subframe scp_daddr / isp_daddr / tuning / config address by adding an
- * offset to one base, and those scp_daddr values are handed to the CCD/SCP
- * coprocessor, which has no IOMMU in front of it.
- *
- * That arithmetic is only correct if the block is physically contiguous.  The
- * "system" heap hands out scattered order-0 pages, so base+offset lands in
- * unrelated physical memory: the coprocessor then reads and writes whatever
- * lives there.  Nothing in the kernel sees it - there is no IOMMU fault because
- * no IOMMU is involved - which is exactly why the corruption is silent and only
- * shows up as a garbled screen, a spinning CPU and a watchdog reset.  Take the
- * offset-addressed blocks from a CMA heap (physically contiguous) instead.
- */
-static struct dma_heap *xaga_reserve_heap(unsigned int id, const char **used)
+/* All allocation, teardown and GCE-reference changes hold working_lock. */
+static void isp71_free_block(struct mtk_hcp_reserve_mblock *block,
+	unsigned int id)
 {
-	static const char * const fallback[] = { "default_cma_region", "mtk_mm", "system" };
-	const char *want = (id == IMG_MEM_FOR_HW_ID || id == IMG_MEM_G_ID) ?
-			   "default_cma_region" : "system";
-	struct dma_heap *h;
-	int i;
+	enum dma_data_direction direction = id == IMG_MEM_G_ID ?
+		DMA_BIDIRECTIONAL : DMA_TO_DEVICE;
 
-	h = dma_heap_find(want);
-	if (h) {
-		*used = want;
-		return h;
+	if (id == IMG_MEM_FOR_HW_ID)
+		return; /* DT/probe owns this reservation. */
+	if (isp71_reserved_fd[id]) {
+		put_unused_fd(block->fd);
+		isp71_reserved_fd[id] = false;
 	}
-
-	pr_info("XAGA-HEAP '%s' unavailable, falling back\n", want);
-	for (i = 0; i < ARRAY_SIZE(fallback); i++) {
-		h = dma_heap_find(fallback[i]);
-		if (h) {
-			*used = fallback[i];
-			return h;
+	if (block->is_dma_buf && !IS_ERR_OR_NULL(block->d_buf)) {
+		if (!IS_ERR_OR_NULL(block->start_virt))
+			mtk_imgsys_vunmap(block->d_buf, block->start_virt);
+		if (isp71_cpu_access[id]) {
+			dma_buf_end_cpu_access(block->d_buf, direction);
+			isp71_cpu_access[id] = false;
 		}
+		if (!IS_ERR_OR_NULL(block->attach)) {
+			if (!IS_ERR_OR_NULL(block->sgt))
+				dma_buf_unmap_attachment_unlocked(block->attach,
+					block->sgt, direction);
+			dma_buf_detach(block->d_buf, block->attach);
+		}
+		dma_buf_put(block->d_buf);
+	} else if (!block->is_dma_buf) {
+		kfree(block->start_virt);
 	}
-
-	*used = NULL;
-	return NULL;
+	block->mem_priv = NULL;
+	block->mmap_cnt = 0;
+	block->start_dma = 0;
+	block->start_virt = NULL;
+	block->start_phys = 0;
+	block->d_buf = NULL;
+	block->fd = -1;
+	block->pIonHandle = NULL;
+	block->attach = NULL;
+	block->sgt = NULL;
 }
 
-/*
- * Allocate one reserve block, preferring the contiguous heap but falling back
- * to the system heap if CMA cannot satisfy the request - the camera must keep
- * working even when the carveout is too small.
- */
-static struct dma_buf *xaga_alloc_reserve(unsigned int id, size_t size,
-					  const char **used)
+static bool isp71_contiguous_iova(struct sg_table *table, size_t size)
 {
-	struct dma_heap *h = xaga_reserve_heap(id, used);
-	struct dma_buf *db;
+	struct scatterlist *sg;
+	dma_addr_t expected;
+	size_t span = 0;
+	unsigned int i;
 
-	if (!h)
-		return ERR_PTR(-ENODEV);
-
-	db = dma_heap_buffer_alloc(h, size, O_RDWR | O_CLOEXEC,
-					  DMA_HEAP_VALID_HEAP_FLAGS);
-	if (IS_ERR(db)) {
-		pr_info("XAGA-HEAP alloc 0x%zx from %s failed (%ld), retrying system\n",
-			size, *used ? *used : "?", PTR_ERR(db));
-		h = dma_heap_find("system");
-		if (h) {
-			*used = "system";
-			db = dma_heap_buffer_alloc(h, size,
-					O_RDWR | O_CLOEXEC,
-					DMA_HEAP_VALID_HEAP_FLAGS);
-		}
+	if (!table->nents)
+		return false;
+	expected = sg_dma_address(table->sgl);
+	for_each_sgtable_dma_sg(table, sg, i) {
+		if (sg_dma_address(sg) != expected)
+			break;
+		expected += sg_dma_len(sg);
+		span += sg_dma_len(sg);
+		if (span >= size)
+			return true;
 	}
-
-	return db;
+	return false;
 }
 
 int isp71_allocate_working_buffer(struct mtk_hcp *hcp_dev, unsigned int mode)
 {
-	enum isp71_rsv_mem_id_t id;
-	struct mtk_hcp_reserve_mblock *mblock;
-	unsigned int block_num;
-	struct sg_table *sgt;
-	struct dma_buf_attachment *attach;
-	const char *heap_name;
-	void *buf_ptr;
+	struct mtk_hcp_reserve_mblock *blocks = mode ?
+		hcp_dev->data->smblock : hcp_dev->data->mblock;
+	unsigned int count = hcp_dev->data->block_num;
+	unsigned int id;
+	int ret = 0;
 
-	if (mode)
-		mblock = hcp_dev->data->smblock;
-	else
-		mblock = hcp_dev->data->mblock;
-
-	mb = mblock;
-	block_num = hcp_dev->data->block_num;
-	for (id = 0; id < block_num; id++) {
-		if (mblock[id].is_dma_buf) {
-			switch (id) {
-			case IMG_MEM_G_ID:
-				/* all supported heap name you can find with cmd */
-				/* (ls /dev/dma_heap/) in shell */
-				mblock[id].d_buf = xaga_alloc_reserve(
-					id, mblock[id].size, &heap_name);
-				if (IS_ERR(mblock[id].d_buf)) {
-					pr_info("pdma_heap find fail\n");
-					return -1;
-				}
-				pr_info("XAGA-HEAP id=%u name=%s heap=%s size=0x%x\n",
-					id, mblock[id].name, heap_name, mblock[id].size);
-
-				mtk_dma_buf_set_name(mblock[id].d_buf, mblock[id].name);
-
-				mblock[id].attach = dma_buf_attach(
-				mblock[id].d_buf, hcp_dev->dev);
-				attach = mblock[id].attach;
-				if (IS_ERR(attach)) {
-					pr_info("dma_buf_attach fail :%lld\n",
-					PTR_ERR(attach));
-					return -1;
-				}
-
-				mblock[id].sgt = dma_buf_map_attachment(attach,
-				DMA_BIDIRECTIONAL);
-				sgt = mblock[id].sgt;
-				if (IS_ERR(sgt)) {
-					dma_buf_detach(mblock[id].d_buf, attach);
-					pr_info("dma_buf_map_attachment fail sgt:%lld\n",
-					PTR_ERR(sgt));
-					return -1;
-				}
-				mblock[id].start_phys = sg_dma_address(sgt->sgl);
-				mblock[id].start_dma =
-				mblock[id].start_phys;
-				if (dma_buf_vmap(mblock[id].d_buf, &mblock[id].map)) {
-					pr_info("dma_buf_vmap fail\n");
-					return -1;
-				}
-				buf_ptr = mblock[id].map.vaddr;
-				if (!buf_ptr) {
-					pr_info("sg_dma_address fail\n");
-					return -1;
-				}
-				mblock[id].start_virt = buf_ptr;
-				mblock[id].fd =
-				dma_buf_fd(mblock[id].d_buf,
-				O_RDWR | O_CLOEXEC);
-				dma_buf_get(mblock[id].fd);
-				dma_buf_begin_cpu_access(mblock[id].d_buf, DMA_BIDIRECTIONAL);
-				kref_init(&mblock[id].kref);
-				pr_info("%s:[HCP][%s] phys:0x%llx, virt:0x%llx, dma:0x%llx, size:0x%llx, is_dma_buf:%d, fd:%d, d_buf:0x%llx\n",
-					__func__, mblock[id].name, isp71_get_reserve_mem_phys(id),
-					isp71_get_reserve_mem_virt(id),
-					isp71_get_reserve_mem_dma(id),
-					isp71_get_reserve_mem_size(id),
-					mblock[id].is_dma_buf,
-					isp71_get_reserve_mem_fd(id),
-					mblock[id].d_buf);
-				break;
-			default:
-
-				/* all supported heap name you can find with cmd */
-				/* (ls /dev/dma_heap/) in shell */
-				mblock[id].d_buf = xaga_alloc_reserve(
-					id, mblock[id].size, &heap_name);
-				if (IS_ERR(mblock[id].d_buf)) {
-					pr_info("pdma_heap find fail\n");
-					return -1;
-				}
-				pr_info("XAGA-HEAP id=%u name=%s heap=%s size=0x%x\n",
-					id, mblock[id].name, heap_name, mblock[id].size);
-
-				mtk_dma_buf_set_name(mblock[id].d_buf, mblock[id].name);
-
-				mblock[id].attach = dma_buf_attach(
-				mblock[id].d_buf, hcp_dev->dev);
-				attach = mblock[id].attach;
-				if (IS_ERR(attach)) {
-					pr_info("dma_buf_attach fail :%lld\n",
-					PTR_ERR(attach));
-					return -1;
-				}
-
-				mblock[id].sgt = dma_buf_map_attachment(attach,
-				DMA_TO_DEVICE);
-				sgt = mblock[id].sgt;
-				if (IS_ERR(sgt)) {
-					dma_buf_detach(mblock[id].d_buf, attach);
-					pr_info("dma_buf_map_attachment fail sgt:%lld\n",
-					PTR_ERR(sgt));
-					return -1;
-				}
-				mblock[id].start_phys = sg_dma_address(sgt->sgl);
-				mblock[id].start_dma =
-				mblock[id].start_phys;
-				if (dma_buf_vmap(mblock[id].d_buf, &mblock[id].map)) {
-					pr_info("dma_buf_vmap fail\n");
-					return -1;
-				}
-				buf_ptr = mblock[id].map.vaddr;
-				if (!buf_ptr) {
-					pr_info("sg_dma_address fail\n");
-					return -1;
-				}
-				mblock[id].start_virt = buf_ptr;
-				mblock[id].fd =
-				dma_buf_fd(mblock[id].d_buf,
-				O_RDWR | O_CLOEXEC);
-				dma_buf_get(mblock[id].fd);
-				break;
-			}
-		} else {
-			mblock[id].start_virt =
-				kzalloc(mblock[id].size,
-					GFP_KERNEL);
-			mblock[id].start_phys =
-				virt_to_phys(
-					mblock[id].start_virt);
-			mblock[id].start_dma = 0;
-		}
-		pr_debug(
-			"%s: [HCP][mem_reserve-%d] phys:0x%llx, virt:0x%llx, dma:0x%llx, size:0x%llx, is_dma_buf:%d, fd:%d, d_buf:0x%llx\n",
-			__func__, id, isp71_get_reserve_mem_phys(id),
-			isp71_get_reserve_mem_virt(id),
-			isp71_get_reserve_mem_dma(id),
-			isp71_get_reserve_mem_size(id),
-			mblock[id].is_dma_buf,
-			isp71_get_reserve_mem_fd(id),
-			mblock[id].d_buf);
+	if (!blocks || count <= IMG_MEM_G_ID || count > NUMS_MEM_ID)
+		return -EINVAL;
+	mutex_lock(&isp71_working_lock);
+	if (isp71_working_active || isp71_gce_users) {
+		ret = -EBUSY;
+		goto unlock;
 	}
+	for (id = 0; id < count; id++) {
+		struct mtk_hcp_reserve_mblock *block = &blocks[id];
+		enum dma_data_direction direction = id == IMG_MEM_G_ID ?
+			DMA_BIDIRECTIONAL : DMA_TO_DEVICE;
+		struct dma_heap *heap;
 
-	return 0;
+		if (id == IMG_MEM_FOR_HW_ID)
+			continue;
+		if (!block->is_dma_buf) {
+			block->start_virt = kzalloc(block->size, GFP_KERNEL);
+			if (!block->start_virt) {
+				ret = -ENOMEM;
+				goto rollback;
+			}
+			continue;
+		}
+		heap = dma_heap_find(id == IMG_MEM_G_ID ? "mtk_mm" : "mtk_mm-uncached");
+		if (!heap) {
+			ret = -ENODEV;
+			goto rollback;
+		}
+		block->d_buf = dma_heap_buffer_alloc(heap, block->size,
+			O_RDWR | O_CLOEXEC, DMA_HEAP_VALID_HEAP_FLAGS);
+		dma_heap_put(heap);
+		if (IS_ERR(block->d_buf)) {
+			ret = PTR_ERR(block->d_buf);
+			block->d_buf = NULL;
+			goto rollback;
+		}
+		mtk_dma_buf_set_name(block->d_buf, block->name);
+		block->attach = dma_buf_attach(block->d_buf, hcp_dev->dev);
+		if (IS_ERR(block->attach)) {
+			ret = PTR_ERR(block->attach);
+			goto rollback;
+		}
+		block->sgt = dma_buf_map_attachment_unlocked(block->attach, direction);
+		if (IS_ERR(block->sgt)) {
+			ret = PTR_ERR(block->sgt);
+			goto rollback;
+		}
+		if (!isp71_contiguous_iova(block->sgt, block->size)) {
+			ret = -EINVAL;
+			goto rollback;
+		}
+		block->start_phys = sg_dma_address(block->sgt->sgl);
+		block->start_dma = block->start_phys;
+		if (id == IMG_MEM_G_ID) {
+			ret = dma_buf_begin_cpu_access(block->d_buf, direction);
+			if (ret)
+				goto rollback;
+			isp71_cpu_access[id] = true;
+		}
+		block->start_virt = mtk_imgsys_vmap(block->d_buf);
+		if (IS_ERR_OR_NULL(block->start_virt)) {
+			ret = block->start_virt ? PTR_ERR(block->start_virt) : -ENOMEM;
+			goto rollback;
+		}
+		block->fd = get_unused_fd_flags(O_CLOEXEC);
+		if (block->fd < 0) {
+			ret = block->fd;
+			goto rollback;
+		}
+		isp71_reserved_fd[id] = true;
+	}
+	/* Reserve every FD before publication: rollback never has to close a
+	 * userspace-owned descriptor, and the driver keeps its own DMA-BUF ref.
+	 */
+	for (id = 0; id < count; id++) {
+		if (!isp71_reserved_fd[id])
+			continue;
+		get_dma_buf(blocks[id].d_buf);
+		fd_install(blocks[id].fd, blocks[id].d_buf->file);
+		isp71_reserved_fd[id] = false;
+	}
+	mb = blocks;
+	isp71_block_count = count;
+	isp71_working_active = true;
+	kref_init(&blocks[IMG_MEM_G_ID].kref);
+	goto unlock;
+rollback:
+	/* The failing block may already own a prefix of its resources. */
+	do {
+		isp71_free_block(&blocks[id], id);
+	} while (id--);
+unlock:
+	mutex_unlock(&isp71_working_lock);
+	return ret;
 }
 EXPORT_SYMBOL(isp71_allocate_working_buffer);
 
 static void gce_release(struct kref *ref)
 {
-	struct mtk_hcp_reserve_mblock *mblock =
+	struct mtk_hcp_reserve_mblock *block =
 		container_of(ref, struct mtk_hcp_reserve_mblock, kref);
 
-	dma_buf_vunmap(mblock->d_buf, &mblock->map);
-	/* free iova */
-	dma_buf_unmap_attachment(mblock->attach, mblock->sgt, DMA_BIDIRECTIONAL);
-	dma_buf_detach(mblock->d_buf, mblock->attach);
-	dma_buf_end_cpu_access(mblock->d_buf, DMA_BIDIRECTIONAL);
-	dma_buf_put(mblock->d_buf);
-	pr_info("%s:[HCP][%s] phys:0x%llx, virt:0x%llx, dma:0x%llx, size:0x%llx, is_dma_buf:%d, fd:%d, d_buf:0x%llx\n",
-		__func__, mblock->name, isp71_get_reserve_mem_phys(IMG_MEM_G_ID),
-		isp71_get_reserve_mem_virt(IMG_MEM_G_ID),
-		isp71_get_reserve_mem_dma(IMG_MEM_G_ID),
-		isp71_get_reserve_mem_size(IMG_MEM_G_ID),
-		mblock->is_dma_buf,
-		isp71_get_reserve_mem_fd(IMG_MEM_G_ID),
-		mblock->d_buf);
-	// close fd in user space driver, you can't close fd in kernel site
-	// dma_heap_buffer_free(mblock[id].d_buf);
-	//dma_buf_put(my_dma_buf);
-	//also can use this api, but not recommended
-	mblock->mem_priv = NULL;
-	mblock->mmap_cnt = 0;
-	mblock->start_dma = 0x0;
-	mblock->start_virt = 0x0;
-	mblock->start_phys = 0x0;
-	mblock->d_buf = NULL;
-	mblock->fd = -1;
-	mblock->pIonHandle = NULL;
-	mblock->attach = NULL;
-	mblock->sgt = NULL;
-	pr_info("%s", __func__);
+	isp71_free_block(block, IMG_MEM_G_ID);
 }
 
 
 int isp71_release_working_buffer(struct mtk_hcp *hcp_dev)
 {
-	enum isp71_rsv_mem_id_t id;
-	struct mtk_hcp_reserve_mblock *mblock;
-	unsigned int block_num;
+	unsigned int id;
 
-	mblock = mb;
-	block_num = hcp_dev->data->block_num;
-
-	/* release reserved memory */
-	for (id = 0; id < NUMS_MEM_ID; id++) {
-		if (mblock[id].is_dma_buf) {
-			switch (id) {
-			case IMG_MEM_G_ID:
-				kref_put(&mblock[id].kref, gce_release);
-				break;
-			default:
-				/* free va */
-				dma_buf_vunmap(mblock[id].d_buf, &mblock[id].map);
-				/* free iova */
-				dma_buf_unmap_attachment(mblock[id].attach,
-				mblock[id].sgt, DMA_TO_DEVICE);
-				dma_buf_detach(mblock[id].d_buf,
-				mblock[id].attach);
-				dma_buf_put(mblock[id].d_buf);
-				// close fd in user space driver, you can't close fd in kernel site
-				// dma_heap_buffer_free(mblock[id].d_buf);
-				//dma_buf_put(my_dma_buf);
-				//also can use this api, but not recommended
-				mblock[id].mem_priv = NULL;
-				mblock[id].mmap_cnt = 0;
-				mblock[id].start_dma = 0x0;
-				mblock[id].start_virt = 0x0;
-				mblock[id].start_phys = 0x0;
-				mblock[id].d_buf = NULL;
-				mblock[id].fd = -1;
-				mblock[id].pIonHandle = NULL;
-				mblock[id].attach = NULL;
-				mblock[id].sgt = NULL;
-				break;
-			}
-		} else {
-			kfree(mblock[id].start_virt);
-			mblock[id].start_virt = 0x0;
-			mblock[id].start_phys = 0x0;
-			mblock[id].start_dma = 0x0;
-			mblock[id].mmap_cnt = 0;
-		}
-		pr_debug(
-			"%s: [HCP][mem_reserve-%d] phys:0x%llx, virt:0x%llx, dma:0x%llx, size:0x%llx, is_dma_buf:%d, fd:%d\n",
-			__func__, id, isp71_get_reserve_mem_phys(id),
-			isp71_get_reserve_mem_virt(id),
-			isp71_get_reserve_mem_dma(id),
-			isp71_get_reserve_mem_size(id),
-			mblock[id].is_dma_buf,
-			isp71_get_reserve_mem_fd(id));
+	mutex_lock(&isp71_working_lock);
+	if (!isp71_working_active)
+		goto unlock;
+	isp71_working_active = false;
+	for (id = isp71_block_count; id-- > 0;) {
+		if (id == IMG_MEM_G_ID)
+			kref_put(&mb[id].kref, gce_release);
+		else
+			isp71_free_block(&mb[id], id);
 	}
-
+unlock:
+	mutex_unlock(&isp71_working_lock);
 	return 0;
 }
 EXPORT_SYMBOL(isp71_release_working_buffer);
@@ -905,14 +777,59 @@ int isp71_get_init_info(struct img_init_info *info)
 
 static int isp71_put_gce(void)
 {
-	kref_put(&mb[IMG_MEM_G_ID].kref, gce_release);
-	return 0;
+	int ret = 0;
+
+	mutex_lock(&isp71_working_lock);
+	if (!mb || !isp71_gce_users) {
+		ret = -EINVAL;
+	} else {
+		isp71_gce_users--;
+		kref_put(&mb[IMG_MEM_G_ID].kref, gce_release);
+	}
+	mutex_unlock(&isp71_working_lock);
+	return ret;
 }
 
 static int isp71_get_gce(void)
 {
-	kref_get(&mb[IMG_MEM_G_ID].kref);
-	return 0;
+	int ret = 0;
+
+	mutex_lock(&isp71_working_lock);
+	if (!mb || (!isp71_working_active && !isp71_gce_users)) {
+		ret = -ENODEV;
+	} else {
+		kref_get(&mb[IMG_MEM_G_ID].kref);
+		isp71_gce_users++;
+	}
+	mutex_unlock(&isp71_working_lock);
+	return ret;
+}
+
+/* Snapshot address and actual extent under the same lock as its lease. */
+static int isp71_acquire_gce_region(void **base, size_t *size)
+{
+	struct mtk_hcp_reserve_mblock *block;
+	int ret = -ENODEV;
+
+	if (!base || !size)
+		return -EINVAL;
+	*base = NULL;
+	*size = 0;
+	mutex_lock(&isp71_working_lock);
+	if (!mb || (!isp71_working_active && !isp71_gce_users))
+		goto unlock;
+	block = &mb[IMG_MEM_G_ID];
+	if (IS_ERR_OR_NULL(block->start_virt) || IS_ERR_OR_NULL(block->d_buf) ||
+	    !block->size || block->size > block->d_buf->size)
+		goto unlock;
+	kref_get(&block->kref);
+	isp71_gce_users++;
+	*base = block->start_virt;
+	*size = block->size;
+	ret = 0;
+unlock:
+	mutex_unlock(&isp71_working_lock);
+	return ret;
 }
 
 struct mtk_hcp_data isp71_hcp_data = {
@@ -926,4 +843,5 @@ struct mtk_hcp_data isp71_hcp_data = {
 	.get_gce = isp71_get_gce,
 	.put_gce = isp71_put_gce,
 	.get_hwid_virt = isp71_get_hwid_virt,
+	.acquire_gce_region = isp71_acquire_gce_region,
 };

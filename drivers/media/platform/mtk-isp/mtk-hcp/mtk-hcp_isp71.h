@@ -29,14 +29,6 @@ enum isp71_rsv_mem_id_t {
 int isp71_release_working_buffer(struct mtk_hcp *hcp_dev);
 int isp71_allocate_working_buffer(struct mtk_hcp *hcp_dev, unsigned int mode);
 int isp71_get_init_info(struct img_init_info *info);
-
-/* mainline port: the ISP71 reserve-memory table is private to this file, so the
- * generic mtk_hcp_get_reserve_mem_*() accessors read the wrong array. */
-phys_addr_t isp71_get_reserve_mem_phys(unsigned int id);
-void *isp71_get_reserve_mem_virt(unsigned int id);
-phys_addr_t isp71_get_reserve_mem_dma(unsigned int id);
-phys_addr_t isp71_get_reserve_mem_size(unsigned int id);
-uint32_t isp71_get_reserve_mem_fd(unsigned int id);
 void *isp71_get_gce_virt(void);
 void *isp71_get_hwid_virt(void);
 

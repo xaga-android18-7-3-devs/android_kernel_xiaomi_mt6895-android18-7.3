@@ -1,3 +1,6 @@
+#include <linux/hashtable.h>
+#include <linux/vmalloc.h>
+#include <linux/of_platform.h>
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2020 MediaTek Inc.
@@ -13,7 +16,7 @@
 #include <linux/of_address.h>
 #include <linux/pm_runtime.h>
 #include <linux/remoteproc.h>
-#include <dt-bindings/memory/mtk-memory-port.h>
+#include <dt-bindings/memory/mtk-memory-port-vendor.h>
 
 // drivers/misc/mediatek/iommu/
 #include "iommu_debug.h"

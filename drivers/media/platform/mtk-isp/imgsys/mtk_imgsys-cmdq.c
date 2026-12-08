@@ -1,3 +1,9 @@
+#include "mtk_imgsys-metadata.h"
+#include "mtk-hcp.h"
+#include "mtk_imgsys-connection.h"
+#include <linux/hashtable.h>
+#include <linux/vmalloc.h>
+#include <linux/of_platform.h>
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2018 MediaTek Inc.
@@ -7,7 +13,6 @@
  */
 
 #include <linux/platform_device.h>
-#include <linux/vmalloc.h>
 #include <linux/soc/mediatek/mtk-cmdq-ext.h>
 #include <linux/pm_opp.h>
 #include <linux/pm_runtime.h>
@@ -63,7 +68,7 @@ void imgsys_cmdq_init(struct mtk_imgsys_dev *imgsys_dev, const int nr_imgsys_dev
 	struct device *dev = imgsys_dev->dev;
 	u32 idx = 0;
 
-	pr_info("%s: +, dev(0x%x), num(%d)\n", __func__, dev, nr_imgsys_dev);
+	pr_info("%s: +, dev(0x%p), num(%d)\n", __func__, dev, nr_imgsys_dev);
 
 	/* Only first user has to do init work queue */
 	if (nr_imgsys_dev == 1) {
@@ -81,14 +86,14 @@ void imgsys_cmdq_init(struct mtk_imgsys_dev *imgsys_dev, const int nr_imgsys_dev
 		/* request thread by index (in dts) 0 */
 		for (idx = 0; idx < IMGSYS_ENG_MAX; idx++) {
 			imgsys_clt[idx] = cmdq_mbox_create(dev, idx);
-			pr_info("%s: cmdq_mbox_create(%d, 0x%x)\n", __func__, idx, imgsys_clt[idx]);
+			pr_info("%s: cmdq_mbox_create(%d, 0x%p)\n", __func__, idx, imgsys_clt[idx]);
 		}
 		#if IMGSYS_SECURE_ENABLE
 		/* request for imgsys secure gce thread */
 		for (idx = IMGSYS_ENG_MAX; idx < (IMGSYS_ENG_MAX + IMGSYS_SEC_THD); idx++) {
 			imgsys_sec_clt[idx-IMGSYS_ENG_MAX] = cmdq_mbox_create(dev, idx);
 			pr_info(
-				"%s: cmdq_mbox_create sec_thd(%d, 0x%x)\n",
+				"%s: cmdq_mbox_create sec_thd(%d, 0x%p)\n",
 				__func__, idx, imgsys_sec_clt[idx-IMGSYS_ENG_MAX]);
 		}
 		#endif
@@ -171,7 +176,7 @@ void imgsys_cmdq_streamoff(struct mtk_imgsys_dev *imgsys_dev)
 	for (idx = 0; idx < IMGSYS_ENG_MAX; idx++) {
 		cmdq_mbox_stop(imgsys_clt[idx]);
 		dev_dbg(imgsys_dev->dev,
-			"%s: calling cmdq_mbox_stop(%d, 0x%x)\n",
+			"%s: calling cmdq_mbox_stop(%d, 0x%p)\n",
 			__func__, idx, imgsys_clt[idx]);
 	}
 	#endif
@@ -204,7 +209,7 @@ static void imgsys_cmdq_cmd_dump(struct swfrm_info_t *frm_info, u32 frm_idx)
 	cmd_ofst = sizeof(struct GCERecoder);
 
 	pr_info(
-	"%s: +, req fd/no(%d/%d) frame no(%d) frm(%d/%d), cmd_oft(0x%x/0x%x), cmd_len(%d), num(%d), sz_per_cmd(%d), frm_blk(%d), hw_comb(0x%x)\n",
+	"%s: +, req fd/no(%d/%d) frame no(%d) frm(%d/%d), cmd_oft(0x%x/0x%x), cmd_len(%d), num(%d), sz_per_cmd(%zu), frm_blk(%d), hw_comb(0x%x)\n",
 		__func__, frm_info->request_fd, frm_info->request_no, frm_info->frame_no,
 		frm_idx, frm_info->total_frmnum, cmd_buf->cmd_offset, cmd_ofst,
 		cmd_buf->curr_length, cmd_num, sizeof(struct Command), cmd_buf->frame_block,
@@ -223,20 +228,17 @@ static void imgsys_cmdq_cmd_dump(struct swfrm_info_t *frm_info, u32 frm_idx)
 		switch (cmd[cmd_idx].opcode) {
 		case IMGSYS_CMD_READ:
 			pr_info(
-			"%s: READ with source(0x%08lx) target(0x%08lx) mask(0x%08x)\n", __func__,
+			"%s: READ with source(0x%08llx) target(0x%08llx) mask(0x%08x)\n", __func__,
 				cmd[cmd_idx].u.source, cmd[cmd_idx].u.target, cmd[cmd_idx].u.mask);
 			break;
 		case IMGSYS_CMD_WRITE:
-			/* XAGA debug: pr_info, not pr_debug, so a captured dump
-			 * contains the register write list (matches 5.10).
-			 */
-			pr_info(
-			"%s: WRITE with addr(0x%08lx) value(0x%08x) mask(0x%08x)\n", __func__,
+			pr_debug(
+			"%s: WRITE with addr(0x%08llx) value(0x%08x) mask(0x%08x)\n", __func__,
 				cmd[cmd_idx].u.address, cmd[cmd_idx].u.value, cmd[cmd_idx].u.mask);
 			break;
 		case IMGSYS_CMD_POLL:
 			pr_info(
-			"%s: POLL with addr(0x%08lx) value(0x%08x) mask(0x%08x)\n", __func__,
+			"%s: POLL with addr(0x%08llx) value(0x%08x) mask(0x%08x)\n", __func__,
 				cmd[cmd_idx].u.address, cmd[cmd_idx].u.value, cmd[cmd_idx].u.mask);
 			break;
 		case IMGSYS_CMD_WAIT:
@@ -270,469 +272,150 @@ static void imgsys_cmdq_cmd_dump(struct swfrm_info_t *frm_info, u32 frm_idx)
 	}
 }
 
-#include <linux/workqueue.h>
-#include <linux/jiffies.h>
-#include <linux/delay.h>
-#include <linux/iommu.h>
-#include <soc/mediatek/smi.h>
+/* Exposed packets stay reachable even if a mailbox error has no callback. */
+static LIST_HEAD(imgsys_cmdq_pending_packets);
+static DEFINE_SPINLOCK(imgsys_cmdq_pending_lock);
 
-/*
- * XAGA debug: TRAW/LTRAW stall probe.
- *
- * Both kernels submit byte-identical CMDQ packets, yet on 7.3 the imgsys GCE
- * never sees IMGSYS_CMDQ_EVENT_IMG_TRAW0_CQ_THR_DONE_TRAW0_0 (event 129) and
- * times out waiting for it.  camsys is known-good on 7.3 (the TG delivers
- * frames at 30 fps), so the open question is what the imgsys blocks actually
- * do once the GCE has programmed them.
- *
- * Everything here reads the hardware through our own ioremap, so it does not
- * depend on the module dump code and cannot be misled by a wrong dump base.
- *
- *   XAGA-FULL[n]  complete dump of the TOP/TRAW/TRAWDMA/LTRAW register pages,
- *                 taken at the same fixed points on both kernels so the
- *                 programmed state can be diffed word by word.
- *   XAGA-HB[n]    periodic sampling that prints only the words which changed
- *                 since the previous sample.  A block fed at 30 fps keeps
- *                 changing; the block that has stopped running goes quiet, so
- *                 this pins down which stage dies and when, relative to the
- *                 flush.
- *   XAGA-PKT[n]   the decoded CMDQ write list, as before.
- *   XAGA-PWR[n]   a compact snapshot of the key words, paired with the
- *                 packet of the same index.
- *   XAGA-SUB      a submission count every 30 packets, so a HAL that stalls
- *                 after the first packet is visible even once the dumps have
- *                 been used up.
- *
- * Every access first checks the imgsys clock-gate status register: reading a
- * register while its block is clock-gated can hang the interconnect, so a
- * gated block is reported and skipped instead of touched.
- */
-#define XAGA_PKT_N	8	/* decoded CMDQ write lists */
-#define XAGA_PWR_N	2	/* compact power/clock snapshots */
-#define XAGA_HB_N	25	/* heartbeat samples */
-#define XAGA_HB_MS	100	/* heartbeat interval in ms */
-#define XAGA_HB_CHG	6	/* changed words printed per block per sample */
-#define XAGA_IDLE_MS	2000	/* gap that starts a new capture session */
-
-struct xaga_blk {
-	const char *name;
-	unsigned long pa;
-	unsigned int words;
-	unsigned int gate_bit;	/* IMGSYS_TOP cg_sta bit; 0xff = no gate */
-	void __iomem *va;
+struct imgsys_cmdq_submission {
+	struct kref refs;
+	struct work_struct release_work;
+	struct list_head link;
+	struct mtk_imgsys_dev *dev;
+	struct mtk_imgsys_pipe *pipe;
+	struct mtk_imgsys_request *job;
+	struct swfrm_info_t *frame;
+	u32 *timestamps;
+	dma_addr_t timestamp_dma;
+	char *log;
+	bool qos_owned;
+	bool producer_failed;
+	bool completion_notified;
 };
 
-static struct xaga_blk xaga_blks[] = {
-	{ "TOP",     0x15000000, 0x40, 0xff, NULL },
-	{ "TRAW",    0x15020000, 0xc0, 1,    NULL },
-	{ "TRAWDMA", 0x15024000, 0x20, 1,    NULL },
-	{ "LTRAW",   0x15040000, 0xc0, 2,    NULL },
-};
+static LIST_HEAD(imgsys_cmdq_submissions);
+static DEFINE_SPINLOCK(imgsys_cmdq_submission_lock);
 
-static struct delayed_work xaga_reg_work[XAGA_PWR_N];
-static struct delayed_work xaga_hb_work;
-static struct delayed_work xaga_full_work;
-static struct mtk_imgsys_dev *xaga_dump_idev;
-static u32 xaga_prev[ARRAY_SIZE(xaga_blks)][0x100];
-static bool xaga_prev_ok[ARRAY_SIZE(xaga_blks)];
-static int xaga_hb_sample;
-static int xaga_full_round;
-static int xaga_sub_total;
-static unsigned long xaga_t0;
-static unsigned long xaga_last_sub;
-static bool xaga_probes_init;
-
-static bool xaga_map(void)
+static void imgsys_cmdq_submission_finish(struct work_struct *work)
 {
-	int i;
+	struct imgsys_cmdq_submission *sub =
+		container_of(work, struct imgsys_cmdq_submission, release_work);
+	struct mtk_imgsys_dev *dev = sub->dev;
+	struct mtk_imgsys_request *job = sub->job;
+	struct mtk_imgsys_pipe *pipe = sub->pipe;
+	unsigned long flags;
 
-	for (i = 0; i < ARRAY_SIZE(xaga_blks); i++) {
-		if (xaga_blks[i].va)
-			continue;
-		xaga_blks[i].va = ioremap(xaga_blks[i].pa,
-					  xaga_blks[i].words * sizeof(u32));
-		if (!xaga_blks[i].va) {
-			pr_info("XAGA map failed for %s\n", xaga_blks[i].name);
-			return false;
-		}
+	/* The producer and every exposed packet have released their references. */
+	if (sub->qos_owned) {
+		mutex_lock(&dev->dvfs_qos_lock);
+#if DVFS_QOS_READY
+		mtk_imgsys_mmdvfs_mmqos_cal(dev, sub->frame, 0);
+		mtk_imgsys_mmdvfs_set(dev, sub->frame, 0);
+#if IMGSYS_QOS_SET_REAL
+		mtk_imgsys_mmqos_set(dev, sub->frame, 0);
+#elif IMGSYS_QOS_SET_BY_SCEN
+		mtk_imgsys_mmqos_set_by_scen(dev, sub->frame, 0);
+#endif
+#endif
+		mutex_unlock(&dev->dvfs_qos_lock);
 	}
-
-	return true;
+	if (sub->timestamps)
+		cmdq_mbox_buf_free(imgsys_clt[0], sub->timestamps, sub->timestamp_dma);
+	if (!sub->completion_notified)
+		sub->frame->hw_ts_log = NULL;
+	vfree(sub->log);
+	spin_lock_irqsave(&imgsys_cmdq_submission_lock, flags);
+	list_del_init(&sub->link);
+	spin_unlock_irqrestore(&imgsys_cmdq_submission_lock, flags);
+	vfree(sub);
+	mtk_hcp_put_gce_buffer(dev->scp_pdev);
+	mtk_imgsys_job_put(job, pipe);
 }
 
-/* mtk_clk_gate_ops_setclr defines a gate as enabled when its bit is CLEAR. */
-static bool xaga_blk_alive(const struct xaga_blk *b)
+static void imgsys_cmdq_submission_release(struct kref *ref)
 {
-	if (b->gate_bit == 0xff)
-		return true;
+	struct imgsys_cmdq_submission *sub =
+		container_of(ref, struct imgsys_cmdq_submission, refs);
 
-	return !(readl(xaga_blks[0].va) & BIT(b->gate_bit));
+	/* Final cleanup can sleep and must never run inside a mailbox callback. */
+	WARN_ON_ONCE(!queue_work(imgsys_cmdq_wq, &sub->release_work));
 }
 
-/*
- * Reading a register of a powered-off block can hang the interconnect, so every
- * probe first checks that the pipeline is still streamed on.  imgsys_stream_cnt
- * is bumped by the streamon path and dropped again on streamoff.
- */
-static bool xaga_powered(void)
+static struct imgsys_cmdq_submission *
+imgsys_cmdq_submission_create(struct mtk_imgsys_dev *dev, struct swfrm_info_t *frame)
 {
-	struct mtk_imgsys_dev *idev = xaga_dump_idev;
+	struct imgsys_cmdq_submission *sub;
+	struct mtk_imgsys_pipe *pipe = frame->pipe;
+	struct mtk_imgsys_request *job;
+	unsigned long flags;
 
-	return idev && READ_ONCE(idev->imgsys_stream_cnt) > 0;
+	sub = vzalloc(sizeof(*sub));
+	if (!sub)
+		return NULL;
+	job = mtk_imgsys_job_get(pipe, frame->handle, frame->req);
+	if (!job) {
+		vfree(sub);
+		return NULL;
+	}
+	if (mtk_hcp_get_gce_buffer(dev->scp_pdev)) {
+		mtk_imgsys_job_put(job, pipe);
+		vfree(sub);
+		return NULL;
+	}
+	kref_init(&sub->refs); /* producer; packets get their own reference */
+	INIT_WORK(&sub->release_work, imgsys_cmdq_submission_finish);
+	INIT_LIST_HEAD(&sub->link);
+	sub->dev = dev;
+	sub->pipe = pipe;
+	sub->job = job;
+	sub->frame = frame;
+	spin_lock_irqsave(&imgsys_cmdq_submission_lock, flags);
+	list_add_tail(&sub->link, &imgsys_cmdq_submissions);
+	spin_unlock_irqrestore(&imgsys_cmdq_submission_lock, flags);
+	return sub;
 }
 
-/* Map a GCE hardware event number back to the name from the DT event table. */
-static const char *xaga_ev_name(u32 ev)
+static int imgsys_cmdq_pin_packet(struct mtk_imgsys_cb_param *cb)
 {
-	int i;
+	struct mtk_imgsys_pipe *pipe = cb->frm_info->pipe;
+	struct mtk_imgsys_request *job;
+	unsigned long flags;
+	int ret;
 
-	for (i = 0; i < ARRAY_SIZE(imgsys_event); i++)
-		if (imgsys_event[i].event == ev)
-			return imgsys_event[i].dts_name;
-
-	return "unknown";
+	job = mtk_imgsys_job_get(pipe, cb->frm_info->handle, cb->frm_info->req);
+	if (!job)
+		return -ENOENT;
+	ret = mtk_hcp_get_gce_buffer(cb->imgsys_dev->scp_pdev);
+	if (ret) {
+		mtk_imgsys_job_put(job, pipe);
+		return ret;
+	}
+	kref_get(&cb->submission->refs);
+	cb->pinned_job = job;
+	cb->pinned_pipe = pipe;
+	INIT_LIST_HEAD(&cb->pending_link);
+	spin_lock_irqsave(&imgsys_cmdq_pending_lock, flags);
+	list_add_tail(&cb->pending_link, &imgsys_cmdq_pending_packets);
+	spin_unlock_irqrestore(&imgsys_cmdq_pending_lock, flags);
+	return 0;
 }
 
-/*
- * XAGA debug: TRAW/LTRAW are descriptor driven -- block+0x20c/0x210 hold the
- * CQ descriptor IOVA and +0x214 its size, and the descriptor list is what the
- * engine actually executes before it can raise CQ_THR_DONE.  These offsets sit
- * outside the 0x00..0xff window dumped above, so read them explicitly, check
- * that the IOVA still translates, and dump the list the engine would consume.
- */
-static void xaga_desc_dump(int tag)
+static void imgsys_cmdq_unpin_packet(struct mtk_imgsys_cb_param *cb)
 {
-	struct iommu_domain *dom;
-	phys_addr_t tpa = 0, lpa = 0;
-	u64 tiova, liova;
-	u32 tsz, lsz;
+	struct mtk_imgsys_request *job = cb->pinned_job;
+	struct mtk_imgsys_pipe *pipe = cb->pinned_pipe;
+	unsigned long flags;
 
-	if (!xaga_powered() || !xaga_map())
+	if (!job)
 		return;
-
-	dom = xaga_dump_idev ? iommu_get_domain_for_dev(xaga_dump_idev->dev) : NULL;
-	tiova = ((u64)readl(xaga_blks[1].va + 0x210) << 32) |
-		readl(xaga_blks[1].va + 0x20c);
-	tsz = readl(xaga_blks[1].va + 0x214);
-	liova = ((u64)readl(xaga_blks[3].va + 0x210) << 32) |
-		readl(xaga_blks[3].va + 0x20c);
-	lsz = readl(xaga_blks[3].va + 0x214);
-
-	if (dom) {
-		tpa = iommu_iova_to_phys(dom, tiova);
-		lpa = iommu_iova_to_phys(dom, liova);
-	}
-
-	pr_info("XAGA-DESC[%d] traw iova=0x%llx pa=0x%llx sz=0x%x | ltraw iova=0x%llx pa=0x%llx sz=0x%x\n",
-		tag, tiova, (u64)tpa, tsz, liova, (u64)lpa, lsz);
-
-	if (tpa) {
-		void __iomem *va = ioremap_cache(tpa, 0x80);
-		int i;
-
-		if (!va)
-			return;
-
-		for (i = 0; i < 0x60; i += 0x10)
-			pr_info("XAGA-DESC[%d] %02x: %08x %08x %08x %08x\n",
-				tag, i, readl(va + i), readl(va + i + 4),
-				readl(va + i + 8), readl(va + i + 12));
-		iounmap(va);
-	}
-}
-
-static void xaga_full_dump(int tag)
-{
-	unsigned int i, w;
-
-	if (!xaga_powered() || !xaga_map()) {
-		pr_info("XAGA-FULL[%d] skipped, pipeline not powered\n", tag);
-		return;
-	}
-
-	pr_info("XAGA-FULL[%d] cg_sta=0x%08x\n", tag, readl(xaga_blks[0].va));
-
-	for (i = 0; i < ARRAY_SIZE(xaga_blks); i++) {
-		const struct xaga_blk *b = &xaga_blks[i];
-
-		if (!xaga_powered())
-			return;
-
-		if (!xaga_blk_alive(b)) {
-			pr_info("XAGA-FULL[%d] %-7s clock-gated, skipped\n",
-				tag, b->name);
-			continue;
-		}
-
-		for (w = 0; w + 8 <= b->words; w += 8)
-			pr_info("XAGA-FULL[%d] %-7s %02x: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-				tag, b->name, w * 4,
-				readl(b->va + (w + 0) * 4),
-				readl(b->va + (w + 1) * 4),
-				readl(b->va + (w + 2) * 4),
-				readl(b->va + (w + 3) * 4),
-				readl(b->va + (w + 4) * 4),
-				readl(b->va + (w + 5) * 4),
-				readl(b->va + (w + 6) * 4),
-				readl(b->va + (w + 7) * 4));
-	}
-}
-
-/*
- * Two full dumps per session: one 150ms after the first submission, when the
- * GCE has finished programming but no completion event has fired yet, and one
- * about a second later, which catches a stream that started and then stalled.
- */
-static void xaga_full_fn(struct work_struct *work)
-{
-	xaga_full_dump(xaga_full_round + 2);
-	if (xaga_full_round == 0)
-		xaga_desc_dump(1);
-	if (xaga_full_round++ == 0)
-		schedule_delayed_work(&xaga_full_work, msecs_to_jiffies(900));
-}
-
-
-/*
-
-
-
-/*
- * XAGA debug: read the imgsys LARBs directly.
- *
- * mtk_smi_dbg_hang_detect() only reports a LARB when it is runtime-active and
- * its STAT register reads non-zero five times in a row, so silence there is
- * ambiguous.  Read the same registers ourselves: STAT (0x0) says whether the
- * LARB has an outstanding transaction, and 0x380+4*port is the per-port
- * NONSEC_CON (mmu/security) configuration that the LARB needs in order to
- * translate.  Ports showing 0 mean the port was never configured.
- */
-static void xaga_larb_dump(int tag)
-{
-	static const unsigned long base[] = { 0x15001000, 0x15120000, 0x15230000 };
-	static const char *nm[] = { "larb9", "larb10", "larb11" };
-	int i;
-
-	for (i = 0; i < 3; i++) {
-		void __iomem *va = ioremap(base[i], 0x1000);
-
-		if (!va)
-			continue;
-
-		pr_info("XAGA-LARB[%d] %-6s stat=%08x 60=%08x 70=%08x 80=%08x b8=%08x p0=%08x p1=%08x p2=%08x p3=%08x\n",
-			tag, nm[i], readl(va + 0x0), readl(va + 0x60),
-			readl(va + 0x70), readl(va + 0x80), readl(va + 0xb8),
-			readl(va + 0x380), readl(va + 0x384),
-			readl(va + 0x388), readl(va + 0x38c));
-		iounmap(va);
-	}
-}
-/*
- * XAGA debug: SMI snapshot.
- *
- * Dump the SMI/LARB state with the same helper the display-underrun path uses,
- * so the numbers are directly comparable, and at the same logical moment on
- * both kernels: sample 5 of the heartbeat (~500ms after the first packet, when
- * 7.3 is already stalled but 5.10 is streaming) and again at the imgsys
- * timeout.  The per-port/ostd state tells us whether the stalled engine ever
- * issued a memory transaction at all.
- */
-static void xaga_smi_dump(int tag, u32 event)
-{
-	static unsigned int done;
-	unsigned int bit = BIT(tag);
-
-	if (!xaga_powered() || (done & bit))
-		return;
-
-	done |= bit;
-	pr_info("XAGA-SMI[%d] %s event=%u (%s)\n", tag,
-		tag == 5 ? "sample" : "timeout", event, xaga_ev_name(event));
-	mtk_smi_dbg_hang_detect("imgsys-trace");
-	xaga_larb_dump(tag);
-}
-
-
-static void xaga_hb_fn(struct work_struct *work)
-{
-	unsigned int i, w, nchg, shown;
-	u32 cur[0x100];
-
-	if (xaga_hb_sample >= XAGA_HB_N)
-		return;
-
-	if (!xaga_powered() || !xaga_map()) {
-		pr_info("XAGA-HB[%d] stopped, pipeline not powered\n",
-			xaga_hb_sample);
-		return;
-	}
-
-	pr_info("XAGA-HB[%d] t=%ums cg_sta=0x%08x\n", xaga_hb_sample,
-		jiffies_to_msecs(jiffies - xaga_t0), readl(xaga_blks[0].va));
-
-	for (i = 0; i < ARRAY_SIZE(xaga_blks); i++) {
-		const struct xaga_blk *b = &xaga_blks[i];
-
-		if (!xaga_powered()) {
-			pr_info("XAGA-HB[%d] stopped mid-sample, not powered\n",
-				xaga_hb_sample);
-			return;
-		}
-
-		if (!xaga_blk_alive(b)) {
-			pr_info("XAGA-HB[%d] %s clock-gated, skipped\n",
-				xaga_hb_sample, b->name);
-			xaga_prev_ok[i] = false;
-			continue;
-		}
-
-		nchg = 0;
-		shown = 0;
-		for (w = 0; w < b->words; w++) {
-			cur[w] = readl(b->va + w * 4);
-			if (xaga_prev_ok[i] && xaga_prev[i][w] != cur[w]) {
-				nchg++;
-				if (shown++ < XAGA_HB_CHG)
-					pr_info("XAGA-HB[%d] %s %02x: %08x -> %08x\n",
-						xaga_hb_sample, b->name, w * 4,
-						xaga_prev[i][w], cur[w]);
-			}
-			xaga_prev[i][w] = cur[w];
-		}
-
-		pr_info("XAGA-HB[%d] %s chg=%u/%u\n", xaga_hb_sample, b->name,
-			nchg, b->words);
-		xaga_prev_ok[i] = true;
-	}
-
-	if (xaga_hb_sample == 5) {
-		xaga_smi_dump(5, 0);
-	}
-
-	xaga_hb_sample++;
-	schedule_delayed_work(&xaga_hb_work, msecs_to_jiffies(XAGA_HB_MS));
-}
-
-/*
- * XAGA debug: power/clock snapshot taken at the same instant as the register
- * dump, using our own ioremap so it is independent of the module dump bases.
- *
- * IMGSYS_TOP + 0x0 is the imgsys clock gate status (mtk_clk_gate_ops_setclr
- * defines "enabled" as the bit being CLEAR): bit0 = LARB9, bit1 = TRAW0,
- * bit2 = TRAW1, bit3 = VCORE_GALS, bit8 = DIP0.
- *
- * The direct TRAW/LTRAW reads also cross-check imgsys_traw_debug_dump(): if
- * TRAW reads non-zero here but zero in the module dump, the dump is wrong.
- */
-static void xaga_pwr_snapshot(void)
-{
-	if (!xaga_map())
-		return;
-
-	pr_info("XAGA-PWR cg_sta=0x%08x cg_set=0x%08x cg_clr=0x%08x\n",
-		readl(xaga_blks[0].va + 0x0), readl(xaga_blks[0].va + 0x4),
-		readl(xaga_blks[0].va + 0x8));
-	pr_info("XAGA-PWR traw ctl=0x%08x c10=0x%08x c14=0x%08x c18=0x%08x c1c=0x%08x c20=0x%08x c24=0x%08x\n",
-		readl(xaga_blks[1].va + 0x0), readl(xaga_blks[1].va + 0x10),
-		readl(xaga_blks[1].va + 0x14), readl(xaga_blks[1].va + 0x18),
-		readl(xaga_blks[1].va + 0x1c), readl(xaga_blks[1].va + 0x20),
-		readl(xaga_blks[1].va + 0x24));
-	pr_info("XAGA-PWR ltraw ctl=0x%08x c10=0x%08x c1c=0x%08x\n",
-		readl(xaga_blks[3].va + 0x0), readl(xaga_blks[3].va + 0x10),
-		readl(xaga_blks[3].va + 0x1c));
-}
-
-static void xaga_reg_fn(struct work_struct *work)
-{
-	struct delayed_work *dw = container_of(work, struct delayed_work, work);
-	int idx = dw - xaga_reg_work;
-
-	if (!xaga_powered())
-		return;
-
-	/* XAGA-FULL covers the full pages; this pairs a compact view with the
-	 * packet index so it can be read next to XAGA-PKT[n].
-	 */
-	pr_info("XAGA-PWR[%d] t=%ums", idx + 1,
-		jiffies_to_msecs(jiffies - xaga_t0));
-	xaga_pwr_snapshot();
-}
-
-static void xaga_start_probes(void)
-{
-	int i;
-
-	if (!xaga_probes_init) {
-		xaga_probes_init = true;
-		INIT_DELAYED_WORK(&xaga_full_work, xaga_full_fn);
-		INIT_DELAYED_WORK(&xaga_hb_work, xaga_hb_fn);
-	}
-
-	for (i = 0; i < ARRAY_SIZE(xaga_blks); i++)
-		xaga_prev_ok[i] = false;
-
-	xaga_hb_sample = 0;
-	xaga_full_round = 0;
-	xaga_sub_total = 0;
-	xaga_t0 = jiffies;
-
-	pr_info("XAGA-PROBE start: full at +150ms/+1050ms, hb %d x %dms, pkt %d\n",
-		XAGA_HB_N, XAGA_HB_MS, XAGA_PKT_N);
-
-	schedule_delayed_work(&xaga_full_work, msecs_to_jiffies(150));
-	schedule_delayed_work(&xaga_hb_work, msecs_to_jiffies(XAGA_HB_MS));
-}
-
-/*
- * XAGA debug: dump the first few CMDQ packets and start the probes.
- *
- * The packet list is built by userspace before the flush, so it can be dumped
- * immediately; the registers only change once the GCE has executed the writes,
- * so they are sampled a moment later.  Pairing them by index is the point: it
- * shows whether packet N's writes actually landed in the hardware, or whether
- * the block was already stalled and the writes never executed.
- *
- * A gap of more than XAGA_IDLE_MS between submissions starts a new session and
- * re-arms everything, so relaunching the camera produces a fresh trace without
- * a reboot.
- */
-static void xaga_dump_pkt(struct mtk_imgsys_dev *idev,
-			  struct swfrm_info_t *frm_info, u32 frm_idx)
-{
-	bool new_session;
-
-	if (!frm_info || !idev)
-		return;
-
-	new_session = !xaga_sub_total ||
-		      time_after(jiffies, xaga_last_sub +
-				 msecs_to_jiffies(XAGA_IDLE_MS));
-	xaga_last_sub = jiffies;
-
-	if (new_session) {
-		xaga_dump_idev = idev;
-		xaga_start_probes();
-	}
-
-	xaga_sub_total++;
-
-	if (xaga_sub_total <= XAGA_PKT_N) {
-		pr_info("XAGA-PKT[%d] begin t=%ums", xaga_sub_total,
-			jiffies_to_msecs(jiffies - xaga_t0));
-		imgsys_cmdq_cmd_dump(frm_info, frm_idx);
-		pr_info("XAGA-PKT[%d] end", xaga_sub_total);
-	}
-
-	if (xaga_sub_total <= XAGA_PWR_N) {
-		INIT_DELAYED_WORK(&xaga_reg_work[xaga_sub_total - 1],
-				  xaga_reg_fn);
-		schedule_delayed_work(&xaga_reg_work[xaga_sub_total - 1],
-				      msecs_to_jiffies(50));
-	}
-
-	if (!(xaga_sub_total % 30))
-		pr_info("XAGA-SUB total=%d t=%ums\n", xaga_sub_total,
-			jiffies_to_msecs(jiffies - xaga_t0));
+	spin_lock_irqsave(&imgsys_cmdq_pending_lock, flags);
+	list_del_init(&cb->pending_link);
+	spin_unlock_irqrestore(&imgsys_cmdq_pending_lock, flags);
+	cb->pinned_job = NULL;
+	cb->pinned_pipe = NULL;
+	kref_put(&cb->submission->refs, imgsys_cmdq_submission_release);
+	mtk_hcp_put_gce_buffer(cb->imgsys_dev->scp_pdev);
+	/* Last operation using the job/pipe: release may schedule deferred drain. */
+	mtk_imgsys_job_put(job, pipe);
 }
 
 static void imgsys_cmdq_cb_work(struct work_struct *work)
@@ -740,14 +423,15 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 	struct mtk_imgsys_cb_param *cb_param = NULL;
 	struct mtk_imgsys_dev *imgsys_dev = NULL;
 	u32 hw_comb = 0;
-	u32 cb_frm_cnt = 0;
+	int cb_frm_cnt = 0;
 	u64 tsDvfsQosStart = 0, tsDvfsQosEnd = 0;
 	int req_fd = 0, req_no = 0, frm_no = 0;
 	u32 tsSwEvent = 0, tsHwEvent = 0, tsHw = 0, tsTaskPending = 0;
 	u32 tsHwStr = 0, tsHwEnd = 0;
 	bool isLastTaskInReq = 0;
 	char *wpestr = NULL;
-	u32 wpebw_en = imgsys_wpe_bwlog_enable();
+	u32 wpebw_en = 0;
+	bool notify_user = false;
 	char logBuf_temp[MTK_IMGSYS_LOG_LENGTH];
 	u32 idx = 0;
 	u32 real_frm_idx = 0;
@@ -757,9 +441,10 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 	cb_param = container_of(work, struct mtk_imgsys_cb_param, cmdq_cb_work);
 	cb_param->cmdqTs.tsCmdqCbWorkStart = ktime_get_boottime_ns()/1000;
 	imgsys_dev = cb_param->imgsys_dev;
+	wpebw_en = cb_param->bandwidth_mode;
 
 	dev_dbg(imgsys_dev->dev,
-		"%s: cb(%p) gid(%d) in block(%d/%d) for frm(%d/%d) lst(%d/%d/%d) task(%d/%d/%d) ofst(%x/%x/%x/%x/%x)\n",
+		"%s: cb(%p) gid(%d) in block(%d/%d) for frm(%d/%d) lst(%d/%d/%d) task(%d/%d/%d) ofst(%zx/%zx/%zx/%zx/%zx)\n",
 		__func__, cb_param, cb_param->group_id,
 		cb_param->blk_idx,  cb_param->blk_num,
 		cb_param->frm_idx, cb_param->frm_num,
@@ -770,8 +455,9 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 
 	mtk_imgsys_power_ctrl(imgsys_dev, false);
 
-	if (imgsys_cmdq_ts_enable()) {
-		for (idx = 0; idx < cb_param->task_cnt; idx++) {
+	if (cb_param->timestamp_enabled) {
+		for (idx = 0; cb_param->taskTs.dma_va &&
+		     idx < cb_param->task_cnt && idx < cb_param->taskTs.num / 4; idx++) {
 			/* Calculating task timestamp */
 			tsSwEvent = cb_param->taskTs.dma_va[cb_param->taskTs.ofst+4*idx+1]
 					- cb_param->taskTs.dma_va[cb_param->taskTs.ofst+4*idx+0];
@@ -803,8 +489,8 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 				cb_param->taskTs.dma_va[cb_param->taskTs.ofst+4*idx+2],
 				cb_param->taskTs.dma_va[cb_param->taskTs.ofst+4*idx+3]
 			);
-			if (imgsys_cmdq_ts_dbg_enable()) {
-				real_frm_idx = cb_param->frm_idx - (cb_param->task_cnt - 1) + idx;
+			if (cb_param->timestamp_debug) {
+				real_frm_idx = cb_param->frame_indices[idx];
 				hw_comb = cb_param->frm_info->user_info[real_frm_idx].hw_comb;
 				memset((char *)logBuf_temp, 0x0, MTK_IMGSYS_LOG_LENGTH);
 				logBuf_temp[strlen(logBuf_temp)] = '\0';
@@ -814,15 +500,15 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 					cb_param->blk_idx, cb_param->blk_num,
 					hw_comb, tsTaskPending, tsSwEvent, tsHwEvent,
 					tsHw, tsHwStr, tsHwEnd);
-				strncat(cb_param->frm_info->hw_ts_log, logBuf_temp,
-						strlen(logBuf_temp));
+				strlcat(cb_param->diagnostic_log, logBuf_temp,
+						MTK_IMGSYS_LOG_LENGTH);
 			}
 		}
 	}
 
 	if (cb_param->err != 0)
 		pr_info(
-			"%s: [ERROR] cb(%p) req fd/no(%d/%d) frame no(%d) error(%d) gid(%d) clt(0x%x) hw_comb(0x%x) for frm(%d/%d) blk(%d/%d) lst(%d/%d) earlycb(%d) ofst(0x%x) task(%d/%d/%d) ofst(%x/%x/%x/%x/%x)",
+			"%s: [ERROR] cb(%p) req fd/no(%d/%d) frame no(%d) error(%d) gid(%d) clt(0x%p) hw_comb(0x%x) for frm(%d/%d) blk(%d/%d) lst(%d/%d) earlycb(%d) ofst(0x%zx) task(%d/%d/%d) ofst(%zx/%zx/%zx/%zx/%zx)",
 			__func__, cb_param, cb_param->req_fd,
 			cb_param->req_no, cb_param->frm_no,
 			cb_param->err, cb_param->group_id,
@@ -872,7 +558,7 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 				wpestr = "lite";
 			break;
 		}
-		if (wpestr) {
+		if (wpestr && cb_param->taskTs.dma_va && cb_param->taskTs.num >= 4) {
 			dev_info(imgsys_dev->dev,
 				"%s: wpe_bwlog req fd/no(%d/%d)frameNo(%d)cb(%p)err(%d)frm(%d/%d/%d)hw_comb(0x%x)read_num(%d)-%s(%d/%d/%d/%d)\n",
 				__func__, cb_param->frm_info->request_fd,
@@ -897,9 +583,10 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 		cb_param, cb_param->frm_info, cb_param->isBlkLast, cb_param->frm_num,
 		cb_frm_cnt);
 
-	if (cb_param->isBlkLast && cb_param->user_cmdq_cb &&
-		((cb_param->frm_info->total_taskcnt == cb_frm_cnt) || cb_param->is_earlycb)) {
-		struct cmdq_cb_data user_cb_data;
+	if (cb_param->user_cmdq_cb &&
+	    ((cb_param->frm_info->total_taskcnt > 0 &&
+	      cb_param->frm_info->total_taskcnt == cb_frm_cnt) ||
+	     (cb_param->isBlkLast && cb_param->is_earlycb))) {
 
 		/* PMQOS API */
 		tsDvfsQosStart = ktime_get_boottime_ns()/1000;
@@ -922,32 +609,14 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 			#endif
 			#endif
 			mutex_unlock(&(imgsys_dev->dvfs_qos_lock));
-			if (imgsys_cmdq_ts_enable() || imgsys_wpe_bwlog_enable()) {
-				cmdq_mbox_buf_free(cb_param->clt,
-					cb_param->taskTs.dma_va, cb_param->taskTs.dma_pa);
-				if (imgsys_cmdq_ts_dbg_enable()) {
-					dev_info(imgsys_dev->dev, "%s: %s",
-						__func__, cb_param->frm_info->hw_ts_log);
-					vfree(cb_param->frm_info->hw_ts_log);
-				}
-			}
+			cb_param->submission->qos_owned = false;
 			isLastTaskInReq = 1;
 		} else
 			isLastTaskInReq = 0;
 		IMGSYS_SYSTRACE_END();
 		tsDvfsQosEnd = ktime_get_boottime_ns()/1000;
 
-		user_cb_data.err = cb_param->err;
-		user_cb_data.data = (void *)cb_param->frm_info;
-		cb_param->cmdqTs.tsUserCbStart = ktime_get_boottime_ns()/1000;
-		IMGSYS_SYSTRACE_BEGIN(
-			"%s_%s|Imgsys MWFrame:#%d MWReq:#%d ReqFd:%d Own:%llx\n",
-			__func__, "user_cb", cb_param->frm_info->frame_no,
-			cb_param->frm_info->request_no, cb_param->frm_info->request_fd,
-			cb_param->frm_info->frm_owner);
-		cb_param->user_cmdq_cb(user_cb_data, cb_param->frm_idx, isLastTaskInReq);
-		IMGSYS_SYSTRACE_END();
-		cb_param->cmdqTs.tsUserCbEnd = ktime_get_boottime_ns()/1000;
+		notify_user = true;
 	}
 
 	IMGSYS_SYSTRACE_BEGIN(
@@ -971,7 +640,7 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 	cb_param->cmdqTs.tsReqEnd = ktime_get_boottime_ns()/1000;
 	IMGSYS_SYSTRACE_END();
 
-	if (imgsys_cmdq_ts_dbg_enable())
+	if (cb_param->timestamp_debug)
 		dev_dbg(imgsys_dev->dev,
 			"%s: TSus req fd/no(%d/%d) frame no(%d) thd(%d) cb(%p) err(%d) frm(%d/%d/%d) hw_comb(0x%x) DvfsSt(%lld) Req(%lld) SetCmd(%lld) HW(%lld/%d-%d-%d-%d) Cmdqcb(%lld) WK(%lld) CmdqCbWk(%lld) UserCb(%lld) DvfsEnd(%lld)\n",
 			__func__, req_fd, req_no, frm_no, cb_param->thd_idx,
@@ -988,6 +657,22 @@ static void imgsys_cmdq_cb_work(struct work_struct *work)
 			(cb_param->cmdqTs.tsUserCbEnd-cb_param->cmdqTs.tsUserCbStart),
 			(tsDvfsQosEnd-tsDvfsQosStart)
 			);
+	/* Notify only after the final shared-metadata/diagnostic consumer. */
+	if (notify_user) {
+		struct cmdq_cb_data user_cb_data = {
+			.err = cb_param->err,
+			.data = cb_param->frm_info,
+		};
+
+		if (isLastTaskInReq) {
+			cb_param->submission->completion_notified = true;
+			cb_param->frm_info->hw_ts_log = NULL;
+		}
+		cb_param->cmdqTs.tsUserCbStart = ktime_get_boottime_ns()/1000;
+		cb_param->user_cmdq_cb(user_cb_data, cb_param->frm_idx, isLastTaskInReq);
+		cb_param->cmdqTs.tsUserCbEnd = ktime_get_boottime_ns()/1000;
+	}
+	imgsys_cmdq_unpin_packet(cb_param);
 	vfree(cb_param);
 }
 
@@ -1026,7 +711,7 @@ void imgsys_cmdq_task_cb(struct cmdq_cb_data data)
 				break;
 		if (err_idx >= cb_param->task_cnt) {
 			pr_info(
-				"%s: [ERROR] can't find task in task list! cb(%p) error(%d) for frm(%d/%d) blk(%d/%d) ofst(0x%x) erridx(%d/%d) task(%d/%d/%d) ofst(%x/%x/%x/%x/%x)",
+				"%s: [ERROR] can't find task in task list! cb(%p) error(%d) gid(%d) for frm(%d/%d) blk(%d/%d) ofst(0x%zx) erridx(%u/%d) task(%d/%d/%d) ofst(%zx/%zx/%zx/%zx/%zx)",
 				__func__, cb_param, cb_param->err, cb_param->group_id,
 				cb_param->frm_idx, cb_param->frm_num,
 				cb_param->blk_idx, cb_param->blk_num,
@@ -1037,9 +722,9 @@ void imgsys_cmdq_task_cb(struct cmdq_cb_data data)
 				cb_param->pkt_ofst[3], cb_param->pkt_ofst[4]);
 			err_idx = cb_param->task_cnt - 1;
 		}
-		real_frm_idx = cb_param->frm_idx - (cb_param->task_cnt - 1) + err_idx;
+		real_frm_idx = cb_param->frame_indices[err_idx];
 		pr_info(
-			"%s: [ERROR] cb(%p) req fd/no(%d/%d) frame no(%d) error(%d) gid(%d) clt(0x%x) hw_comb(0x%x) for frm(%d/%d) blk(%d/%d) lst(%d/%d/%d) earlycb(%d) ofst(0x%x) erridx(%d/%d) task(%d/%d/%d) ofst(%x/%x/%x/%x/%x)",
+			"%s: [ERROR] cb(%p) req fd/no(%d/%d) frame no(%d) error(%d) gid(%d) clt(0x%p) hw_comb(0x%x) for frm(%d/%d) blk(%d/%d) lst(%d/%d/%d) earlycb(%d) ofst(0x%zx) erridx(%d/%d) task(%d/%d/%d) ofst(%zx/%zx/%zx/%zx/%zx)",
 			__func__, cb_param, cb_param->req_fd,
 			cb_param->req_no, cb_param->frm_no,
 			cb_param->err, cb_param->group_id,
@@ -1067,13 +752,13 @@ void imgsys_cmdq_task_cb(struct cmdq_cb_data data)
 			(event <= IMGSYS_CMDQ_HW_EVENT_END)) {
 			isHWhang = 1;
 			pr_info(
-				"%s: [ERROR] HW event timeout! wfe(%d) event(%d) isHW(%d) name(%s)\n",
+				"%s: [ERROR] HW event timeout! wfe(%d) event(%d) isHW(%d)",
 				__func__,
 				cb_param->pkt->err_data.wfe_timeout,
-				cb_param->pkt->err_data.event, isHWhang,
-				xaga_ev_name(event));
+				cb_param->pkt->err_data.event, isHWhang);
 		} else if ((event >= IMGSYS_CMDQ_SW_EVENT_BEGIN) &&
-			(event <= IMGSYS_CMDQ_SW_EVENT_END)) {
+			(event <= IMGSYS_CMDQ_SW_EVENT_END) &&
+			(event - IMGSYS_CMDQ_SW_EVENT_BEGIN < ARRAY_SIZE(event_hist))) {
 			event_sft = event - IMGSYS_CMDQ_SW_EVENT_BEGIN;
 			event_diff = event_hist[event_sft].set.ts >
 						event_hist[event_sft].wait.ts ?
@@ -1110,10 +795,6 @@ void imgsys_cmdq_task_cb(struct cmdq_cb_data data)
 				cb_param->pkt->err_data.wfe_timeout,
 				cb_param->pkt->err_data.event, isHWhang);
 
-		/* XAGA debug: capture the stalled hardware state at timeout. */
-		xaga_full_dump(9);
-		xaga_desc_dump(9);
-		xaga_smi_dump(9, event);
 		imgsys_cmdq_cmd_dump(cb_param->frm_info, real_frm_idx);
 
 		if (cb_param->user_cmdq_err_cb) {
@@ -1132,19 +813,57 @@ void imgsys_cmdq_task_cb(struct cmdq_cb_data data)
 	queue_work(imgsys_cmdq_wq, &cb_param->cmdq_cb_work);
 }
 
+/* Validate all shared spans before publishing derived pointers to the runner.
+ * The firmware/daemon must keep a submitted record stable until completion.
+ */
+int imgsys_cmdq_validate_frame(struct swfrm_info_t *frame, void *base, size_t size)
+{
+	int frames = READ_ONCE(frame->total_frmnum);
+	int i;
+
+	if (frames <= 0 || (unsigned int)frames > ARRAY_SIZE(frame->user_info) ||
+	    frame->group_id < -1 || frame->group_id >= IMGSYS_ENG_MAX)
+		return -EINVAL;
+	for (i = 0; i < frames; i++) {
+		struct img_swfrm_info *info = &frame->user_info[i];
+		u64 offset = info->sw_goft;
+		struct GCERecoder *record;
+		u32 start, length;
+
+		if (!imgsys_gce_span(size, offset, sizeof(*record), __alignof__(*record)) ||
+		    !imgsys_gce_span(size, info->sw_bwoft, sizeof(struct frame_bw_t),
+				     __alignof__(struct frame_bw_t)))
+			return -EINVAL;
+		record = (void *)((char *)base + offset);
+		start = READ_ONCE(record->cmd_offset);
+		length = READ_ONCE(record->curr_length);
+		/* The command stream must follow its recorder, with whole commands. */
+		if (start < sizeof(*record) || !length || length % sizeof(struct Command) ||
+		    !imgsys_gce_span(size - offset, start, length,
+				     __alignof__(struct Command)))
+			return -EINVAL;
+	}
+	for (i = 0; i < frames; i++) {
+		frame->user_info[i].g_swbuf = (char *)base + frame->user_info[i].sw_goft;
+		frame->user_info[i].bw_swbuf = (char *)base + frame->user_info[i].sw_bwoft;
+	}
+	return 0;
+}
+
 int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 				struct swfrm_info_t *frm_info,
 				void (*cmdq_cb)(struct cmdq_cb_data data,
 					uint32_t subfidx, bool isLastTaskInReq),
 				void (*cmdq_err_cb)(struct cmdq_cb_data data,
-					uint32_t fail_subfidx, bool isHWhang))
+					uint32_t fail_subfidx, bool isHWhang),
+				bool *may_run)
 {
 	struct cmdq_client *clt = NULL;
 	struct cmdq_pkt *pkt = NULL;
 	struct GCERecoder *cmd_buf = NULL;
 	struct Command *cmd = NULL;
 	struct mtk_imgsys_cb_param *cb_param = NULL;
-	dma_addr_t pkt_ts_pa;
+	dma_addr_t pkt_ts_pa = 0;
 	u32 *pkt_ts_va = NULL;
 	u32 pkt_ts_num = 0;
 	u32 pkt_ts_ofst = 0;
@@ -1166,6 +885,25 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 	u32 task_cnt = 0;
 	size_t pkt_ofst[MAX_FRAME_IN_TASK] = {0};
 	char logBuf_temp[MTK_IMGSYS_LOG_LENGTH];
+	bool packet_power = false;
+	struct imgsys_cmdq_submission *submission;
+	bool timestamp_mode = imgsys_cmdq_ts_enable();
+	bool timestamp_debug = imgsys_cmdq_ts_dbg_enable();
+	u32 bandwidth_mode = imgsys_wpe_bwlog_enable();
+	bool timestamp_enabled = timestamp_mode || bandwidth_mode;
+	u32 timestamp_capacity = timestamp_enabled ? CMDQ_BUF_ALLOC_SIZE / sizeof(u32) : 0;
+
+	if (!may_run)
+		return -EINVAL;
+	*may_run = false;
+	if (frm_info->total_frmnum <= 0 ||
+	    (unsigned int)frm_info->total_frmnum > ARRAY_SIZE(frm_info->user_info) ||
+	    frm_info->group_id < -1 || frm_info->group_id >= IMGSYS_ENG_MAX)
+		return -EINVAL;
+	frm_info->hw_ts_log = NULL;
+	submission = imgsys_cmdq_submission_create(imgsys_dev, frm_info);
+	if (!submission)
+		return -ENOMEM;
 
 	/* PMQOS API */
 	tsDvfsQosStart = ktime_get_boottime_ns()/1000;
@@ -1186,6 +924,8 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 	IMGSYS_SYSTRACE_END();
 	tsDvfsQosEnd = ktime_get_boottime_ns()/1000;
 
+	submission->qos_owned = true;
+
 	/* is_stream_off = 0; */
 	frm_num = frm_info->total_frmnum;
 	frm_info->cb_frmcnt = 0;
@@ -1203,10 +943,21 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 	#endif
 
 	/* Allocate cmdq buffer for task timestamp */
-	if (imgsys_cmdq_ts_enable() || imgsys_wpe_bwlog_enable()) {
+	if (timestamp_enabled) {
 		pkt_ts_va = cmdq_mbox_buf_alloc(imgsys_clt[0], &pkt_ts_pa);
-		if (imgsys_cmdq_ts_dbg_enable()) {
+		if (!pkt_ts_va) {
+			ret = -ENOMEM;
+			goto sendtask_done;
+		}
+		submission->timestamps = pkt_ts_va;
+		submission->timestamp_dma = pkt_ts_pa;
+		if (timestamp_debug) {
 			frm_info->hw_ts_log = vzalloc(sizeof(char)*MTK_IMGSYS_LOG_LENGTH);
+			if (!frm_info->hw_ts_log) {
+				ret = -ENOMEM;
+				goto sendtask_done;
+			}
+			submission->log = frm_info->hw_ts_log;
 			memset((char *)frm_info->hw_ts_log, 0x0, MTK_IMGSYS_LOG_LENGTH);
 			frm_info->hw_ts_log[strlen(frm_info->hw_ts_log)] = '\0';
 			memset((char *)logBuf_temp, 0x0, MTK_IMGSYS_LOG_LENGTH);
@@ -1230,23 +981,29 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 			pr_info("%s: Incorrect guard word: %08x/%08x/%08x/%08x", __func__,
 				cmd_buf->header_code, cmd_buf->check_pre, cmd_buf->check_post,
 				cmd_buf->footer_code);
-			return -1;
+			ret = -EINVAL;
+			goto sendtask_done;
 		}
 
 		cmd_num = cmd_buf->curr_length / sizeof(struct Command);
 		cmd = (struct Command *)((unsigned long)(frm_info->user_info[frm_idx].g_swbuf) +
 			(unsigned long)(cmd_buf->cmd_offset));
 		blk_num = cmd_buf->frame_block;
+		if (!blk_num || blk_num > cmd_num) {
+			ret = -EINVAL;
+			goto sendtask_done;
+		}
 		hw_comb = frm_info->user_info[frm_idx].hw_comb;
 
 		if (isPack == 0) {
+			clt = NULL;
 			if (frm_info->group_id == -1) {
 				/* Choose cmdq_client base on hw scenario */
 				for (thd_idx = 0; thd_idx < IMGSYS_ENG_MAX; thd_idx++) {
 					if (hw_comb & 0x1) {
 						clt = imgsys_clt[thd_idx];
 						pr_debug(
-						"%s: chosen mbox thread (%d, 0x%x) for frm(%d/%d)\n",
+						"%s: chosen mbox thread (%d, 0x%p) for frm(%d/%d)\n",
 						__func__, thd_idx, clt, frm_idx, frm_num);
 						break;
 					}
@@ -1263,11 +1020,12 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 					clt = imgsys_clt[thd_idx];
 				} else {
 					pr_info(
-						"%s: [ERROR] group_id(%d) is over max hw num(%d) for frm(%d/%d)!\n",
+						"%s: [ERROR] group_id(%d) is over max hw num(%d), hw_comb(%#x) for frm(%d/%d)!\n",
 						__func__, frm_info->group_id, IMGSYS_ENG_MAX,
 						frm_info->user_info[frm_idx].hw_comb,
 						frm_idx, frm_num);
-					return -1;
+					ret = -EINVAL;
+					goto sendtask_done;
 				}
 			}
 
@@ -1283,12 +1041,13 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 				pr_info("%s: [ERROR] No HW Found (0x%x) for frm(%d/%d)!\n",
 					__func__, frm_info->user_info[frm_idx].hw_comb,
 					frm_idx, frm_num);
-				return -1;
+				ret = -EINVAL;
+				goto sendtask_done;
 			}
 		}
 
 		dev_dbg(imgsys_dev->dev,
-		"%s: req fd/no(%d/%d) frame no(%d) frm(%d/%d) cmd_oft(0x%x/0x%x), cmd_len(%d), num(%d), sz_per_cmd(%d), frm_blk(%d), hw_comb(0x%x), sync_id(%d), gce_thd(%d), gce_clt(0x%x)\n",
+		"%s: req fd/no(%d/%d) frame no(%d) frm(%d/%d) cmd_oft(0x%x/0x%x), cmd_len(%d), num(%d), sz_per_cmd(%zu), frm_blk(%d), hw_comb(0x%x), sync_id(%d), gce_thd(%d), gce_clt(0x%p)\n",
 			__func__, frm_info->request_fd, frm_info->request_no, frm_info->frame_no,
 			frm_idx, frm_num, cmd_buf->cmd_offset, cmd_ofst, cmd_buf->curr_length,
 			cmd_num, sizeof(struct Command), cmd_buf->frame_block,
@@ -1304,16 +1063,22 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 					pr_info(
 						"%s: [ERROR] cmdq_pkt_create fail in block(%d)!\n",
 						__func__, blk_idx);
-					return -1;
+					ret = -ENOMEM;
+					goto sendtask_done;
 				}
 				pr_debug(
-					"%s: cmdq_pkt_create success(0x%x) in block(%d) for frm(%d/%d)\n",
+					"%s: cmdq_pkt_create success(0x%p) in block(%d) for frm(%d/%d)\n",
 					__func__, pkt, blk_idx, frm_idx, frm_num);
+				cb_param = vzalloc(sizeof(*cb_param));
+				if (!cb_param) {
+					ret = -ENOMEM;
+					goto sendtask_done;
+				}
 				/* Reset pkt timestamp num */
 				pkt_ts_num = 0;
 
 				/* Assign task priority according to is_time_shared */
-				if (frm_info->user_info[frm_idx].task_type == IMG_TASK_TIMESHARED)
+				if (frm_info->user_info[frm_idx].is_time_shared)
 					pkt->priority = IMGSYS_PRI_LOW;
 				else
 					pkt->priority = IMGSYS_PRI_HIGH;
@@ -1331,14 +1096,20 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 				imgsys_cmdq_sec_cmd(pkt);
 			#endif
 
+			if (cmd_idx >= cmd_num || task_cnt >= ARRAY_SIZE(pkt_ofst) ||
+			    pkt_ts_ofst > timestamp_capacity) {
+				ret = -EINVAL;
+				goto sendtask_done;
+			}
 			ret = imgsys_cmdq_parser(frm_info, pkt, &cmd[cmd_idx], hw_comb,
-				(pkt_ts_pa + 4 * pkt_ts_ofst), &pkt_ts_num, thd_idx);
+				(pkt_ts_pa + 4 * pkt_ts_ofst), &pkt_ts_num, thd_idx,
+				cmd_num - cmd_idx, timestamp_capacity - pkt_ts_ofst,
+				timestamp_mode, bandwidth_mode);
 			if (ret < 0) {
 				pr_info(
 					"%s: [ERROR] parsing idx(%d) with cmd(%d) in block(%d) for frm(%d/%d) fail\n",
 					__func__, cmd_idx, cmd[cmd_idx].opcode,
 					blk_idx, frm_idx, frm_num);
-				cmdq_pkt_destroy(pkt);
 				goto sendtask_done;
 			}
 			cmd_idx += ret;
@@ -1351,25 +1122,23 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 
 			IMGSYS_SYSTRACE_END();
 
+			if (pkt->cmd_buf_size < CMDQ_INST_SIZE) {
+				ret = -EINVAL;
+				goto sendtask_done;
+			}
 			/* Check for packing gce task */
 			pkt_ofst[task_cnt] = pkt->cmd_buf_size - CMDQ_INST_SIZE;
+			cb_param->frame_indices[task_cnt] = frm_idx;
 			task_cnt++;
-			if ((frm_info->user_info[frm_idx].task_type == IMG_TASK_TIMESHARED)
+			if ((frm_info->user_info[frm_idx].is_time_shared)
 				|| (frm_info->user_info[frm_idx].is_secFrm)
 				|| (frm_info->user_info[frm_idx].is_earlycb)
 				|| ((frm_idx + 1) == frm_num)) {
-				mtk_imgsys_power_ctrl(imgsys_dev, true);
 
-				/* Prepare cb param */
-				cb_param =
-					vzalloc(sizeof(struct mtk_imgsys_cb_param));
-				if (cb_param == NULL) {
-					cmdq_pkt_destroy(pkt);
-					return -1;
-				}
-				dev_dbg(imgsys_dev->dev,
-				"%s: cb_param kzalloc success cb(%p) in block(%d) for frm(%d/%d)!\n",
-					__func__, cb_param, blk_idx, frm_idx, frm_num);
+				ret = mtk_imgsys_power_get(imgsys_dev);
+				if (ret)
+					goto sendtask_done;
+				packet_power = true;
 
 				task_num++;
 				cb_param->pkt = pkt;
@@ -1398,11 +1167,17 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 				cb_param->cmdqTs.tsDvfsQosStart = tsDvfsQosStart;
 				cb_param->cmdqTs.tsDvfsQosEnd = tsDvfsQosEnd;
 				cb_param->imgsys_dev = imgsys_dev;
+				cb_param->submission = submission;
+				cb_param->timestamp_enabled = timestamp_mode;
+				cb_param->timestamp_debug = timestamp_debug;
+				cb_param->diagnostic_log = frm_info->hw_ts_log;
+				cb_param->bandwidth_mode = bandwidth_mode;
 				cb_param->thd_idx = thd_idx;
 				cb_param->clt = clt;
 				cb_param->task_cnt = task_cnt;
-				for (task_idx = 0; task_idx < task_cnt; task_idx++)
+				for (task_idx = 0; task_idx < task_cnt; task_idx++) {
 					cb_param->pkt_ofst[task_idx] = pkt_ofst[task_idx];
+				}
 				task_cnt = 0;
 				cb_param->task_id = task_id;
 				task_id++;
@@ -1416,7 +1191,7 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 				}
 
 				dev_dbg(imgsys_dev->dev,
-					"%s: cb(%p) gid(%d) in block(%d/%d) for frm(%d/%d) lst(%d/%d/%d) task(%d/%d/%d) ofst(%x/%x/%x/%x/%x)\n",
+					"%s: cb(%p) gid(%d) in block(%d/%d) for frm(%d/%d) lst(%d/%d/%d) task(%d/%d/%d) ofst(%zx/%zx/%zx/%zx/%zx)\n",
 					__func__, cb_param, cb_param->group_id,
 					cb_param->blk_idx,  cb_param->blk_num,
 					cb_param->frm_idx, cb_param->frm_num,
@@ -1427,7 +1202,7 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 					cb_param->pkt_ofst[2], cb_param->pkt_ofst[3],
 					cb_param->pkt_ofst[4]);
 
-				if (imgsys_cmdq_ts_enable() || imgsys_wpe_bwlog_enable()) {
+				if (timestamp_enabled) {
 					cb_param->taskTs.dma_pa = pkt_ts_pa;
 					cb_param->taskTs.dma_va = pkt_ts_va;
 					cb_param->taskTs.num = pkt_ts_num;
@@ -1446,21 +1221,30 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 					frm_info->frm_owner, cb_param, frm_idx, frm_num,
 					blk_idx, blk_num);
 
+				ret = imgsys_cmdq_pin_packet(cb_param);
+				if (ret)
+					goto sendtask_done;
+				/* A negative mailbox result does not prove hardware quiescence. */
+				*may_run = true;
+				packet_power = false; /* callback/uncertain submission owns it */
 				ret_flush = cmdq_pkt_flush_async(pkt, imgsys_cmdq_task_cb,
 								(void *)cb_param);
 				IMGSYS_SYSTRACE_END();
-				if (ret_flush < 0)
+				if (ret_flush < 0) {
 					pr_info(
 					"%s: [ERROR] cmdq_pkt_flush_async fail(%d) for frm(%d/%d)!\n",
 						__func__, ret_flush, frm_idx, frm_num);
-				else
+					/* Keep exposed packet/callback/power until a proven abort. */
+					pkt = NULL;
+					cb_param = NULL;
+					ret = ret_flush;
+					goto sendtask_done;
+				} else
 					pr_debug(
 					"%s: cmdq_pkt_flush_async success(%d), blk(%d), frm(%d/%d)!\n",
 						__func__, ret_flush, blk_idx, frm_idx, frm_num);
-
-				/* XAGA debug: paired packet + register dump */
-				if (ret_flush >= 0)
-					xaga_dump_pkt(imgsys_dev, frm_info, frm_idx);
+				pkt = NULL;
+				cb_param = NULL;
 				isPack = 0;
 			} else {
 				isPack = 1;
@@ -1468,19 +1252,33 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 		}
 	}
 
+	ret = 0;
 sendtask_done:
+	/* Only local resources are safe to unwind after a partial submission. */
+	if (packet_power)
+		mtk_imgsys_power_ctrl(imgsys_dev, false);
+	vfree(cb_param);
+	if (pkt)
+		cmdq_pkt_destroy(pkt);
+	submission->producer_failed = ret < 0;
+	/* Packet references keep resources alive after a partial/uncertain send. */
+	kref_put(&submission->refs, imgsys_cmdq_submission_release);
 	return ret;
 }
 
 int imgsys_cmdq_parser(struct swfrm_info_t *frm_info, struct cmdq_pkt *pkt,
 						struct Command *cmd, u32 hw_comb,
-						dma_addr_t dma_pa, uint32_t *num, u32 thd_idx)
+						dma_addr_t dma_pa, uint32_t *num, u32 thd_idx,
+						u32 remaining, u32 timestamp_limit,
+						u32 timestamp_mode, u32 bandwidth_mode)
 {
 	bool stop = 0;
 	int count = 0;
 	int req_fd = 0, req_no = 0, frm_no = 0;
 	u32 event = 0;
 
+	if (!frm_info || !pkt || !remaining || !cmd || !num || thd_idx >= IMGSYS_ENG_MAX)
+		return -EINVAL;
 	req_fd = frm_info->request_fd;
 	req_no = frm_info->request_no;
 	frm_no = frm_info->frame_no;
@@ -1488,12 +1286,24 @@ int imgsys_cmdq_parser(struct swfrm_info_t *frm_info, struct cmdq_pkt *pkt,
 	pr_debug("%s: +, cmd(%d)\n", __func__, cmd->opcode);
 
 	do {
+		if ((u32)count >= remaining)
+			return -EINVAL; /* Missing STOP: never read beyond this stream. */
+		if (cmd->opcode == IMGSYS_CMD_WAIT || cmd->opcode == IMGSYS_CMD_UPDATE ||
+		    cmd->opcode == IMGSYS_CMD_ACQUIRE) {
+			if (cmd->u.event >= IMGSYS_CMDQ_EVENT_MAX ||
+			    cmd->u.event >= ARRAY_SIZE(imgsys_event))
+				return -EINVAL;
+			if (cmd->opcode != IMGSYS_CMD_ACQUIRE && cmd->u.action > 1)
+				return -EINVAL;
+		}
 		switch (cmd->opcode) {
 		case IMGSYS_CMD_READ:
 			pr_debug(
-				"%s: READ with source(0x%08lx) target(0x%08lx) mask(0x%08x)\n",
+				"%s: READ with source(0x%08llx) target(0x%08llx) mask(0x%08x)\n",
 				__func__, cmd->u.source, cmd->u.target, cmd->u.mask);
-			if (imgsys_wpe_bwlog_enable()) {
+			if (bandwidth_mode) {
+				if (*num >= timestamp_limit)
+					return -ENOSPC;
 				cmdq_pkt_mem_move(pkt, NULL, (dma_addr_t)cmd->u.source,
 					dma_pa + (4*(*num)), CMDQ_THR_SPR_IDX3);
 				(*num)++;
@@ -1503,36 +1313,15 @@ int imgsys_cmdq_parser(struct swfrm_info_t *frm_info, struct cmdq_pkt *pkt,
 					__func__);
 			break;
 		case IMGSYS_CMD_WRITE:
-			/* XAGA debug: pr_info, not pr_debug, so a captured dump
-			 * contains the register write list (matches 5.10).
-			 */
-			pr_info(
-				"%s: WRITE with addr(0x%08lx) value(0x%08x) mask(0x%08x)\n",
+			pr_debug(
+				"%s: WRITE with addr(0x%08llx) value(0x%08x) mask(0x%08x)\n",
 				__func__, cmd->u.address, cmd->u.value, cmd->u.mask);
-			/*
-			 * XAGA debug: TRAW/LTRAW are started by a masked write of
-			 * bit 0 to their ctl register, and that masked write is the
-			 * only thing in the whole stream that does not take effect
-			 * (a direct AP write does start the engine).  Emit those two
-			 * as full-register writes and see whether the engines run.
-			 */
-			if ((cmd->u.address == 0x15020000UL ||
-			     cmd->u.address == 0x15040000UL) &&
-			    cmd->u.mask == 0x1) {
-				pr_info("XAGA-KICKPATCH addr(0x%08lx) mask 1 -> full write\n",
-					cmd->u.address);
-				cmdq_pkt_write(pkt, NULL,
-					       (dma_addr_t)cmd->u.address,
-					       cmd->u.value, 0xffffffff);
-			} else {
-				cmdq_pkt_write(pkt, NULL,
-					       (dma_addr_t)cmd->u.address,
-					       cmd->u.value, cmd->u.mask);
-			}
+			cmdq_pkt_write(pkt, NULL, (dma_addr_t)cmd->u.address,
+					cmd->u.value, cmd->u.mask);
 			break;
 		case IMGSYS_CMD_POLL:
 			pr_debug(
-				"%s: POLL with addr(0x%08lx) value(0x%08x) mask(0x%08x) thd(%d)\n",
+				"%s: POLL with addr(0x%08llx) value(0x%08x) mask(0x%08x) thd(%d)\n",
 				__func__, cmd->u.address, cmd->u.value, cmd->u.mask, thd_idx);
 			/* cmdq_pkt_poll(pkt, NULL, cmd->u.value, cmd->u.address, */
 			/* cmd->u.mask, CMDQ_GPR_R15); */
@@ -1597,9 +1386,11 @@ int imgsys_cmdq_parser(struct swfrm_info_t *frm_info, struct cmdq_pkt *pkt,
 			break;
 		case IMGSYS_CMD_TIME:
 			pr_debug(
-				"%s: TIME with addr(0x%08lx) num(0x%08x)\n",
+				"%s: TIME with addr(0x%08llx) num(0x%08x)\n",
 				__func__, dma_pa, *num);
-			if (imgsys_cmdq_ts_enable()) {
+			if (timestamp_mode) {
+				if (*num >= timestamp_limit)
+					return -ENOSPC;
 				cmdq_pkt_write_indriect(pkt, NULL, dma_pa + (4*(*num)),
 					CMDQ_TPR_ID, ~0);
 				(*num)++;
@@ -1662,10 +1453,10 @@ void imgsys_cmdq_setevent(u64 u_id)
 
 	if (event_val == 0) {
 		cmdq_set_event(imgsys_clt[0]->chan, imgsys_event[event_id].event);
-		pr_debug("%s: SetEvent success with (u_id/event_id/event_val)=(%d/%d/%d)!\n",
+		pr_debug("%s: SetEvent success with (u_id/event_id/event_val)=(%llu/%d/%d)!\n",
 			__func__, u_id, event_id, event_val);
 	} else {
-		pr_info("%s: [ERROR]SetEvent fail with (u_id/event_id/event_val)=(%d/%d/%d)!\n",
+		pr_info("%s: [ERROR]SetEvent fail with (u_id/event_id/event_val)=(%llu/%d/%d)!\n",
 			__func__, u_id, event_id, event_val);
 	}
 }
@@ -1817,7 +1608,7 @@ void mtk_imgsys_mmqos_init(struct mtk_imgsys_dev *imgsys_dev)
 		qos_info->qos_path[idx].path =
 			of_mtk_icc_get(qos_info->dev, qos_info->qos_path[idx].dts_name);
 		qos_info->qos_path[idx].bw = 0;
-		dev_info(qos_info->dev, "[%s] idx=%d, path=%p, name=%s, bw=%d\n",
+		dev_info(qos_info->dev, "[%s] idx=%d, path=%p, name=%s, bw=%llu\n",
 			__func__, idx,
 			qos_info->qos_path[idx].path,
 			qos_info->qos_path[idx].dts_name,
@@ -1836,7 +1627,7 @@ void mtk_imgsys_mmqos_uninit(struct mtk_imgsys_dev *imgsys_dev)
 			dev_dbg(qos_info->dev, "[%s] path of idx(%d) is NULL\n", __func__, idx);
 			continue;
 		}
-		dev_dbg(qos_info->dev, "[%s] idx=%d, path=%p, bw=%d\n",
+		dev_dbg(qos_info->dev, "[%s] idx=%d, path=%p, bw=%llu\n",
 			__func__, idx,
 			qos_info->qos_path[idx].path,
 			qos_info->qos_path[idx].bw);
@@ -1883,7 +1674,7 @@ void mtk_imgsys_mmqos_set(struct mtk_imgsys_dev *imgsys_dev,
 						(bw_final[qos_idx] * imgsys_qos_factor) / 10;
 				}
 				dev_info(qos_info->dev,
-					"%s: bw_final(%lld/%lld) bw_cal_a(%lld/%lld) bw_cal_b(%lld/%lld) bw_a(%lld/%lld) bw_b(%lld/%lld) ts(%d/%lld) para(%d/%d/%d)\n",
+					"%s: bw_final(%lld/%lld) bw_cal_a(%lld/%lld) bw_cal_b(%lld/%lld) bw_a(%lu/%lu) bw_b(%lu/%lu) ts(%lu/%lu) para(%d/%d/%d)\n",
 					__func__, bw_final[0], bw_final[1],
 					bw_cal[0][0], bw_cal[0][1], bw_cal[1][0], bw_cal[1][1],
 					qos_info->bw_total[0][0], qos_info->bw_total[0][1],
@@ -1968,7 +1759,7 @@ void mtk_imgsys_mmqos_set_by_scen(struct mtk_imgsys_dev *imgsys_dev,
 				bw_final[1] = IMGSYS_QOS_VSS_BW_1;
 				if (qos_info->bw_total[0][0] != bw_final[0]) {
 					dev_info(qos_info->dev,
-						"[%s] L9_0 idx=%d, path=%p, bw=%d/%d; L12_1 idx=%d, path=%p, bw=%d/%d,\n",
+						"[%s] L9_0 idx=%d, path=%p, bw=%llu/%llu; L12_1 idx=%d, path=%p, bw=%llu/%llu,\n",
 						__func__,
 						IMGSYS_L9_COMMON_0,
 						qos_info->qos_path[IMGSYS_L9_COMMON_0].path,
@@ -2021,7 +1812,7 @@ void mtk_imgsys_mmqos_set_by_scen(struct mtk_imgsys_dev *imgsys_dev,
 				bw_final[1] = (bw_final[1] * imgsys_qos_factor)/10;
 				if (qos_info->qos_path[IMGSYS_L9_COMMON_0].bw != bw_final[0]) {
 					dev_info(qos_info->dev,
-						"[%s] L9_0 idx=%d, path=%p, bw=%d/%d; L12_1 idx=%d, path=%p, bw=%d/%d,\n",
+						"[%s] L9_0 idx=%d, path=%p, bw=%llu/%llu; L12_1 idx=%d, path=%p, bw=%llu/%llu,\n",
 						__func__,
 						IMGSYS_L9_COMMON_0,
 						qos_info->qos_path[IMGSYS_L9_COMMON_0].path,
@@ -2047,7 +1838,7 @@ void mtk_imgsys_mmqos_set_by_scen(struct mtk_imgsys_dev *imgsys_dev,
 			if (dvfs_info->vss_task_cnt == 0) {
 				if (qos_info->bw_total[0][0] != 0) {
 					dev_info(qos_info->dev,
-						"[%s] L9_0 idx=%d, path=%p, bw=%d/%d; L12_1 idx=%d, path=%p, bw=%d/%d,\n",
+						"[%s] L9_0 idx=%d, path=%p, bw=%llu/%llu; L12_1 idx=%d, path=%p, bw=%llu/%llu,\n",
 						__func__,
 						IMGSYS_L9_COMMON_0,
 						qos_info->qos_path[IMGSYS_L9_COMMON_0].path,
@@ -2223,7 +2014,7 @@ void mtk_imgsys_mmdvfs_mmqos_cal(struct mtk_imgsys_dev *imgsys_dev,
 
 	if (imgsys_dvfs_dbg_enable())
 		dev_info(qos_info->dev,
-		"[%s] isSet(%d) fps(%d/%d) batchNum(%d) bw_exe(%d) vss(%d) smvr(%d) freq(%lld/%lld) local_pix_sz(%lld/%lld/%lld/%lld) global_pix_sz(%lld/%lld/%lld/%lld)\n",
+		"[%s] isSet(%d) fps(%d/%d) batchNum(%d) bw_exe(%d) vss(%d) smvr(%d) freq(%lu/%lu) local_pix_sz(%lu/%lu/%lu/%lu) global_pix_sz(%lu/%lu/%lu/%lu)\n",
 		__func__, isSet, fps, frm_info->fps, batch_num, bw_exe,
 		dvfs_info->vss_task_cnt, dvfs_info->smvr_task_cnt, freq, dvfs_info->freq,
 		pixel_size[0], pixel_size[1], pixel_size[2], pixel_max,
@@ -2369,49 +2160,52 @@ void mtk_imgsys_mmqos_ts_cal(struct mtk_imgsys_dev *imgsys_dev,
 	}
 }
 
-void mtk_imgsys_power_ctrl(struct mtk_imgsys_dev *imgsys_dev, bool isPowerOn)
+int mtk_imgsys_power_get(struct mtk_imgsys_dev *dev)
 {
-	struct mtk_imgsys_dvfs *dvfs_info = &imgsys_dev->dvfs_info;
-	u32 user_cnt = 0;
-	int i;
+	int i, ret = 0;
 
-	if (isPowerOn) {
-		user_cnt = atomic_inc_return(&imgsys_dev->imgsys_user_cnt);
-		if (user_cnt == 1) {
-			if (!imgsys_quick_onoff_enable())
-				dev_info(dvfs_info->dev,
-					"[%s] isPowerOn(%d) user(%d)\n",
-					__func__, isPowerOn, user_cnt);
-
-			mutex_lock(&(imgsys_dev->power_ctrl_lock));
-
-			pm_runtime_get_sync(imgsys_dev->dev);
-
-			/*set default value for hw module*/
-			mtk_imgsys_mod_get(imgsys_dev);
-			for (i = 0; i < (imgsys_dev->num_mods); i++)
-				if (imgsys_dev->modules[i].set)
-					imgsys_dev->modules[i].set(imgsys_dev);
-			mutex_unlock(&(imgsys_dev->power_ctrl_lock));
-		}
-	} else {
-		user_cnt = atomic_dec_return(&imgsys_dev->imgsys_user_cnt);
-		if (user_cnt == 0) {
-			if (!imgsys_quick_onoff_enable())
-				dev_info(dvfs_info->dev,
-					"[%s] isPowerOn(%d) user(%d)\n",
-					__func__, isPowerOn, user_cnt);
-
-			mutex_lock(&(imgsys_dev->power_ctrl_lock));
-
-			mtk_imgsys_mod_put(imgsys_dev);
-			pm_runtime_put_sync(imgsys_dev->dev);
-			//pm_runtime_mark_last_busy(imgsys_dev->dev);
-			//pm_runtime_put_autosuspend(imgsys_dev->dev);
-
-			mutex_unlock(&(imgsys_dev->power_ctrl_lock));
-		}
+	mutex_lock(&dev->power_ctrl_lock);
+	if (!dev->connection_power_admission ||
+	    !(dev->connection_resources & IMGSYS_CONN_MODULES)) {
+		ret = -ENODEV;
+		goto out;
 	}
+	if (!atomic_read(&dev->imgsys_user_cnt)) {
+		ret = pm_runtime_resume_and_get(dev->dev);
+		if (ret < 0)
+			goto out;
+		mtk_imgsys_mod_get(dev);
+		for (i = 0; i < dev->num_mods; i++)
+			if (dev->modules[i].set)
+				dev->modules[i].set(dev);
+	}
+	atomic_inc(&dev->imgsys_user_cnt);
+	ret = 0;
+out:
+	mutex_unlock(&dev->power_ctrl_lock);
+	return ret;
+}
+
+void mtk_imgsys_power_ctrl(struct mtk_imgsys_dev *dev, bool on)
+{
+	int ret;
+
+	if (on) {
+		ret = mtk_imgsys_power_get(dev);
+		if (ret)
+			dev_info(dev->dev, "%s: power acquire failed %d\n", __func__, ret);
+		return;
+	}
+	mutex_lock(&dev->power_ctrl_lock);
+	if (!atomic_read(&dev->imgsys_user_cnt)) {
+		mutex_unlock(&dev->power_ctrl_lock);
+		return;
+	}
+	if (atomic_dec_return(&dev->imgsys_user_cnt) == 0) {
+		mtk_imgsys_mod_put(dev);
+		pm_runtime_put_sync(dev->dev);
+	}
+	mutex_unlock(&dev->power_ctrl_lock);
 }
 
 void mtk_imgsys_pwr(struct platform_device *pdev, bool on)
@@ -2449,3 +2243,4 @@ bool imgsys_quick_onoff_enable(void)
 {
 	return imgsys_quick_onoff_en;
 }
+

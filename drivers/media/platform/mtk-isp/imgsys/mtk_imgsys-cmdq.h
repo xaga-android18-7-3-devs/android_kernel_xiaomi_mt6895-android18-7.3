@@ -68,6 +68,16 @@ struct mtk_imgsys_cb_param {
 	bool isBlkLast;
 	bool isFrmLast;
 	bool isTaskLast;
+	/* Private ownership survives user completion through the worker tail. */
+	struct mtk_imgsys_request *pinned_job;
+	struct mtk_imgsys_pipe *pinned_pipe;
+	struct list_head pending_link;
+	bool timestamp_enabled;
+	bool timestamp_debug;
+	u32 bandwidth_mode;
+	u32 frame_indices[MAX_FRAME_IN_TASK];
+	char *diagnostic_log;
+	struct imgsys_cmdq_submission *submission;
 };
 
 enum mtk_imgsys_cmd {
@@ -150,10 +160,13 @@ int imgsys_cmdq_sendtask(struct mtk_imgsys_dev *imgsys_dev,
 				void (*cmdq_cb)(struct cmdq_cb_data data,
 					uint32_t uinfo_idx, bool isLastTaskInReq),
 				void (*cmdq_err_cb)(struct cmdq_cb_data data,
-					uint32_t fail_uinfo_idx, bool isHWhang));
+					uint32_t fail_uinfo_idx, bool isHWhang),
+				bool *may_run);
 int imgsys_cmdq_parser(struct swfrm_info_t *frm_info, struct cmdq_pkt *pkt,
 				struct Command *cmd, u32 hw_comb,
-				dma_addr_t dma_pa, uint32_t *num, u32 thd_idx);
+				dma_addr_t dma_pa, uint32_t *num, u32 thd_idx,
+				u32 remaining, u32 timestamp_limit,
+				u32 timestamp_mode, u32 bandwidth_mode);
 int imgsys_cmdq_sec_sendtask(struct mtk_imgsys_dev *imgsys_dev);
 void imgsys_cmdq_sec_cmd(struct cmdq_pkt *pkt);
 void imgsys_cmdq_clearevent(int event_id);

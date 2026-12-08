@@ -1,3 +1,6 @@
+#include <linux/hashtable.h>
+#include <linux/vmalloc.h>
+#include <linux/of_platform.h>
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2018 MediaTek Inc.
@@ -29,6 +32,8 @@ int imgsys_queue_init(struct imgsys_queue *que, struct device *dev, char *name)
 	spin_lock_init(&que->lock);
 	atomic_set(&que->nr, 0);
 	que->peak = 0;
+	que->task = NULL;
+	atomic_set(&que->disable, 1);
 	mutex_init(&que->task_lock);
 
 EXIT:
@@ -99,9 +104,12 @@ int imgsys_queue_enable(struct imgsys_queue *que)
 	mutex_lock(&que->task_lock);
 	que->task = kthread_create(worker_func, (void *)que, que->name);
 	if (IS_ERR(que->task)) {
+		int ret = PTR_ERR(que->task);
+
+		que->task = NULL;
 		mutex_unlock(&que->task_lock);
 		dev_info(que->dev, "%s: kthread_run failed\n", __func__);
-		return PTR_ERR(que->task);
+		return ret;
 	}
 	sched_set_normal(que->task, -20);
 	get_task_struct(que->task);
@@ -117,7 +125,7 @@ int imgsys_queue_disable(struct imgsys_queue *que)
 {
 	int ret;
 
-	if ((!que) || IS_ERR(que->task))
+	if ((!que) || IS_ERR_OR_NULL(que->task))
 		return -1;
 
 	ret = wait_event_interruptible_timeout(que->dis_wq, !atomic_read(&que->nr),

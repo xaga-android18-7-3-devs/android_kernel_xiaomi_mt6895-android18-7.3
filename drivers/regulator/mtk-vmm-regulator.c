@@ -16,6 +16,7 @@
 #include <linux/clk.h>
 #include <linux/debugfs.h>
 #include <linux/remoteproc/mtk_ccu.h>
+#include <linux/remoteproc.h>
 #include <clocksource/arm_arch_timer.h>
 
 #define CREATE_TRACE_POINTS
@@ -677,6 +678,50 @@ static void vmm_init_opp_table(struct dvfs_driver_data *data)
 	}
 }
 
+/*
+ * DVFS_CCU_INIT can only be sent once the CCU firmware is running, because
+ * mtk_ccu_rproc_ipc_send() rejects requests until mtk_ccu_start() has
+ * initialized the IPC channel.  On this platform the first imgsys streamon
+ * (which enables this regulator) may happen before the CCU is booted, so
+ * bring it up here and keep the reference for the matching shutdown.
+ */
+static struct rproc *vmm_ccu_rproc;
+
+static int vmm_ccu_boot(struct ccu_handle_info *ccu_handle)
+{
+	struct rproc *proc;
+	int ret;
+
+	if (vmm_ccu_rproc)
+		return 0;
+
+	proc = rproc_get_by_phandle(ccu_handle->handle);
+	if (!proc) {
+		ISP_LOGE("ccu rproc not found\n");
+		return -EPROBE_DEFER;
+	}
+
+	ret = rproc_boot(proc);
+	if (ret) {
+		ISP_LOGE("ccu rproc boot fail: %d\n", ret);
+		rproc_put(proc);
+		return ret;
+	}
+
+	vmm_ccu_rproc = proc;
+	return 0;
+}
+
+static void vmm_ccu_shutdown(void)
+{
+	if (!vmm_ccu_rproc)
+		return;
+
+	rproc_shutdown(vmm_ccu_rproc);
+	rproc_put(vmm_ccu_rproc);
+	vmm_ccu_rproc = NULL;
+}
+
 static int vmm_enable_regulator(struct regulator_dev *rdev)
 {
 	struct vmm_regulator *regulator;
@@ -713,6 +758,12 @@ static int vmm_enable_regulator(struct regulator_dev *rdev)
 
 	ccu_handle = &(drv_data->ccu_handle);
 	ret = vmm_init_dvfs(ccu_handle);
+	if (ret) {
+		ISP_LOGE("boot ccu rproc fail\n");
+		goto error_handle;
+	}
+
+	ret = vmm_ccu_boot(ccu_handle);
 	if (ret) {
 		ISP_LOGE("boot ccu rproc fail\n");
 		goto error_handle;
@@ -787,6 +838,8 @@ static int vmm_disable_regulator(struct regulator_dev *rdev)
 
 	current_info = &(dvfs_data->current_dvfs);
 	current_info->voltage_target = DEFAULT_VOLTAGE;
+
+	vmm_ccu_shutdown();
 
 	regulator->is_enable = 0;
 	return 0;

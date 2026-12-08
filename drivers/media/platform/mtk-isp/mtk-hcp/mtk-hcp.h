@@ -6,9 +6,10 @@
 #ifndef MTK_HCP_H
 #define MTK_HCP_H
 
+#include <linux/cdev.h>
+#include <linux/iosys-map.h>
 #include <linux/fdtable.h>
 #include <linux/platform_device.h>
-#include <linux/cdev.h>
 
 #include <uapi/linux/dma-heap.h>
 #include <linux/dma-heap.h>
@@ -192,6 +193,7 @@ void *mtk_hcp_get_hwid_mem_virt(struct platform_device *pdev);
 int mtk_hcp_get_init_info(struct platform_device *pdev, struct img_init_info *info);
 
 int mtk_hcp_get_gce_buffer(struct platform_device *pdev);
+int mtk_hcp_acquire_gce_region(struct platform_device *pdev, void **base, size_t *size);
 int mtk_hcp_put_gce_buffer(struct platform_device *pdev);
 
 /**
@@ -295,7 +297,7 @@ struct mtk_hcp {
 	struct hcp_mem extmem;
 	struct hcp_desc hcp_desc_table[HCP_MAX_ID];
 	struct device *dev;
-	/* mainline port: vendor vb2 mem_ops fork dropped; mmap uses dma_buf_mmap */
+	const struct vb2_mem_ops *mem_ops;
 	const struct mtk_hcp_data *data;
 	/* for protecting vcu data structure */
 	struct file *file;
@@ -330,6 +332,7 @@ struct mtk_hcp_data {
 	int (*get_gce)(void);
 	int (*put_gce)(void);
 	void* (*get_hwid_virt)(void);
+	int (*acquire_gce_region)(void **base, size_t *size);
 };
 
 #define HCP_RESERVED_MEM  (1)
@@ -367,7 +370,6 @@ struct mtk_hcp_reserve_mblock {
 	struct dma_buf_attachment *attach;
 	struct sg_table *sgt;
 	struct kref kref;
-	struct iosys_map map; /* mainline port: for dma_buf_vmap/vunmap */
 };
 
 int mtk_hcp_set_apu_dc(struct platform_device *pdev,

@@ -974,3 +974,4 @@ struct frame_bw_t {
 } __attribute__((__packed__));
 
 #endif /* _MTK_IMGSYS_CMDQ_PLAT_H_ */
+

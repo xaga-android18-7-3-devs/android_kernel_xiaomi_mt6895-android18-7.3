@@ -1,3 +1,10 @@
+#include "mtk_imgsys-metadata.h"
+#include "mtk_imgsys-connection.h"
+#include "../mtk-ipesys-me/mtk-ipesys-me-runtime.h"
+#include "../mtk-ipesys-me/mtk-ipesys-me.h"
+#include <linux/hashtable.h>
+#include <linux/vmalloc.h>
+#include <linux/of_platform.h>
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2018 MediaTek Inc.
@@ -11,9 +18,7 @@
 #include <linux/freezer.h>
 #include <linux/pm_runtime.h>
 #include <linux/remoteproc.h>
-#include <linux/hashtable.h>
 #include <linux/slab.h>
-#include <linux/vmalloc.h>
 #include <linux/spinlock.h>
 #include <linux/wait.h>
 #include <media/v4l2-event.h>
@@ -29,7 +34,6 @@
 #include <linux/remoteproc/mtk_scp.h>
 #endif
 
-static struct gce_timeout_work imgsys_timeout_winfo[VIDEO_MAX_FRAME];
 static int imgsys_timeout_idx;
 static struct info_list_t frm_info_list = {
 	.mymutex = __MUTEX_INITIALIZER(frm_info_list.mymutex),
@@ -66,30 +70,7 @@ static int imgsys_send(struct platform_device *pdev, enum hcp_id id,
 	else
 		ret = mtk_hcp_send_async(pdev, id, buf, len, req_fd);
 #endif
-	/*
-	 * XAGA debug: record what the kernel hands the SCP/HCP.
-	 *
-	 * The imgsys blocks are driven through the firmware, so the IPI payload
-	 * (id, length and the first words of the struct) is the data that
-	 * ultimately decides how TRAW gets configured.  Comparing this between
-	 * 5.10 and 7.3 tests whether the firmware is being fed differently.
-	 */
-	{
-		static int xaga_ipi_n;
-
-		if (buf && len >= sizeof(u32) && xaga_ipi_n < 80) {
-			const u32 *w = buf;
-
-			xaga_ipi_n++;
-			pr_info("XAGA-IPI[%d] id=%d len=%u fd=%d wait=%u ret=%d w=%08x %08x %08x %08x\n",
-				xaga_ipi_n, id, len, req_fd, wait, ret,
-				w[0],
-				len >= 8 ? w[1] : 0,
-				len >= 12 ? w[2] : 0,
-				len >= 16 ? w[3] : 0);
-		}
-	}
-	return 0;
+	return ret;
 }
 
 static void imgsys_init_handler(void *data, unsigned int len, void *priv)
@@ -210,12 +191,12 @@ int mtk_imgsys_hw_working_buf_pool_init(struct mtk_imgsys_dev *imgsys_dev)
 	working_buf_paddr = imgsys_dev->working_buf_mem_scp_daddr;
 #endif
 	dev_dbg(imgsys_dev->dev,
-		"%s: working_buf_mem: vaddr(0x%llx), scp_daddr(%pad)\n",
+		"%s: working_buf_mem: vaddr(0x%p), scp_daddr(%pad)\n",
 		__func__,
 		imgsys_dev->working_buf_mem_vaddr,
 		&imgsys_dev->working_buf_mem_scp_daddr);
 
-	pr_info("%s: working buffer size 0x%x, pool size should be 0x%x\n",
+	pr_info("%s: working buffer size 0x%zx, pool size should be 0x%zx\n",
 		__func__, DIP_FRM_SZ, (DIP_FRM_SZ * DIP_SUB_FRM_DATA_NUM));
 	for (i = 0; i < DIP_SUB_FRM_DATA_NUM; i++) {
 		struct mtk_imgsys_hw_subframe *buf =
@@ -257,7 +238,7 @@ int mtk_imgsys_hw_working_buf_pool_init(struct mtk_imgsys_dev *imgsys_dev)
 		buf->config_data.vaddr = buf->buffer.vaddr + DIP_COMP_OFFSET;
 
 		dev_dbg(imgsys_dev->dev,
-			"%s: config_data(%d), scp_daddr(%pad), vaddr(0x%llx)\n",
+			"%s: config_data(%d), scp_daddr(%pad), vaddr(0x%p)\n",
 			__func__, i, &buf->config_data.scp_daddr,
 			buf->config_data.vaddr);
 
@@ -267,10 +248,10 @@ int mtk_imgsys_hw_working_buf_pool_init(struct mtk_imgsys_dev *imgsys_dev)
 		buf->frameparam.vaddr =
 			buf->buffer.vaddr + DIP_FRAMEPARAM_OFFSET;
 
-		pr_info("DIP_FRAMEPARAM_SZ:%d",
+		pr_info("DIP_FRAMEPARAM_SZ:%zu",
 			sizeof(struct img_ipi_frameparam));
 		dev_dbg(imgsys_dev->dev,
-			"%s: frameparam(%d), scp_daddr(%pad), vaddr(0x%llx)\n",
+			"%s: frameparam(%d), scp_daddr(%pad), vaddr(0x%p)\n",
 			__func__, i, &buf->frameparam.scp_daddr,
 			buf->frameparam.vaddr);
 
@@ -287,7 +268,7 @@ void mtk_imgsys_hw_working_buf_pool_release(struct mtk_imgsys_dev *imgsys_dev)
 	/* All the buffer should be in the freebufferlist when release */
 	if (imgsys_dev->imgsys_usedbufferlist.cnt)
 		dev_info(imgsys_dev->dev,
-			 "%s: imgsys_usedbufferlist is not empty (%d/%d)\n",
+			 "%s: imgsys_usedbufferlist is not empty (%d)\n",
 			__func__, imgsys_dev->imgsys_usedbufferlist.cnt);
 
 #if MTK_CM4_SUPPORT
@@ -360,63 +341,19 @@ mtk_imgsys_hw_working_buf_alloc(struct mtk_imgsys_dev *imgsys_dev)
 
 static void mtk_imgsys_iova_map_tbl_unmap(struct mtk_imgsys_request *req)
 {
-	struct mtk_imgsys_dev *imgsys_dev = req->imgsys_pipe->imgsys_dev;
-	struct mtk_imgsys_dev_buffer *dev_buf;
-	struct mtk_imgsys_dma_buf_iova_get_info *dmabufiovainfo, *temp;
-	int i = 0;
+	int i;
 
-	for (i = 0; i < req->imgsys_pipe->desc->total_queues; i++) {
-		dev_buf = req->buf_map[i];
-		if (dev_buf) {
-			list_for_each_entry_safe(dmabufiovainfo, temp,
-				&dev_buf->iova_map_table.list, list_entry) {
-				dev_dbg(imgsys_dev->dev,
-					"%s:list put(deleted) ionFd(%d)-dma_addr:%lx\n",
-					__func__,
-					dmabufiovainfo->ionfd,
-					dmabufiovainfo->dma_addr);
-				//put dmabuf(iova)
-				mtk_imgsys_put_dma_buf(dmabufiovainfo->dma_buf,
-						dmabufiovainfo->attach,
-						dmabufiovainfo->sgt);
-				//free dmabuf
-				spin_lock(&dev_buf->iova_map_table.lock);
-				list_del(&dmabufiovainfo->list_entry);
-				vfree(dmabufiovainfo);
-				spin_unlock(&dev_buf->iova_map_table.lock);
-			}
-		}
-	}
+	for (i = 0; i < req->imgsys_pipe->desc->total_queues; i++)
+		if (req->buf_map[i])
+			mtk_imgsys_release_iova_table(req->buf_map[i]);
 }
 
 static void mtk_imgsys_iova_map_tbl_unmap_sd(struct mtk_imgsys_request *req)
 {
-	struct mtk_imgsys_dev *imgsys_dev = req->imgsys_pipe->imgsys_dev;
-	struct mtk_imgsys_dev_buffer *dev_buf;
-	struct mtk_imgsys_dma_buf_iova_get_info *dmabufiovainfo, *temp;
-	int b;
+	int index = is_singledev_mode(req);
 
-	b = is_singledev_mode(req);
-	dev_buf = req->buf_map[b];
-	if (dev_buf) {
-		list_for_each_entry_safe(dmabufiovainfo, temp,
-			&dev_buf->iova_map_table.list, list_entry) {
-			dev_dbg(imgsys_dev->dev,
-				"%s:list put(deleted) ionFd(%d)-dma_addr:%lx\n",
-				__func__,
-				dmabufiovainfo->ionfd,
-				dmabufiovainfo->dma_addr);
-			//put dmabuf(iova)
-			mtk_imgsys_put_dma_buf(dmabufiovainfo->dma_buf,
-					dmabufiovainfo->attach,
-					dmabufiovainfo->sgt);
-			//free dmabuf
-			spin_lock(&dev_buf->iova_map_table.lock);
-			list_del(&dmabufiovainfo->list_entry);
-			spin_unlock(&dev_buf->iova_map_table.lock);
-			vfree(dmabufiovainfo);
-		}
-	}
+	if (req->buf_map[index])
+		mtk_imgsys_release_iova_table(req->buf_map[index]);
 }
 
 #if MTK_MDP_SUPPORT /*CHRISTBD: open this after integrating flow with gce com */
@@ -519,7 +456,7 @@ static void mtk_imgsys_early_notify(struct mtk_imgsys_request *req,
 
 }
 
-static void mtk_imgsys_notify(struct mtk_imgsys_request *req, uint64_t frm_owner)
+static void mtk_imgsys_notify(struct mtk_imgsys_request *req, uint64_t frm_owner, int job_id)
 {
 	struct mtk_imgsys_dev *imgsys_dev = req->imgsys_pipe->imgsys_dev;
 	struct mtk_imgsys_pipe *pipe = req->imgsys_pipe;
@@ -531,9 +468,14 @@ static void mtk_imgsys_notify(struct mtk_imgsys_request *req, uint64_t frm_owner
 
 	IMGSYS_SYSTRACE_BEGIN("ReqFd:%d Own:%s\n", req->tstate.req_fd, ((char *)&frm_owner));
 
+	mutex_lock(&req->job_lock);
+	if (!req->job_owner || req->id != job_id) {
+		mutex_unlock(&req->job_lock);
+		return;
+	}
 	req->tstate.time_notifyStart = ktime_get_boottime_ns()/1000;
 
-	if (!pipe->streaming)
+	if (req->buffers_cancelled || !req->working_buf)
 		goto notify;
 
 	if (is_singledev_mode(req))
@@ -550,15 +492,10 @@ notify:
 	 * The job may be aleady removed by streamoff, so I need to check
 	 * it by id here with mtk_imgsys_pipe_get_running_job()
 	 */
-	atomic_dec(&imgsys_dev->num_composing);
 
 	mtk_imgsys_hw_working_buf_free(imgsys_dev, req->working_buf,
 								false);
 	req->working_buf = NULL;
-	/*  vb2 bufer done in below function  */
-	if (vbf_state == VB2_BUF_STATE_DONE)
-		mtk_imgsys_pipe_job_finish(req, vbf_state);
-	mtk_imgsys_pipe_remove_job(req);
 
 	req->tstate.time_unmapiovaEnd = ktime_get_boottime_ns()/1000;
 	dev_dbg(imgsys_dev->dev,
@@ -583,7 +520,6 @@ notify:
 			(req->tstate.time_ipisendStart-req->tstate.time_composingStart)
 			);
 
-	wake_up(&imgsys_dev->flushing_waitq);
 	dev_dbg(imgsys_dev->dev,
 		"%s:%s:(reqfd-%d) job id(%d), frame_no(%d) finished\n",
 		__func__, pipe->desc->name, req->tstate.req_fd, index, frame_no);
@@ -595,7 +531,33 @@ notify:
 	IMGSYS_SYSTRACE_BEGIN("ReqFd:%d Own:%s imgenq:%lld tskdlr2gce:%lld tskhdlr2done:%lld\n",
 		req->tstate.req_fd, ((char *)&frm_owner), imgenq, req_enq, req_done);
 	IMGSYS_SYSTRACE_END();
+	if (req->sem_acquired) {
+		req->sem_acquired = false;
+		up(&imgsys_dev->sem);
+	}
+	/* Return ERROR buffers as well as successful ones, exactly once. All
+	 * request writes and vb2 access precede removal/accounting retirement.
+	 */
+	mtk_imgsys_pipe_job_finish(req, vbf_state);
+	mtk_imgsys_pipe_remove_job(req);
+	req->job_owner = false;
+	mutex_unlock(&req->job_lock);
+	wake_up_all(&imgsys_dev->flushing_waitq);
+	if (READ_ONCE(pipe->draining))
+		schedule_work(&pipe->drain_work);
+	/* Drop execution ownership last; callback/worker callers own a local pin. */
 	media_request_put(&req->req);
+}
+
+static void mtk_imgsys_fail_job(struct mtk_imgsys_request *req)
+{
+	int id;
+	mutex_lock(&req->job_lock);
+	id = req->id;
+	if (req->job_owner)
+		req->img_fparam.frameparam.state = FRAME_STATE_HW_TIMEOUT;
+	mutex_unlock(&req->job_lock);
+	mtk_imgsys_notify(req, 0, id);
 }
 
 static void cmdq_cb_timeout_worker(struct work_struct *work)
@@ -619,12 +581,18 @@ static void cmdq_cb_timeout_worker(struct work_struct *work)
 		goto release_work;
 	}
 
+	mutex_lock(&req->job_lock);
+	if (!req->job_owner) {
+		mutex_unlock(&req->job_lock);
+		goto release_work;
+	}
+	mutex_unlock(&req->job_lock);
 	frm_info = (struct swfrm_info_t *)(swork->req_sbuf_kva);
 
 	if (frm_info) {
 		frm_info->fail_uinfo_idx = swork->fail_uinfo_idx;
 		frm_info->fail_isHWhang = swork->fail_isHWhang;
-		dev_info(req->imgsys_pipe->imgsys_dev->dev,
+		dev_info(pipe->imgsys_dev->dev,
 			"%s:%s:req fd/no(%d/%d)frame_no(%d) tfnum(%d) fail idx/sidx(%d/%d) timeout_w(%d)\n",
 			__func__, (char *)(&(frm_info->frm_owner)), frm_info->request_fd,
 			frm_info->request_no,
@@ -638,15 +606,15 @@ static void cmdq_cb_timeout_worker(struct work_struct *work)
 		swbuf_data.offset  = frm_info->req_sbuf_goft;
 
 		if (swork->fail_isHWhang) {
-			imgsys_send(req->imgsys_pipe->imgsys_dev->scp_pdev,
+			imgsys_send(pipe->imgsys_dev->scp_pdev,
 					HCP_IMGSYS_HW_TIMEOUT_ID,
 					&swbuf_data,
 					sizeof(struct img_sw_buffer),
 					frm_info->request_fd, 1);
 		} else {
-			imgsys_queue_timeout(&(req->imgsys_pipe->imgsys_dev->runnerque));
+			imgsys_queue_timeout(&(pipe->imgsys_dev->runnerque));
 
-			imgsys_send(req->imgsys_pipe->imgsys_dev->scp_pdev,
+			imgsys_send(pipe->imgsys_dev->scp_pdev,
 					HCP_IMGSYS_SW_TIMEOUT_ID,
 					&swbuf_data,
 					sizeof(struct img_sw_buffer),
@@ -656,9 +624,9 @@ static void cmdq_cb_timeout_worker(struct work_struct *work)
 	}
 
 release_work:
-	mtk_hcp_put_gce_buffer(req->imgsys_pipe->imgsys_dev->scp_pdev);
-	media_request_put(&req->req);
-	/*vfree(swork);*/
+	mtk_hcp_put_gce_buffer(pipe->imgsys_dev->scp_pdev);
+	mtk_imgsys_job_put(req, pipe);
+	kfree(swork);
 	pr_debug("%s leave\n", __func__);
 }
 
@@ -686,13 +654,16 @@ static void imgsys_cmdq_timeout_cb_func(struct cmdq_cb_data data,
 		return;
 	}
 
-	req = (struct mtk_imgsys_request *)(frm_info_cb->req);
+	req = mtk_imgsys_job_get(pipe, frm_info_cb->handle, frm_info_cb->req);
 	if (!req) {
-		pr_info("NULL request Address\n", __func__);
+		pr_info("%s: NULL request Address\n", __func__);
 		return;
 	}
-	imgsys_dev = req->imgsys_pipe->imgsys_dev;
-	mtk_hcp_get_gce_buffer(imgsys_dev->scp_pdev);
+	imgsys_dev = pipe->imgsys_dev;
+	if (mtk_hcp_get_gce_buffer(imgsys_dev->scp_pdev)) {
+		mtk_imgsys_job_put(req, pipe);
+		return;
+	}
 	/*frm_info_cb->fail_uinfo_idx = fail_subfidx;*/
 	dev_info(imgsys_dev->dev,
 		"%s:%s:req fd/no(%d/%d) frmNo(%d) tfnum(%d)sidx/fidx/hw(%d/%d_%d/0x%x)timeout(%d/%d) dump cb +",
@@ -708,24 +679,26 @@ static void imgsys_cmdq_timeout_cb_func(struct cmdq_cb_data data,
 
 	/* DUMP DL CHECKSUM & HW REGISTERS*/
 	if (imgsys_dev->dump && isHWhang) {
-		imgsys_modules = req->imgsys_pipe->imgsys_dev->modules;
+		imgsys_modules = imgsys_dev->modules;
 		imgsys_dev->dump(imgsys_dev, imgsys_modules,
-		req->imgsys_pipe->imgsys_dev->num_mods,
+		imgsys_dev->num_mods,
 		frm_info_cb->user_info[fail_subfidx].hw_comb);
 	}
 
 
 	/*swork = vzalloc(sizeof(struct gce_timeout_work));*/
-	media_request_get(&req->req);
-	swork = &(imgsys_timeout_winfo[imgsys_timeout_idx]);
+	swork = kzalloc(sizeof(*swork), GFP_ATOMIC);
+	if (!swork) {
+		mtk_hcp_put_gce_buffer(imgsys_dev->scp_pdev);
+		mtk_imgsys_job_put(req, pipe);
+		return;
+	}
 	swork->req = req;
 	swork->req_sbuf_kva = frm_info_cb->req_sbuf_kva;
 	swork->pipe = frm_info_cb->pipe;
 	swork->fail_uinfo_idx = fail_subfidx;
 	swork->fail_isHWhang = isHWhang;
 	INIT_WORK(&swork->work, cmdq_cb_timeout_worker);
-	queue_work(req->imgsys_pipe->imgsys_dev->mdpcb_wq,
-		&swork->work);
 	imgsys_timeout_idx = (imgsys_timeout_idx + 1) % VIDEO_MAX_FRAME;
 
 	dev_info(imgsys_dev->dev,
@@ -739,6 +712,11 @@ static void imgsys_cmdq_timeout_cb_func(struct cmdq_cb_data data,
 		frm_info_cb->user_info[fail_subfidx].subfrm_idx,
 		frm_info_cb->user_info[fail_subfidx].hw_comb, isHWhang,
 		imgsys_timeout_idx);
+	if (!queue_work(imgsys_dev->mdpcb_wq, &swork->work)) {
+		mtk_hcp_put_gce_buffer(imgsys_dev->scp_pdev);
+		mtk_imgsys_job_put(req, pipe);
+		kfree(swork);
+	}
 }
 
 static void cmdq_cb_done_worker(struct work_struct *work)
@@ -751,10 +729,6 @@ static void cmdq_cb_done_worker(struct work_struct *work)
 	gwork = container_of(work, struct gce_cb_work, work);
 
 	pipe = (struct mtk_imgsys_pipe *)gwork->pipe;
-	if (!pipe->streaming) {
-		pr_info("%s pipe already streamoff\n", __func__);
-		goto release_work;
-	}
 
 	/* send to HCP after frame done & del node from list */
 	gwfrm_info = (struct swfrm_info_t *)gwork->req_sbuf_kva;
@@ -765,7 +739,6 @@ static void cmdq_cb_done_worker(struct work_struct *work)
 
 	wake_up_interruptible(&frm_info_waitq);
 
-release_work:
 	return;
 }
 
@@ -780,6 +753,7 @@ static void imgsys_mdp_cb_func(struct cmdq_cb_data data,
 	struct swfrm_info_t *swfrminfo_cb;
 	struct imgsys_event_status ev;
 	struct gce_cb_work gwork;
+	bool job_locked = false;
 	bool need_notify_daemon = false;
 	bool lastfrmInMWReq = false;
 	bool lastin_errcase = false;
@@ -802,12 +776,19 @@ static void imgsys_mdp_cb_func(struct cmdq_cb_data data,
 	if (!pipe->streaming)
 		pr_info("%s pipe already streamoff\n", __func__);
 
-	req = (struct mtk_imgsys_request *)(swfrminfo_cb->req);
+	req = mtk_imgsys_job_get(pipe, swfrminfo_cb->handle, swfrminfo_cb->req);
 	if (!req) {
-		pr_info("NULL request Address\n", __func__);
+		pr_info("%s: NULL request Address\n", __func__);
 		return;
 	}
 
+	mutex_lock(&req->job_lock);
+	job_locked = true;
+	if (!req->job_owner || req->id != swfrminfo_cb->handle) {
+		mutex_unlock(&req->job_lock);
+		mtk_imgsys_job_put(req, pipe);
+		return;
+	}
 	IMGSYS_SYSTRACE_BEGIN("ReqFd:%d Own:%s\n", req->tstate.req_fd,
 							((char *)&swfrminfo_cb->frm_owner));
 
@@ -971,7 +952,7 @@ static void imgsys_mdp_cb_func(struct cmdq_cb_data data,
 			}
 
 			dev_info(imgsys_dev->dev,
-			"%s:%s:%d:req fd/no(%d/%d)frame no(%d) timeout, kva(0x%lx)lst(%d)e_cb(%d/%d)sidx(%d)tfrm(%d) -> %d,%d(%d/%d)\n",
+			"%s:%s:%d:req fd/no(%d/%d)frame no(%d) timeout, kva(0x%lx)lst(%d)e_cb(%d)sidx(%d)tfrm(%d) -> %d,%d(%d/%d)\n",
 			__func__, (char *)(&(swfrminfo_cb->frm_owner)), pipe->streaming,
 			swfrminfo_cb->request_fd,
 			swfrminfo_cb->request_no,
@@ -988,11 +969,13 @@ static void imgsys_mdp_cb_func(struct cmdq_cb_data data,
 			lastin_errcase = true;
 		}
 
-		if (/*pipe->streaming && */can_notify_imgsys/*lastfrmInMWReq*/)
-			mtk_imgsys_notify(req, swfrminfo_cb->frm_owner);
+		if (can_notify_imgsys) {
+			mutex_unlock(&req->job_lock);
+			job_locked = false;
+			mtk_imgsys_notify(req, swfrminfo_cb->frm_owner, swfrminfo_cb->handle);
+		}
 
-		if (lastin_errcase)
-			mtk_hcp_put_gce_buffer(imgsys_dev->scp_pdev);
+		/* Aggregate submission ownership now releases the GCE reference. */
 	} else {
 		if (swfrminfo_cb->is_lastfrm || swfrminfo_cb->is_earlycb ||
 			isLastTaskInReq) {
@@ -1091,8 +1074,11 @@ static void imgsys_mdp_cb_func(struct cmdq_cb_data data,
 			swfrminfo_cb->frame_no,
 			(unsigned long)swfrminfo_cb, lastfrmInMWReq);
 		/* call dip notify when all package done */
-		if (/*pipe->streaming && */can_notify_imgsys/*lastfrmInMWReq*/)
-			mtk_imgsys_notify(req, swfrminfo_cb->frm_owner);
+		if (can_notify_imgsys) {
+			mutex_unlock(&req->job_lock);
+			job_locked = false;
+			mtk_imgsys_notify(req, swfrminfo_cb->frm_owner, swfrminfo_cb->handle);
+		}
 
 		if (need_notify_daemon) {
 			gwork.reqfd = swfrminfo_cb->request_fd;
@@ -1101,11 +1087,13 @@ static void imgsys_mdp_cb_func(struct cmdq_cb_data data,
 			gwork.req_sbuf_kva = swfrminfo_cb->req_sbuf_kva;
 			gwork.pipe = swfrminfo_cb->pipe;
 			cmdq_cb_done_worker(&gwork.work);
-			/*grouping, paired with scp_handler*/
-			mtk_hcp_put_gce_buffer(imgsys_dev->scp_pdev);
+			/* The aggregate remains pinned through this callback's tail. */
 		}
 	}
 	IMGSYS_SYSTRACE_END();
+	if (job_locked)
+		mutex_unlock(&req->job_lock);
+	mtk_imgsys_job_put(req, pipe);
 
 }
 #else
@@ -1388,11 +1376,21 @@ static void imgsys_runner_func(void *data)
 	struct imgsys_work *iwork = (struct imgsys_work *) data;
 	struct gce_work *work = container_of(iwork, struct gce_work, work);
 	struct mtk_imgsys_request *req = work->req;
-	struct mtk_imgsys_dev *imgsys_dev = req->imgsys_pipe->imgsys_dev;
+	struct mtk_imgsys_pipe *pipe = ((struct swfrm_info_t *)work->req_sbuf_kva)->pipe;
+	struct mtk_imgsys_dev *imgsys_dev = pipe->imgsys_dev;
 	struct swfrm_info_t *frm_info;
 	int swfrm_cnt, stime;
 	int ret;
+	bool may_run = false;
 
+	mutex_lock(&req->job_lock);
+	if (!req->job_owner || req->id != ((struct swfrm_info_t *)work->req_sbuf_kva)->handle) {
+		mutex_unlock(&req->job_lock);
+		mtk_hcp_put_gce_buffer(imgsys_dev->scp_pdev);
+		put_gce_work(work);
+		mtk_imgsys_job_put(req, pipe);
+		return;
+	}
 	req->tstate.time_runnerStart = ktime_get_boottime_ns()/1000;
 	swfrm_cnt = atomic_read(&req->swfrm_cnt);
 	/* get corresponding setting, adopt is_sent to judge different frames
@@ -1412,9 +1410,9 @@ static void imgsys_runner_func(void *data)
 			frm_info->frame_no, frm_info->request_no, req->tstate.req_fd,
 		((char *)&frm_info->frm_owner), frm_info->user_info[0].subfrm_idx);
 
-	mtk_hcp_get_gce_buffer(imgsys_dev->scp_pdev);
+
 	ret = imgsys_cmdq_sendtask(imgsys_dev, frm_info, imgsys_mdp_cb_func,
-		imgsys_cmdq_timeout_cb_func);
+		imgsys_cmdq_timeout_cb_func, &may_run);
 	IMGSYS_SYSTRACE_END();
 	req->tstate.time_cmqret = ktime_get_boottime_ns()/1000;
 	req->tstate.time_sendtask +=
@@ -1425,11 +1423,15 @@ static void imgsys_runner_func(void *data)
 		frm_info->total_frmnum,
 		frm_info->user_info[0].subfrm_idx);
 	if (ret < 0) {
+		/* Other groups may still run: record failure without early retirement. */
+		req->img_fparam.frameparam.state = FRAME_STATE_HW_TIMEOUT;
 		dev_info(imgsys_dev->dev,
 			"%s: imgsys_cmdq_sendtask fail(%d)\n", __func__, ret);
 	}
 	put_gce_work(work);
 	mtk_hcp_put_gce_buffer(imgsys_dev->scp_pdev);
+	mutex_unlock(&req->job_lock);
+	mtk_imgsys_job_put(req, pipe);
 }
 
 static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
@@ -1444,7 +1446,7 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 	struct gce_work *gwork;
 	int swfrm_cnt;
 	u64 time_local_reddonescpStart = 0;
-	int i = 0;
+	size_t gce_size;
 	void *gce_virt = NULL;
 	struct reqfd_cbinfo_t *cb_info = NULL;
 	struct reqfd_cbinfo_t *reqfdcb_info = NULL;
@@ -1462,13 +1464,14 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 		return;
 
 	swbuf_data = (struct img_sw_buffer *)data;
-	gce_virt = mtk_hcp_get_gce_mem_virt(imgsys_dev->scp_pdev);
-	swfrm_info = (struct swfrm_info_t *)(gce_virt + (swbuf_data->offset));
-
-	if (!swfrm_info) {
-		pr_info("%s: invalid swfrm_info\n", __func__);
+	if (mtk_hcp_acquire_gce_region(imgsys_dev->scp_pdev, &gce_virt, &gce_size))
 		return;
-	}
+	if (!imgsys_gce_span(gce_size, swbuf_data->offset, sizeof(*swfrm_info),
+			     __alignof__(*swfrm_info)))
+		goto release_region;
+	swfrm_info = (void *)((char *)gce_virt + swbuf_data->offset);
+	if (imgsys_cmdq_validate_frame(swfrm_info, gce_virt, gce_size))
+		goto release_region;
 
 	swfrm_info->req_sbuf_goft = swbuf_data->offset;
 	swfrm_info->req_sbuf_kva = gce_virt + (swbuf_data->offset);
@@ -1488,7 +1491,7 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 			dev_info(imgsys_dev->dev,
 				"%s: fail to get ipi_param.req_addr_va\n",
 				__func__);
-			return;
+			goto release_region;
 		}
 
 		/* fill the frameparam with the returned one */
@@ -1522,7 +1525,7 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 				"%s: Fail to find working buffer, offset: 0x%llx\n",
 				__func__,
 				ipi_param->frm_param_offset);
-			return;
+			goto release_region;
 		}
 
 		frameparam = (struct img_ipi_frameparam *)
@@ -1540,7 +1543,7 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 		queue_work(imgsys_dev->mdp_wq, &runner_work->frame_work);
 		dev_dbg(imgsys_dev->dev,
 			 "%s return batch_mode(-)\n", __func__);
-		return;
+		goto release_region;
 	}
 	// } V3 batch mode added
 	#endif
@@ -1554,13 +1557,19 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 		dev_info(imgsys_dev->dev,
 			 "%s: get invalid img_ipi_frameparam index(%d) from firmware\n",
 			 __func__, job_id);
-		return;
+		goto release_region;
 	}
 
-	req = (struct mtk_imgsys_request *) swfrm_info->req_vaddr;
+	req = mtk_imgsys_job_get(pipe, job_id, (void *)swfrm_info->req_vaddr);
 	if (!req) {
 		WARN_ONCE(!req, "%s: frame_no(%d) is lost\n", __func__, job_id);
-		return;
+		goto release_region;
+	}
+	mutex_lock(&req->job_lock);
+	if (!req->job_owner || req->id != job_id) {
+		mutex_unlock(&req->job_lock);
+		mtk_imgsys_job_put(req, pipe);
+		goto release_region;
 	}
 	IMGSYS_SYSTRACE_BEGIN("MWFrame:#%d MWReq:#%d ReqFd:%d owner:%s subfrm_idx:%d\n",
 			swfrm_info->frame_no, swfrm_info->request_no, req->tstate.req_fd,
@@ -1577,7 +1586,10 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 		swfrm_info->frame_no, swfrm_info->request_fd, (unsigned long)swfrm_info,
 		swfrm_info->total_frmnum, swfrm_info->user_info[0].subfrm_idx);
 
-	up(&imgsys_dev->sem);
+	if (req->sem_acquired) {
+		req->sem_acquired = false;
+		up(&imgsys_dev->sem);
+	}
 	/* TODO: log only safe to remove */
 	if (!req->working_buf) {
 		dev_dbg(imgsys_dev->dev,
@@ -1595,10 +1607,6 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 	swfrm_info->total_taskcnt = 0;
 	swfrm_info->chan_id = 0;
 	swfrm_info->fail_isHWhang = -1;
-	for (i = 0 ; i < swfrm_info->total_frmnum ; i++) {
-		swfrm_info->user_info[i].g_swbuf = gce_virt + (swfrm_info->user_info[i].sw_goft);
-		swfrm_info->user_info[i].bw_swbuf = gce_virt + (swfrm_info->user_info[i].sw_bwoft);
-	}
 
 	/*first group in request*/
 	if (!swfrm_info->user_info[0].subfrm_idx) {
@@ -1629,6 +1637,12 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 			if (!reqfd_find) {
 				cb_info = vmalloc(
 					sizeof(vlist_type(struct reqfd_cbinfo_t)));
+				if (!cb_info) {
+					mutex_unlock(&reqfd_cbinfo_list.mymutex);
+					mutex_unlock(&req->job_lock);
+					mtk_imgsys_job_put(req, pipe);
+					goto release_region;
+				}
 				INIT_LIST_HEAD(vlist_link(cb_info, struct reqfd_cbinfo_t));
 				cb_info->req_fd = swfrm_info->request_fd;
 				cb_info->req_no = swfrm_info->request_no;
@@ -1652,15 +1666,28 @@ static void imgsys_scp_handler(void *data, unsigned int len, void *priv)
 		swfrm_info->group_id,
 		swfrm_info->user_info[0].subfrm_idx, swfrm_info->total_frmnum,
 		GCE_WORK_NR);
-		return;
+		mutex_unlock(&req->job_lock);
+		mtk_imgsys_job_put(req, pipe);
+		goto release_region;
 	}
-	mtk_hcp_get_gce_buffer(imgsys_dev->scp_pdev);
+
 	gwork->req = req;
 	gwork->req_sbuf_kva = (void *)swfrm_info;
 	gwork->work.run = imgsys_runner_func;
-	imgsys_queue_add(&imgsys_dev->runnerque, &gwork->work);
+	if (imgsys_queue_add(&imgsys_dev->runnerque, &gwork->work)) {
+		put_gce_work(gwork);
+		mutex_unlock(&req->job_lock);
+		mtk_imgsys_job_put(req, pipe);
+		IMGSYS_SYSTRACE_END();
+		goto release_region;
+	}
+	mutex_unlock(&req->job_lock);
 	IMGSYS_SYSTRACE_END();
+	/* The runner owns the acquired region and request callback reference. */
+	return;
 
+release_region:
+	mtk_hcp_put_gce_buffer(imgsys_dev->scp_pdev);
 }
 
 static void imgsys_cleartoken_handler(void *data, unsigned int len, void *priv)
@@ -1671,6 +1698,7 @@ static void imgsys_cleartoken_handler(void *data, unsigned int len, void *priv)
 	int i = 0;
 	void *gce_virt = NULL;
 	int clear_tnum = 0;
+	size_t gce_size;
 
 	if (!data) {
 		WARN_ONCE(!data, "%s: failed due to NULL data\n", __func__);
@@ -1682,30 +1710,24 @@ static void imgsys_cleartoken_handler(void *data, unsigned int len, void *priv)
 		return;
 
 	swbuf_data = (struct img_sw_buffer *)data;
-	gce_virt = mtk_hcp_get_gce_mem_virt(imgsys_dev->scp_pdev);
-	cleartoken_info = (struct cleartoken_info_t *)(gce_virt + (swbuf_data->offset));
-
-	if (!cleartoken_info) {
-		pr_info("%s: invalid swfrm_info\n", __func__);
+	if (mtk_hcp_acquire_gce_region(imgsys_dev->scp_pdev, &gce_virt, &gce_size))
 		return;
-	}
+	if (!imgsys_gce_span(gce_size, swbuf_data->offset, sizeof(*cleartoken_info),
+			     __alignof__(*cleartoken_info)))
+		goto release_region;
+	cleartoken_info = (void *)((char *)gce_virt + swbuf_data->offset);
 
 	clear_tnum = cleartoken_info->clearnum;
-	if (clear_tnum < 0) {
-		pr_info("%s: clear_tnum(%d) less than 0\n", __func__, clear_tnum);
-		clear_tnum = 0;
-	}
-	if (clear_tnum > HWTOKEN_MAX) {
-		pr_info("%s: clear_tnum(%d) exceed HWTOKEN_MAX(%d)\n", __func__,
-			clear_tnum, HWTOKEN_MAX);
-		clear_tnum = HWTOKEN_MAX;
-	}
+	if (clear_tnum < 0 || (unsigned int)clear_tnum > ARRAY_SIZE(cleartoken_info->token))
+		goto release_region;
 	for (i = 0 ; i < clear_tnum ; i++) {
 		dev_info(imgsys_dev->dev,
 			"%s:force clear swevent(%d).\n",
 			__func__, cleartoken_info->token[i]);
 		imgsys_cmdq_clearevent(cleartoken_info->token[i]);
 	}
+release_region:
+	mtk_hcp_put_gce_buffer(imgsys_dev->scp_pdev);
 }
 
 static void imgsys_set_smvr(struct mtk_imgsys_request *req,
@@ -1769,8 +1791,19 @@ static void imgsys_composer_workfunc(struct work_struct *work)
 		"%s:(reqfd-%d) to send frame_no(%d)\n",
 		__func__, req->tstate.req_fd,
 		req->img_fparam.frameparam.frame_no);
-	media_request_get(&req->req);
-	down(&imgsys_dev->sem);
+	mutex_lock(&req->job_lock);
+	if (!req->job_owner || req->buffers_cancelled) {
+		mutex_unlock(&req->job_lock);
+		mtk_imgsys_fail_job(req);
+		return;
+	}
+	ret = down_timeout(&imgsys_dev->sem, msecs_to_jiffies(3000));
+	if (ret) {
+		mutex_unlock(&req->job_lock);
+		mtk_imgsys_fail_job(req);
+		return;
+	}
+	req->sem_acquired = true;
 #if MTK_CM4_SUPPORT == 0
 
 	#ifdef BATCH_MODE_V3
@@ -1787,8 +1820,7 @@ static void imgsys_composer_workfunc(struct work_struct *work)
 		ipi_param.num_frames = (u8)req->unprocessed_count;
 
 		mutex_lock(&imgsys_dev->hw_op_lock);
-		atomic_inc(&imgsys_dev->num_composing);
-
+	
 		ret = imgsys_send(imgsys_dev->scp_pdev, HCP_DIP_FRAME_ID,
 			&ipi_param, sizeof(ipi_param),
 			req->tstate.req_fd, 0);
@@ -1799,6 +1831,7 @@ static void imgsys_composer_workfunc(struct work_struct *work)
 				__func__,
 				req->img_fparam.frameparam.frame_no, ret);
 		mutex_unlock(&imgsys_dev->hw_op_lock);
+		mutex_unlock(&req->job_lock);
 		return;
 	}
 	ipi_param.is_batch_mode = 0;
@@ -1818,7 +1851,7 @@ static void imgsys_composer_workfunc(struct work_struct *work)
 		imgsys_dev->working_buf_mem_size)) {
 
 		dev_info(imgsys_dev->dev,
-		"%s: wakeup frame_no(%d), DIP_FRM_SZ(%d)\n",
+		"%s: wakeup frame_no(%d), frameparam(%p) workingbuf(%p), DIP_FRM_SZ(%zu) working_size(%d)\n",
 		__func__, req->img_fparam.frameparam.frame_no,
 		buf->frameparam.vaddr,
 		imgsys_dev->working_buf_mem_vaddr,
@@ -1826,7 +1859,7 @@ static void imgsys_composer_workfunc(struct work_struct *work)
 		imgsys_dev->working_buf_mem_size);
 
 		dev_info(imgsys_dev->dev,
-		"ipi.vaddr(0x%llx), reservedwb.addr(0x%llx), reservedwb.size(%d)\n",
+		"ipi.vaddr(0x%p), reservedwb.addr(0x%p), reservedwb.size(%d)\n",
 		buf->frameparam.vaddr,
 		imgsys_dev->working_buf_mem_vaddr,
 		imgsys_dev->working_buf_mem_size);
@@ -1852,7 +1885,7 @@ static void imgsys_composer_workfunc(struct work_struct *work)
 		ipi_param.frm_param.offset = (u32)(buf->frameparam.vaddr -
 			mtk_hcp_get_hwid_mem_virt(imgsys_dev->scp_pdev));
 
-	dev_dbg(imgsys_dev->dev, "req-fd:%d, va:0x%llx,sva:0x%llx, offset:%d, fd:%d\n",
+	dev_dbg(imgsys_dev->dev, "req-fd:%d, va:0x%p,sva:0x%p, offset:%d, fd:%d\n",
 		req->tstate.req_fd,
 		buf->frameparam.vaddr,
 		mtk_hcp_get_hwid_mem_virt(imgsys_dev->scp_pdev),
@@ -1860,7 +1893,6 @@ static void imgsys_composer_workfunc(struct work_struct *work)
 #endif
 
 	mutex_lock(&imgsys_dev->hw_op_lock);
-	atomic_inc(&imgsys_dev->num_composing);
 
 	req->tstate.time_ipisendStart = ktime_get_boottime_ns()/1000;
 
@@ -1871,97 +1903,52 @@ static void imgsys_composer_workfunc(struct work_struct *work)
 	index = req->img_fparam.frameparam.index;
 	frame_no = req->img_fparam.frameparam.frame_no;
 
-	if (ret) {
-		dev_info(imgsys_dev->dev,
-			"%s: frame_no(%d) send SCP_IPI_DIP_FRAME failed %d\n",
-			__func__, req->img_fparam.frameparam.frame_no, ret);
-		if (is_singledev_mode(req))
-			mtk_imgsys_iova_map_tbl_unmap_sd(req);
-		else if (is_desc_mode(req))
-			mtk_imgsys_iova_map_tbl_unmap(req);
-		mtk_imgsys_pipe_remove_job(req);
-		mtk_imgsys_hw_working_buf_free(imgsys_dev,
-						req->working_buf, true);
-		req->working_buf = NULL;
-		mtk_imgsys_pipe_job_finish(req, VB2_BUF_STATE_ERROR);
-		wake_up(&imgsys_dev->flushing_waitq);
-	}
+
 	mutex_unlock(&imgsys_dev->hw_op_lock);
 
 	dev_dbg(imgsys_dev->dev, "%s:(reqfd-%d) sent\n", __func__,
 							req->tstate.req_fd);
 
 	IMGSYS_SYSTRACE_END();
+	mutex_unlock(&req->job_lock);
+	if (ret)
+		mtk_imgsys_fail_job(req);
 
 }
 
 static int mtk_imgsys_hw_flush_pipe_jobs(struct mtk_imgsys_pipe *pipe)
 {
 	struct mtk_imgsys_request *req;
-	struct list_head job_list = LIST_HEAD_INIT(job_list);
-	int num;
-	int ret;
-	int req_id;
-	u32 frame_no;
-	unsigned long flag;
+	unsigned long flags;
+	long ret;
 
-	spin_lock_irqsave(&pipe->running_job_lock, flag);
-	list_splice_init(&pipe->pipe_job_running_list, &job_list);
-	pipe->num_jobs = 0;
-	spin_unlock_irqrestore(&pipe->running_job_lock, flag);
-
-	ret = wait_event_timeout
-		(pipe->imgsys_dev->flushing_waitq,
-		 !(num = atomic_read(&pipe->imgsys_dev->num_composing)),
-		 msecs_to_jiffies(1000 / 30 * DIP_COMPOSING_MAX_NUM * 3));
-	if (!ret && num) {
-		dev_info(pipe->imgsys_dev->dev,
-			"%s: flushing is aborted, num(%d)\n",
-			__func__, num);
-		return -EINVAL;
-	}
-
-	list_for_each_entry(req, &job_list, list) {
-		req_id = req->id;
-		frame_no = req->img_fparam.frameparam.frame_no;
-		mtk_imgsys_pipe_job_finish(req, VB2_BUF_STATE_ERROR);
-
-		dev_info(pipe->imgsys_dev->dev,
-			"%s:%s: not run job, id(%d), no(%d), state(%d), job cnt(%d)\n",
-			__func__, pipe->desc->name, req_id,
-			frame_no,
-			VB2_BUF_STATE_ERROR, pipe->num_jobs);
-	}
-
-	dev_dbg(pipe->imgsys_dev->dev,
-		"%s: wakeup num(%d)\n", __func__, num);
-	return 0;
-}
-
-static int mtk_imgsys_power_ctrl_ccu(struct mtk_imgsys_dev *imgsys_dev, int on_off)
-{
-	int ret = 0;
-
-	if (on_off) {
-		if (imgsys_dev->rproc_ccu_handle == NULL) {
-			dev_info(imgsys_dev->dev, "CCU handle is NULL\n");
-			ret = -EINVAL;
-			goto out;
+	/* Pending requests have not reached an asynchronous producer. Retire
+	 * them directly; never transfer live running nodes to stack storage.
+	 */
+	for (;;) {
+		spin_lock_irqsave(&pipe->pending_job_lock, flags);
+		req = list_first_entry_or_null(&pipe->pipe_job_pending_list,
+			struct mtk_imgsys_request, list);
+		if (!req) {
+			spin_unlock_irqrestore(&pipe->pending_job_lock, flags);
+			break;
 		}
-
-		ret = rproc_boot(imgsys_dev->rproc_ccu_handle);
-		if (ret)
-			dev_info(imgsys_dev->dev, "boot ccu rproc fail\n");
-	} else {
-		if (imgsys_dev->rproc_ccu_handle)
-			rproc_shutdown(imgsys_dev->rproc_ccu_handle);
-		else
-			ret = -EINVAL;
+		media_request_get(&req->req);
+		list_del_init(&req->list);
+		pipe->num_pending_jobs--;
+		spin_unlock_irqrestore(&pipe->pending_job_lock, flags);
+		mutex_lock(&req->job_lock);
+		req->buffers_cancelled = true;
+		mutex_unlock(&req->job_lock);
+		mtk_imgsys_fail_job(req);
+		media_request_put(&req->req);
 	}
-
-out:
-	return ret;
+	ret = wait_event_timeout(pipe->imgsys_dev->flushing_waitq,
+		!READ_ONCE(pipe->num_jobs) && !atomic_read(&pipe->callbacks),
+		msecs_to_jiffies(1000 / 30 * DIP_COMPOSING_MAX_NUM * 3));
+	return ret ? 0 : -ETIMEDOUT;
 }
+
 
 static void module_uninit(struct kref *kref)
 {
@@ -1976,13 +1963,11 @@ static void module_uninit(struct kref *kref)
 		if (imgsys_dev->modules[i].uninit)
 			imgsys_dev->modules[i].uninit(imgsys_dev);
 
-	if (IS_ERR_OR_NULL(dvfs_info->reg) || !regulator_is_enabled(dvfs_info->reg))
+	if (IS_ERR_OR_NULL(dvfs_info->reg))
 		dev_dbg(dvfs_info->dev,
 			"%s: [ERROR] reg is null or disabled\n", __func__);
 	else
 		regulator_disable(dvfs_info->reg);
-
-	mtk_imgsys_power_ctrl_ccu(imgsys_dev, 0);
 
 	pr_info("%s", __func__);
 }
@@ -2003,80 +1988,47 @@ void mtk_imgsys_mod_get(struct mtk_imgsys_dev *imgsys_dev)
 	kref_get(kref);
 }
 
-static int mtk_imgsys_hw_connect(struct mtk_imgsys_dev *imgsys_dev)
+static int mtk_imgsys_modules_start(struct mtk_imgsys_dev *imgsys_dev)
 {
-	int ret, i;
+	int i, ret;
+
+	ret = pm_runtime_resume_and_get(imgsys_dev->dev);
+	if (ret < 0)
+		return ret;
+	/* Preserve module_ops ABI, but propagate ME power/clock errors. */
+	for (i = 0; i < imgsys_dev->num_mods; i++) {
+		if (imgsys_dev->modules[i].init == ipesys_me_set_initial_value) {
+			ret = ipesys_me_start(imgsys_dev);
+			if (ret) {
+				while (--i >= 0)
+					if (imgsys_dev->modules[i].uninit)
+						imgsys_dev->modules[i].uninit(imgsys_dev);
+				pm_runtime_put_sync(imgsys_dev->dev);
+				return ret;
+			}
+		} else if (imgsys_dev->modules[i].init) {
+			imgsys_dev->modules[i].init(imgsys_dev);
+		}
+	}
+	kref_init(&imgsys_dev->init_kref);
+	pm_runtime_put_sync(imgsys_dev->dev);
+	return 0;
+}
+
+static int mtk_imgsys_connection_init_send(struct mtk_imgsys_dev *imgsys_dev)
+{
+	struct img_init_info info;
+	int ret;
+	struct resource *imgsys_resource = imgsys_dev->imgsys_resource;
 #ifndef USE_KERNEL_ION_BUFFER
 	struct buf_va_info_t *buf;
 	struct dma_buf *dbuf;
 #else
 	int fd;
 #endif
-	u32 user_cnt = 0;
-	unsigned int mode;
-	struct mtk_imgsys_dvfs *dvfs_info = &imgsys_dev->dvfs_info;
-
-	user_cnt = atomic_read(&imgsys_dev->imgsys_user_cnt);
-	if (user_cnt != 0)
-		dev_info(imgsys_dev->dev,
-			"%s: [ERROR] imgsys user count is not zero(%d)\n",
-			__func__, user_cnt);
-
-	atomic_set(&imgsys_dev->imgsys_user_cnt, 0);
-	mtk_imgsys_power_ctrl_ccu(imgsys_dev, 1);
-	if (IS_ERR_OR_NULL(dvfs_info->reg))
-		dev_dbg(dvfs_info->dev,
-			"%s: [ERROR] reg is err or null\n", __func__);
-	else
-		regulator_enable(dvfs_info->reg);
-
-	pm_runtime_get_sync(imgsys_dev->dev);
-	/*set default value for hw module*/
-	for (i = 0; i < (imgsys_dev->num_mods); i++)
-		imgsys_dev->modules[i].init(imgsys_dev);
-	kref_init(&imgsys_dev->init_kref);
-
-	pm_runtime_put_sync(imgsys_dev->dev);
-	if (!imgsys_quick_onoff_enable())
-		#if DVFS_QOS_READY
-		mtk_imgsys_power_ctrl(imgsys_dev, true);
-		#else
-		pm_runtime_get_sync(imgsys_dev->dev);
-		#endif
-	else
-		dev_info(imgsys_dev->dev,
-			"%s: imgsys_quick_onoff_enable(%d)\n",
-			__func__, imgsys_quick_onoff_enable());
-
-#if MTK_CM4_SUPPORT
-	struct img_ipi_param ipi_param;
-
-	memset(&ipi_param, 0, sizeof(ipi_param));
-	ipi_param.usage = IMG_IPI_INIT;
-	scp_ipi_register(imgsys_dev->scp_pdev, SCP_IPI_DIP, imgsys_scp_handler,
-		imgsys_dev);
-	ret = scp_ipi_send(imgsys_dev->scp_pdev, SCP_IPI_DIP, &ipi_param,
-			   sizeof(ipi_param), 200);
-#else
-	{
-		struct img_init_info info;
-		struct resource *imgsys_resource = imgsys_dev->imgsys_resource;
-
-		mtk_imgsys_hw_working_buf_pool_reinit(imgsys_dev);
-		/* ALLOCATE IMGSYS WORKING BUFFER FIRST */
-		mode = imgsys_dev->imgsys_pipe[0].init_info.is_smvr;
-		ret = mtk_hcp_allocate_working_buffer(imgsys_dev->scp_pdev, mode);
-		if (ret) {
-			dev_dbg(imgsys_dev->dev, "%s: mtk_hcp_allocate_working_buffer failed %d\n",
-				__func__, ret);
-			return -EBUSY;
-		}
-
-		mtk_hcp_purge_msg(imgsys_dev->scp_pdev);
-
 		/* IMGSYS HW INIT */
 		memset(&info, 0, sizeof(info));
-		info.drv_data = (u64)&imgsys_dev;
+		info.drv_data = (u64)imgsys_dev;
 		info.header_version = HEADER_VER;
 		info.dip_param_size = sizeof(struct dip_param);
 		info.param_pack_size = sizeof(struct frame_param_pack);
@@ -2087,11 +2039,14 @@ static int mtk_imgsys_hw_connect(struct mtk_imgsys_dev *imgsys_dev)
 #ifdef USE_KERNEL_ION_BUFFER
 		fd = hcp_get_ion_buffer_fd(imgsys_dev->scp_pdev,
 		IMG_MEM_FOR_HW_ID);
+		if (fd < 0)
+			return fd;
 		info.hw_buf_fd = fd;
 		info.hw_buf_size =
 				mtk_hcp_get_reserve_mem_size(DIP_MEM_FOR_HW_ID);
 #else
-		buf = get_first_sd_buf();
+		buf = get_first_sd_buf(imgsys_dev);
+		imgsys_dev->connection_sd = buf;
 		if (!buf) {
 			pr_debug("%s: no single device buff added\n", __func__);
 		} else {
@@ -2100,112 +2055,224 @@ static int mtk_imgsys_hw_connect(struct mtk_imgsys_dev *imgsys_dev)
 			info.hw_buf_fd = buf->buf_fd;
 		}
 #endif
-		mtk_hcp_get_init_info(imgsys_dev->scp_pdev, &info);
+		ret = mtk_hcp_get_init_info(imgsys_dev->scp_pdev, &info);
+		if (ret)
+			return ret;
 		info.sec_tag = imgsys_dev->imgsys_pipe[0].init_info.sec_tag;
 		info.full_wd = imgsys_dev->imgsys_pipe[0].init_info.sensor.full_wd;
 		info.full_ht = imgsys_dev->imgsys_pipe[0].init_info.sensor.full_ht;
 		info.smvr_mode = imgsys_dev->imgsys_pipe[0].init_info.is_smvr;
-		ret = imgsys_send(imgsys_dev->scp_pdev, HCP_IMGSYS_INIT_ID,
-			(void *)&info, sizeof(info), 0, 1);
-	}
-#endif
-
-	if (ret) {
-		dev_dbg(imgsys_dev->dev, "%s: send SCP_IPI_DIP_FRAME failed %d\n",
-			__func__, ret);
-		return -EBUSY;
-	}
-
-	ret = gce_work_pool_init(imgsys_dev);
-	if (ret) {
-		dev_info(imgsys_dev->dev, "%s: gce work pool allocate failed %d\n",
-			__func__, ret);
-		return -EBUSY;
-	}
-
-	imgsys_timeout_idx = 0;
-	/* calling cmdq stream on */
-	imgsys_cmdq_streamon(imgsys_dev);
-
-	imgsys_queue_init(&imgsys_dev->runnerque, imgsys_dev->dev, "imgsys-cmdq");
-	imgsys_queue_enable(&imgsys_dev->runnerque);
-
-	mtk_hcp_register(imgsys_dev->scp_pdev, HCP_IMGSYS_INIT_ID,
-		imgsys_init_handler, "imgsys_init_handler", imgsys_dev);
-	mtk_hcp_register(imgsys_dev->scp_pdev, HCP_IMGSYS_FRAME_ID,
-		imgsys_scp_handler, "imgsys_scp_handler", imgsys_dev);
-	mtk_hcp_register(imgsys_dev->scp_pdev, HCP_IMGSYS_CLEAR_HWTOKEN_ID,
-		imgsys_cleartoken_handler, "imgsys_cleartoken_handler", imgsys_dev);
-
-	return 0;
+	imgsys_dev->connection_uncertain = true;
+	return imgsys_send(imgsys_dev->scp_pdev, HCP_IMGSYS_INIT_ID,
+		&info, sizeof(info), 0, 1);
 }
 
-static void mtk_imgsys_hw_disconnect(struct mtk_imgsys_dev *imgsys_dev)
+/* hw_op_lock serializes this ledger. Never release after uncertain exposure. */
+static int mtk_imgsys_connection_release(struct mtk_imgsys_dev *dev)
 {
+	unsigned long *owned = &dev->connection_resources;
 	int ret;
-#if MTK_CM4_SUPPORT
-	struct img_ipi_param ipi_param;
 
-	ipi_param.usage = IMG_IPI_DEINIT;
-	ret = scp_ipi_send(imgsys_dev->imgsys_dev->scp_pdev, SCP_IPI_DIP,
-		&ipi_param, sizeof(ipi_param), 0, 0);
-	if (ret) {
-		dev_info(imgsys_dev->dev,
-			"%s: SCP IMG_IPI_DEINIT failed(%d)\n", __func__, ret);
+	if (dev->connection_active || dev->connection_uncertain)
+		return -EBUSY;
+	mutex_lock(&dev->power_ctrl_lock);
+	dev->connection_power_admission = false;
+#if DVFS_QOS_READY
+	if (atomic_read(&dev->imgsys_user_cnt) != !!(*owned & IMGSYS_CONN_POWER)) {
+		mutex_unlock(&dev->power_ctrl_lock);
+		ret = -EBUSY;
+		goto quarantine;
 	}
-
-	scp_ipi_unregister(imgsys_dev->scp_pdev, SCP_IPI_DIP);
+#endif
+	mutex_unlock(&dev->power_ctrl_lock);
+	if (*owned & IMGSYS_CONN_TOKEN_HANDLER) {
+		ret = mtk_hcp_unregister(dev->scp_pdev, HCP_IMGSYS_CLEAR_HWTOKEN_ID);
+		if (ret)
+			goto quarantine;
+		*owned &= ~IMGSYS_CONN_TOKEN_HANDLER;
+	}
+	if (*owned & IMGSYS_CONN_FRAME_HANDLER) {
+		ret = mtk_hcp_unregister(dev->scp_pdev, HCP_IMGSYS_FRAME_ID);
+		if (ret)
+			goto quarantine;
+		*owned &= ~IMGSYS_CONN_FRAME_HANDLER;
+	}
+	if (*owned & IMGSYS_CONN_INIT_HANDLER) {
+		ret = mtk_hcp_unregister(dev->scp_pdev, HCP_IMGSYS_INIT_ID);
+		if (ret)
+			goto quarantine;
+		*owned &= ~IMGSYS_CONN_INIT_HANDLER;
+	}
+	if (*owned & IMGSYS_CONN_RUNNER) {
+		ret = imgsys_queue_disable(&dev->runnerque);
+		if (ret)
+			goto quarantine;
+		*owned &= ~(IMGSYS_CONN_RUNNER | IMGSYS_CONN_QUEUE);
+	}
+	if (*owned & IMGSYS_CONN_QUEUE) {
+		mutex_destroy(&dev->runnerque.task_lock);
+		*owned &= ~IMGSYS_CONN_QUEUE;
+	}
+	if (*owned & IMGSYS_CONN_CMDQ) {
+		imgsys_cmdq_streamoff(dev);
+		*owned &= ~IMGSYS_CONN_CMDQ;
+	}
+	if (*owned & IMGSYS_CONN_HCP) {
+		ret = mtk_hcp_release_working_buffer(dev->scp_pdev);
+		if (ret)
+			goto quarantine;
+		*owned &= ~IMGSYS_CONN_HCP;
+	}
+	if (dev->connection_sd) {
+		mtk_imgsys_kva_put(dev->connection_sd);
+		dev->connection_sd = NULL;
+	}
+	if (*owned & IMGSYS_CONN_POOL) {
+		gce_work_pool_uninit(dev);
+		*owned &= ~IMGSYS_CONN_POOL;
+	}
+	if (*owned & IMGSYS_CONN_POWER) {
+#if DVFS_QOS_READY
+		mtk_imgsys_power_ctrl(dev, false);
 #else
-	struct img_init_info info;
-	u32 user_cnt = 0;
-
-	ret = imgsys_send(imgsys_dev->scp_pdev, HCP_IMGSYS_DEINIT_ID,
-			(void *)&info, sizeof(info),
-			0, 1);
-
-	mtk_hcp_unregister(imgsys_dev->scp_pdev, HCP_DIP_INIT_ID);
-	mtk_hcp_unregister(imgsys_dev->scp_pdev, HCP_DIP_FRAME_ID);
-
-	imgsys_queue_disable(&imgsys_dev->runnerque);
-
-	/* calling cmdq stream off */
-	imgsys_cmdq_streamoff(imgsys_dev);
-
-	/* RELEASE IMGSYS WORKING BUFFER FIRST */
-	ret = mtk_hcp_release_working_buffer(imgsys_dev->scp_pdev);
-	if (ret) {
-		dev_info(imgsys_dev->dev,
-			"%s: mtk_hcp_release_working_buffer failed(%d)\n",
-			__func__, ret);
+		pm_runtime_put_sync(dev->dev);
+#endif
+		*owned &= ~IMGSYS_CONN_POWER;
 	}
+	if (*owned & IMGSYS_CONN_MODULES) {
+		/* The last module ref owns the matching regulator disable. */
+		mtk_imgsys_mod_put(dev);
+		*owned &= ~(IMGSYS_CONN_MODULES | IMGSYS_CONN_REGULATOR);
+	}
+	if (*owned & IMGSYS_CONN_REGULATOR) {
+		regulator_disable(dev->dvfs_info.reg);
+		*owned &= ~IMGSYS_CONN_REGULATOR;
+	}
+	return 0;
+quarantine:
+	dev->connection_uncertain = true;
+	return ret;
+}
 
-#ifdef USE_KERNEL_ION_BUFFER
-	hcp_close_ion_buffer_fd(imgsys_dev->scp_pdev, IMG_MEM_FOR_HW_ID);
+static int mtk_imgsys_hw_connect(struct mtk_imgsys_dev *dev)
+{
+	unsigned long *owned = &dev->connection_resources;
+	int ret;
+
+	if (dev->connection_uncertain)
+		return -EIO;
+	if (*owned || dev->connection_active || atomic_read(&dev->imgsys_user_cnt))
+		return -EBUSY;
+	if (!IS_ERR_OR_NULL(dev->dvfs_info.reg)) {
+		ret = regulator_enable(dev->dvfs_info.reg);
+		if (ret)
+			return ret;
+		*owned |= IMGSYS_CONN_REGULATOR;
+	}
+	ret = mtk_imgsys_modules_start(dev);
+	if (ret)
+		goto fail;
+	*owned |= IMGSYS_CONN_MODULES;
+	mutex_lock(&dev->power_ctrl_lock);
+	dev->connection_power_admission = true;
+	mutex_unlock(&dev->power_ctrl_lock);
+	if (!imgsys_quick_onoff_enable()) {
+#if DVFS_QOS_READY
+		ret = mtk_imgsys_power_get(dev);
+#else
+		ret = pm_runtime_resume_and_get(dev->dev);
 #endif
+		if (ret < 0)
+			goto fail;
+		*owned |= IMGSYS_CONN_POWER;
+	}
+	ret = gce_work_pool_init(dev);
+	if (ret)
+		goto fail;
+	*owned |= IMGSYS_CONN_POOL;
+	mtk_imgsys_hw_working_buf_pool_reinit(dev);
+	ret = mtk_hcp_allocate_working_buffer(dev->scp_pdev,
+		dev->imgsys_pipe[0].init_info.is_smvr);
+	if (ret)
+		goto fail;
+	*owned |= IMGSYS_CONN_HCP;
+	ret = imgsys_queue_init(&dev->runnerque, dev->dev, "imgsys-cmdq");
+	if (ret)
+		goto fail;
+	*owned |= IMGSYS_CONN_QUEUE;
+	ret = imgsys_queue_enable(&dev->runnerque);
+	if (ret)
+		goto fail;
+	*owned |= IMGSYS_CONN_RUNNER;
+	ret = mtk_hcp_register(dev->scp_pdev, HCP_IMGSYS_INIT_ID,
+		imgsys_init_handler, "imgsys_init_handler", dev);
+	if (ret)
+		goto fail;
+	*owned |= IMGSYS_CONN_INIT_HANDLER;
+	ret = mtk_hcp_register(dev->scp_pdev, HCP_IMGSYS_FRAME_ID,
+		imgsys_scp_handler, "imgsys_scp_handler", dev);
+	if (ret)
+		goto fail;
+	*owned |= IMGSYS_CONN_FRAME_HANDLER;
+	ret = mtk_hcp_register(dev->scp_pdev, HCP_IMGSYS_CLEAR_HWTOKEN_ID,
+		imgsys_cleartoken_handler, "imgsys_cleartoken_handler", dev);
+	if (ret)
+		goto fail;
+	*owned |= IMGSYS_CONN_TOKEN_HANDLER;
+	imgsys_cmdq_streamon(dev);
+	*owned |= IMGSYS_CONN_CMDQ;
+
+	/* Once INIT can be delivered, transport failure does not prove firmware
+	 * rejected the shared memory. Keep all resources and reject reconnect.
+	 */
+	ret = mtk_imgsys_connection_init_send(dev);
+	if (ret) {
+		if (!dev->connection_uncertain)
+			goto fail;
+		mutex_lock(&dev->power_ctrl_lock);
+		dev->connection_power_admission = false;
+		mutex_unlock(&dev->power_ctrl_lock);
+		return ret;
+	}
+	dev->connection_active = true;
+	dev->connection_uncertain = false;
+	return 0;
+fail:
+	/* No INIT was sent: local ownership may be unwound. */
+	mtk_imgsys_connection_release(dev);
+	return ret;
+}
+
+static int mtk_imgsys_hw_disconnect(struct mtk_imgsys_dev *dev)
+{
+	struct img_init_info info = {0};
+	int ret;
+
+	if (dev->connection_uncertain)
+		return -EIO;
+	if (!dev->connection_active)
+		return mtk_imgsys_connection_release(dev);
+	/* Close admission before counting users: no concurrent power get may
+	 * enter between this check and firmware/resource teardown.
+	 */
+	mutex_lock(&dev->power_ctrl_lock);
+	dev->connection_power_admission = false;
+#if DVFS_QOS_READY
+	if (atomic_read(&dev->imgsys_user_cnt) !=
+	    !!(dev->connection_resources & IMGSYS_CONN_POWER)) {
+		mutex_unlock(&dev->power_ctrl_lock);
+		return -EBUSY;
+	}
 #endif
-
-	mtk_hcp_purge_msg(imgsys_dev->scp_pdev);
-
-	gce_work_pool_uninit(imgsys_dev);
-
-	if (!imgsys_quick_onoff_enable())
-		#if DVFS_QOS_READY
-		mtk_imgsys_power_ctrl(imgsys_dev, false);
-		#else
-		pm_runtime_put_sync(imgsys_dev->dev);
-		#endif
-	else
-		dev_info(imgsys_dev->dev,
-			"%s: imgsys_quick_onoff_enable(%d)\n",
-			__func__, imgsys_quick_onoff_enable());
-	mtk_imgsys_mod_put(imgsys_dev);
-
-	user_cnt = atomic_read(&imgsys_dev->imgsys_user_cnt);
-	if (user_cnt != 0)
-		dev_info(imgsys_dev->dev,
-			"%s: [ERROR] imgsys user count is not yet return to zero(%d)\n",
-			__func__, user_cnt);
-
+	mutex_unlock(&dev->power_ctrl_lock);
+	dev->connection_uncertain = true;
+	ret = imgsys_send(dev->scp_pdev, HCP_IMGSYS_DEINIT_ID,
+		&info, sizeof(info), 0, 1);
+	if (ret)
+		return ret;
+	dev->connection_active = false;
+	dev->connection_uncertain = false;
+	return mtk_imgsys_connection_release(dev);
 }
 
 int mtk_imgsys_hw_streamon(struct mtk_imgsys_pipe *pipe)
@@ -2214,6 +2281,12 @@ int mtk_imgsys_hw_streamon(struct mtk_imgsys_pipe *pipe)
 	int count, ret;
 
 	mutex_lock(&imgsys_dev->hw_op_lock);
+	if (imgsys_dev->connection_uncertain ||
+	    (imgsys_dev->connection_active && !imgsys_dev->connection_power_admission) ||
+	    pipe->draining || pipe->streaming) {
+		mutex_unlock(&imgsys_dev->hw_op_lock);
+		return -EBUSY;
+	}
 	if (!imgsys_dev->imgsys_stream_cnt) {
 		ret = mtk_imgsys_hw_connect(pipe->imgsys_dev);
 		if (ret) {
@@ -2225,10 +2298,8 @@ int mtk_imgsys_hw_streamon(struct mtk_imgsys_pipe *pipe)
 
 			return ret;
 		}
-		INIT_LIST_HEAD(&pipe->pipe_job_running_list);
 	}
 	count = imgsys_dev->imgsys_stream_cnt++;
-	atomic_set(&imgsys_dev->num_composing, 0);
 	mutex_unlock(&imgsys_dev->hw_op_lock);
 
 	pipe->streaming = 1;
@@ -2242,20 +2313,23 @@ int mtk_imgsys_hw_streamon(struct mtk_imgsys_pipe *pipe)
 int mtk_imgsys_hw_streamoff(struct mtk_imgsys_pipe *pipe)
 {
 	struct mtk_imgsys_dev *imgsys_dev = pipe->imgsys_dev;
-	struct mtk_imgsys_dma_buf_iova_get_info *iova_info, *tmp;
 	int ret;
 
 	dev_dbg(imgsys_dev->dev,
 		"%s:%s: streamoff, removing all running jobs\n",
 		__func__, pipe->desc->name);
 
-	pipe->streaming = 0;
+	if (!pipe->streaming && !pipe->draining)
+		return 0;
+	WRITE_ONCE(pipe->streaming, 0);
+	WRITE_ONCE(pipe->draining, true);
 
 	ret = mtk_imgsys_hw_flush_pipe_jobs(pipe);
 	if (ret != 0) {
 		dev_info(imgsys_dev->dev,
 			"%s:%s: mtk_imgsys_hw_flush_pipe_jobs, ret(%d)\n",
 			__func__, pipe->desc->name, ret);
+		return ret;
 	}
 
 	/* Check all daemon releasing flow are done */
@@ -2272,30 +2346,21 @@ int mtk_imgsys_hw_streamoff(struct mtk_imgsys_pipe *pipe)
 		return -ERESTARTSYS;
 	}
 
-	/* Stop the hardware if there is no streaming pipe */
+	/* Commit the last stream-count decrement only after safe disconnect. */
 	mutex_lock(&imgsys_dev->hw_op_lock);
-	imgsys_dev->imgsys_stream_cnt--;
-	if (!imgsys_dev->imgsys_stream_cnt) {
-		mtk_imgsys_hw_disconnect(imgsys_dev);
-
-		dev_info(imgsys_dev->dev, "%s: dip_hw disconnected, stream cnt(%d)\n",
-			__func__, imgsys_dev->imgsys_stream_cnt);
-
-		flush_fd_kva_list(imgsys_dev);
-
-		list_for_each_entry_safe(iova_info, tmp,
-					&pipe->iova_cache.list, list_entry) {
-			mtk_imgsys_put_dma_buf(iova_info->dma_buf,
-					iova_info->attach,
-					iova_info->sgt);
-			spin_lock(&pipe->iova_cache.lock);
-			list_del(&iova_info->list_entry);
-			hash_del(&iova_info->hnode);
-			spin_unlock(&pipe->iova_cache.lock);
-			vfree(iova_info);
+	if (imgsys_dev->imgsys_stream_cnt == 1) {
+		ret = mtk_imgsys_hw_disconnect(imgsys_dev);
+		if (ret) {
+			mutex_unlock(&imgsys_dev->hw_op_lock);
+			return ret;
 		}
-
+		flush_fd_kva_list(imgsys_dev);
 	}
+	imgsys_dev->imgsys_stream_cnt--;
+	WRITE_ONCE(pipe->draining, false);
+
+	mtk_imgsys_flush_iova_cache(pipe);
+
 	dev_dbg(pipe->imgsys_dev->dev,
 		"%s:%s: stopped stream id(%d), stream cnt(%d)\n",
 		__func__, pipe->desc->name, pipe->desc->id,
@@ -2304,6 +2369,23 @@ int mtk_imgsys_hw_streamoff(struct mtk_imgsys_pipe *pipe)
 	mutex_unlock(&imgsys_dev->hw_op_lock);
 
 	return 0;
+}
+
+void mtk_imgsys_drain_work(struct work_struct *work)
+{
+	struct mtk_imgsys_pipe *pipe = container_of(work, struct mtk_imgsys_pipe, drain_work);
+
+	mutex_lock(&pipe->lock);
+	if (pipe->draining && !READ_ONCE(pipe->num_jobs) && !atomic_read(&pipe->callbacks))
+		mtk_imgsys_hw_streamoff(pipe);
+	mutex_unlock(&pipe->lock);
+}
+
+static void iova_worker(struct work_struct *work);
+
+void mtk_imgsys_request_work_init(struct mtk_imgsys_request *req)
+{
+	INIT_WORK(&req->iova_work, iova_worker);
 }
 
 static void iova_worker(struct work_struct *work)
@@ -2315,6 +2397,13 @@ static void iova_worker(struct work_struct *work)
 	struct img_ipi_frameparam *param;
 
 	req = container_of(work, struct mtk_imgsys_request, iova_work);
+	mutex_lock(&req->job_lock);
+	if (!req->job_owner || req->buffers_cancelled) {
+		mutex_unlock(&req->job_lock);
+		mtk_imgsys_fail_job(req);
+		media_request_put(&req->req);
+		return;
+	}
 	req->tstate.time_iovaworkp = ktime_get_boottime_ns()/1000;
 
 	IMGSYS_SYSTRACE_BEGIN("ReqFd:%d\n", req->tstate.req_fd);
@@ -2335,6 +2424,14 @@ static void iova_worker(struct work_struct *work)
 		mtk_imgsys_desc_map_iova(req);
 	}
 
+	if (req->descriptor_error) {
+		mutex_unlock(&req->job_lock);
+		mtk_imgsys_fail_job(req);
+		IMGSYS_SYSTRACE_END();
+		media_request_put(&req->req);
+		return;
+	}
+
 	imgsys_dev = req->imgsys_pipe->imgsys_dev;
 	buf = req->working_buf;
 	req_frame = &req->img_fparam.frameparam;
@@ -2343,9 +2440,11 @@ static void iova_worker(struct work_struct *work)
 			atomic_inc_return(&imgsys_dev->imgsys_enqueue_cnt);
 	req->tstate.time_qw2composer = ktime_get_boottime_ns()/1000;
 
+	mutex_unlock(&req->job_lock);
 	imgsys_composer_workfunc(&req->fw_work);
 
 	IMGSYS_SYSTRACE_END();
+	media_request_put(&req->req);
 
 }
 
@@ -2361,8 +2460,9 @@ void mtk_imgsys_hw_enqueue(struct mtk_imgsys_dev *imgsys_dev,
 	buf = mtk_imgsys_hw_working_buf_alloc(req->imgsys_pipe->imgsys_dev);
 	if (!buf) {
 		dev_dbg(req->imgsys_pipe->imgsys_dev->dev,
-			"%s:%s:req(0x%llx): no free working buffer available\n",
+			"%s:%s:req(0x%p): no free working buffer available\n",
 			__func__, req->imgsys_pipe->desc->name, req);
+		mtk_imgsys_fail_job(req);
 		return;
 	}
 	req->working_buf = buf;
@@ -2370,25 +2470,16 @@ void mtk_imgsys_hw_enqueue(struct mtk_imgsys_dev *imgsys_dev,
 	buf->frameparam.vaddr = 0;
 #endif
 
-	if (is_singledev_mode(req))
-		mtk_imgsys_singledevice_ipi_params_config(req);
-	else {
-#ifdef BATCH_MODE_V3
-		if (!is_batch_mode(req))
-			mtk_imgsys_std_ipi_params_config(req);
-#else
-		if (is_desc_mode(req))
-			mtk_imgsys_desc_ipi_params_config(req);
-		else
-			mtk_imgsys_std_ipi_params_config(req);
-#endif
-	}
+	if (!is_singledev_mode(req) && !is_desc_mode(req))
+		mtk_imgsys_std_ipi_params_config(req);
 
 	req->tstate.time_composingEnd = ktime_get_boottime_ns()/1000;
 
-	INIT_WORK(&req->iova_work, iova_worker);
-	queue_work(req->imgsys_pipe->imgsys_dev->enqueue_wq,
-			&req->iova_work);
+	media_request_get(&req->req);
+	if (!queue_work(req->imgsys_pipe->imgsys_dev->enqueue_wq, &req->iova_work)) {
+		media_request_put(&req->req);
+		mtk_imgsys_fail_job(req);
+	}
 
 	IMGSYS_SYSTRACE_END();
 }

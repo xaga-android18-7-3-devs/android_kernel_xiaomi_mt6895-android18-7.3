@@ -76,3 +76,4 @@ const struct module_ops imgsys_isp7_modules[] = {
 
 
 #endif /* _MTK_IMGSYS_MODOPS_H_ */
+

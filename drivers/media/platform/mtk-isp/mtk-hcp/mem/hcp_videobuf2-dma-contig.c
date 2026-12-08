@@ -1,3 +1,5 @@
+#include <linux/iosys-map.h>
+#include <linux/dma-resv.h>
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2019 MediaTek Inc.
@@ -33,6 +35,7 @@ struct vb2_dc_buf {
 
 	/* DMABUF related */
 	struct dma_buf_attachment	*db_attach;
+	struct iosys_map map;
 };
 
 /*********************************************/
@@ -59,22 +62,25 @@ static unsigned long hcp_vb2_dc_get_contiguous_size(struct sg_table *sgt)
 /*         callbacks for all buffers         */
 /*********************************************/
 
-static void *hcp_vb2_dc_cookie(void *buf_priv)
+static void *hcp_vb2_dc_cookie(struct vb2_buffer *vb, void *buf_priv)
 {
 	struct vb2_dc_buf *buf = buf_priv;
 
 	return &buf->dma_addr;
 }
 
-static void *hcp_vb2_dc_vaddr(void *buf_priv)
+static void *hcp_vb2_dc_vaddr(struct vb2_buffer *vb, void *buf_priv)
 {
 	struct vb2_dc_buf *buf = buf_priv;
 
 	if (!buf->vaddr && buf->db_attach) {
-		struct iosys_map map;
-
-		if (!dma_buf_vmap_unlocked(buf->db_attach->dmabuf, &map))
-			buf->vaddr = map.vaddr;
+		if (dma_buf_vmap_unlocked(buf->db_attach->dmabuf, &buf->map))
+			return NULL;
+		if (buf->map.is_iomem) {
+			dma_buf_vunmap_unlocked(buf->db_attach->dmabuf, &buf->map);
+			return NULL;
+		}
+		buf->vaddr = buf->map.vaddr;
 	}
 
 	return buf->vaddr;
@@ -130,10 +136,12 @@ static void hcp_vb2_dc_put(void *buf_priv)
 	kfree(buf);
 }
 
-static void *hcp_vb2_dc_alloc(struct device *dev, unsigned long attrs,
-			  unsigned long size, enum dma_data_direction dma_dir,
-			  gfp_t gfp_flags)
+static void *hcp_vb2_dc_alloc(struct vb2_buffer *vb,
+	struct device *dev, unsigned long size)
 {
+	unsigned long attrs = vb->vb2_queue->dma_attrs;
+	enum dma_data_direction dma_dir = vb->vb2_queue->dma_dir;
+	gfp_t gfp_flags = vb->vb2_queue->gfp_flags;
 	struct vb2_dc_buf *buf;
 
 	if (WARN_ON(!dev))
@@ -276,7 +284,10 @@ static struct sg_table *hcp_vb2_dc_dmabuf_ops_map(
 	struct dma_buf_attachment *db_attach, enum dma_data_direction dma_dir)
 {
 	struct vb2_dc_attachment *attach = db_attach->priv;
+	/* DMA-BUF core serializes attachment mapping with its reservation. */
 	struct sg_table *sgt;
+
+	dma_resv_assert_held(db_attach->dmabuf->resv);
 
 	sgt = &attach->sgt;
 	/* return previously mapped sg table */
@@ -302,6 +313,7 @@ static struct sg_table *hcp_vb2_dc_dmabuf_ops_map(
 	}
 
 	attach->dma_dir = dma_dir;
+
 
 	return sgt;
 }
@@ -337,7 +349,6 @@ static int hcp_vb2_dc_dmabuf_ops_vmap(struct dma_buf *dbuf, struct iosys_map *ma
 	struct vb2_dc_buf *buf = dbuf->priv;
 
 	iosys_map_set_vaddr(map, buf->vaddr);
-
 	return 0;
 }
 
@@ -381,7 +392,7 @@ static struct sg_table *hcp_vb2_dc_get_base_sgt(struct vb2_dc_buf *buf)
 	return sgt;
 }
 
-static struct dma_buf *hcp_vb2_dc_get_dmabuf(void *buf_priv, unsigned long flags)
+static struct dma_buf *hcp_vb2_dc_get_dmabuf(struct vb2_buffer *vb, void *buf_priv, unsigned long flags)
 {
 	struct vb2_dc_buf *buf = buf_priv;
 	struct dma_buf *dbuf;
@@ -443,9 +454,10 @@ static void hcp_vb2_dc_put_userptr(void *buf_priv)
 	kfree(buf);
 }
 
-static void *hcp_vb2_dc_get_userptr(struct device *dev, unsigned long vaddr,
-	unsigned long size, enum dma_data_direction dma_dir)
+static void *hcp_vb2_dc_get_userptr(struct vb2_buffer *vb,
+	struct device *dev, unsigned long vaddr, unsigned long size)
 {
+	enum dma_data_direction dma_dir = vb->vb2_queue->dma_dir;
 	struct vb2_dc_buf *buf;
 	struct frame_vector *vec;
 	unsigned int offset;
@@ -583,7 +595,7 @@ static int hcp_vb2_dc_map_dmabuf(void *mem_priv)
 	}
 
 	/* get the associated scatterlist for this buffer */
-	sgt = dma_buf_map_attachment(buf->db_attach, buf->dma_dir);
+	sgt = dma_buf_map_attachment_unlocked(buf->db_attach, buf->dma_dir);
 	if (IS_ERR(sgt)) {
 		pr_info("Error getting dmabuf scatterlist\n");
 		return -EINVAL;
@@ -594,7 +606,7 @@ static int hcp_vb2_dc_map_dmabuf(void *mem_priv)
 	if (contig_size < buf->size) {
 		pr_info("contiguous chunk is too small %lu/%lu b\n",
 			contig_size, buf->size);
-		dma_buf_unmap_attachment(buf->db_attach, sgt, buf->dma_dir);
+		dma_buf_unmap_attachment_unlocked(buf->db_attach, sgt, buf->dma_dir);
 		return -EFAULT;
 	}
 
@@ -621,12 +633,10 @@ static void hcp_vb2_dc_unmap_dmabuf(void *mem_priv)
 	}
 
 	if (buf->vaddr) {
-		struct iosys_map map = IOSYS_MAP_INIT_VADDR(buf->vaddr);
-
-		dma_buf_vunmap_unlocked(buf->db_attach->dmabuf, &map);
+		dma_buf_vunmap_unlocked(buf->db_attach->dmabuf, &buf->map);
 		buf->vaddr = NULL;
 	}
-	dma_buf_unmap_attachment(buf->db_attach, sgt, buf->dma_dir);
+	dma_buf_unmap_attachment_unlocked(buf->db_attach, sgt, buf->dma_dir);
 
 	buf->dma_addr = 0;
 	buf->dma_sgt = NULL;
@@ -645,9 +655,10 @@ static void hcp_vb2_dc_detach_dmabuf(void *mem_priv)
 	kfree(buf);
 }
 
-static void *hcp_vb2_dc_attach_dmabuf(struct device *dev, struct dma_buf *dbuf,
-	unsigned long size, enum dma_data_direction dma_dir)
+static void *hcp_vb2_dc_attach_dmabuf(struct vb2_buffer *vb,
+	struct device *dev, struct dma_buf *dbuf, unsigned long size)
 {
+	enum dma_data_direction dma_dir = vb->vb2_queue->dma_dir;
 	struct vb2_dc_buf *buf;
 	struct dma_buf_attachment *dba;
 
@@ -681,60 +692,20 @@ static void *hcp_vb2_dc_attach_dmabuf(struct device *dev, struct dma_buf *dbuf,
 /*       DMA CONTIG exported functions       */
 /*********************************************/
 
-/*
- * ACK android18-7.3: vb2_mem_ops callbacks now receive the buffer, and
- * the queue carries the DMA attributes/direction.  Keep the vendor
- * helpers and adapt them here.
- */
-static void *hcp_vb2_dc_alloc_vb(struct vb2_buffer *vb, struct device *dev,
-		   unsigned long size)
-{
-	return hcp_vb2_dc_alloc(dev, vb->vb2_queue->dma_attrs, size,
-		   vb->vb2_queue->dma_dir, vb->vb2_queue->gfp_flags);
-}
-
-static struct dma_buf *hcp_vb2_dc_get_dmabuf_vb(struct vb2_buffer *vb, void *buf_priv,
-			      unsigned long flags)
-{
-	return hcp_vb2_dc_get_dmabuf(buf_priv, flags);
-}
-
-static void *hcp_vb2_dc_cookie_vb(struct vb2_buffer *vb, void *buf_priv)
-{
-	return hcp_vb2_dc_cookie(buf_priv);
-}
-
-static void *hcp_vb2_dc_vaddr_vb(struct vb2_buffer *vb, void *buf_priv)
-{
-	return hcp_vb2_dc_vaddr(buf_priv);
-}
-
-static void *hcp_vb2_dc_get_userptr_vb(struct vb2_buffer *vb, struct device *dev,
-		    unsigned long vaddr, unsigned long size)
-{
-	return hcp_vb2_dc_get_userptr(dev, vaddr, size, vb->vb2_queue->dma_dir);
-}
-
-static void *hcp_vb2_dc_attach_dmabuf_vb(struct vb2_buffer *vb, struct device *dev,
-		    struct dma_buf *dbuf, unsigned long size)
-{
-	return hcp_vb2_dc_attach_dmabuf(dev, dbuf, size, vb->vb2_queue->dma_dir);
-}
-
 const struct vb2_mem_ops hcp_vb2_dma_contig_memops = {
-	.alloc		= hcp_vb2_dc_alloc_vb,
+	.alloc		= hcp_vb2_dc_alloc,
 	.put		= hcp_vb2_dc_put,
-	.get_dmabuf	= hcp_vb2_dc_get_dmabuf_vb,
-	.cookie		= hcp_vb2_dc_cookie_vb,
-	.vaddr		= hcp_vb2_dc_vaddr_vb,
+	.get_dmabuf	= hcp_vb2_dc_get_dmabuf,
+	.cookie		= hcp_vb2_dc_cookie,
+	.vaddr		= hcp_vb2_dc_vaddr,
 	.mmap		= hcp_vb2_dc_mmap,
-	.get_userptr	= hcp_vb2_dc_get_userptr_vb,
+	.get_userptr	= hcp_vb2_dc_get_userptr,
 	.put_userptr	= hcp_vb2_dc_put_userptr,
 	.prepare	= hcp_vb2_dc_prepare,
 	.finish		= hcp_vb2_dc_finish,
 	.map_dmabuf	= hcp_vb2_dc_map_dmabuf,
 	.unmap_dmabuf	= hcp_vb2_dc_unmap_dmabuf,
-	.attach_dmabuf	= hcp_vb2_dc_attach_dmabuf_vb,
+	.attach_dmabuf	= hcp_vb2_dc_attach_dmabuf,
 	.detach_dmabuf	= hcp_vb2_dc_detach_dmabuf,
 	.num_users	= hcp_vb2_dc_num_users,
 };
@@ -772,6 +743,7 @@ int hcp_vb2_dma_contig_set_max_seg_size(struct device *dev, unsigned int size)
 	}
 	if (dma_get_max_seg_size(dev) < size)
 		dma_set_max_seg_size(dev, size);
+	return 0;
 
 	return 0;
 }
@@ -779,3 +751,5 @@ EXPORT_SYMBOL_GPL(hcp_vb2_dma_contig_set_max_seg_size);
 
 MODULE_DESCRIPTION("HCP DMA-contig memory handling routines for videobuf2");
 MODULE_LICENSE("GPL");
+
+MODULE_IMPORT_NS("DMA_BUF");

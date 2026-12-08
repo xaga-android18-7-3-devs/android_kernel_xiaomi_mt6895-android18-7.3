@@ -14,6 +14,8 @@
 #include <linux/remoteproc.h>
 #include <linux/dma-mapping.h>
 #include <linux/clk.h>
+#include <linux/spinlock.h>
+#include "mtk-ipesys-me-runtime.h"
 #include <linux/of_platform.h>
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
@@ -39,216 +41,307 @@ struct clk_bulk_data imgsys_isp7_me_clks[] = {
 	{ .id = "ME_CG_LARB12" },
 };
 
-static struct ipesys_me_device *me_dev;
+/* Original public/wire headers stay unchanged; ownership is private. */
+struct ipesys_me_state {
+	struct ipesys_me_device hw;
+	struct clk_bulk_data clks[ARRAY_SIZE(imgsys_isp7_me_clks)];
+	struct mtk_imgsys_dev *owner;
+	struct device *client;
+	bool powered;
+	bool clocks_enabled;
+};
+
+static DEFINE_MUTEX(me_lock);
+static DEFINE_SPINLOCK(me_state_lock);
+static struct ipesys_me_state *me_state;
+
+/* IRQ-safe: teardown unpublishes under this lock before freeing registers.
+ * The conditional PM pin never resumes a suspended device from a fault IRQ.
+ */
+static void ipesys_me_dump_registers(unsigned int range)
+{
+	struct ipesys_me_state *state;
+	struct device *client;
+	unsigned long flags;
+	unsigned int i;
+
+	spin_lock_irqsave(&me_state_lock, flags);
+	state = me_state;
+	if (!state || !state->powered)
+		goto out;
+	/* ME has no independent power-domain binding in xaga's DT. Its active
+	 * flag alone cannot prove the imgsys parent domain is still powered.
+	 */
+	client = state->client;
+	if (pm_runtime_get_if_active(client) <= 0)
+		goto out;
+	if (pm_runtime_get_if_active(state->hw.dev) <= 0) {
+		pm_runtime_put_noidle(client);
+		goto out;
+	}
+	for (i = ME_CTL_OFFSET; i <= ME_CTL_OFFSET + range; i += 0x10) {
+		pr_info("%s: 0x%08X %08X, %08X, %08X, %08X", __func__,
+			(unsigned int)(0x15320000 + i),
+			(unsigned int)ioread32(state->hw.regs + i),
+			(unsigned int)ioread32(state->hw.regs + i + 0x4),
+			(unsigned int)ioread32(state->hw.regs + i + 0x8),
+			(unsigned int)ioread32(state->hw.regs + i + 0xC));
+	}
+	pm_runtime_put_noidle(state->hw.dev);
+	pm_runtime_put_noidle(client);
+out:
+	spin_unlock_irqrestore(&me_state_lock, flags);
+}
 
 #if defined(TF_DUMP_71_1) || defined(TF_DUMP_71_2)
 int ME_TranslationFault_callback(int port, dma_addr_t mva, void *data)
 {
-
-	void __iomem *meRegBA = 0L;
-	unsigned int i;
-	/* iomap registers */
-	meRegBA = me_dev->regs;
-	if (!meRegBA) {
-		pr_info("%s Unable to ioremap dip registers\n",
-		__func__);
-	}
-	for (i = ME_CTL_OFFSET; i <= ME_CTL_OFFSET + ME_CTL_RANGE_TF; i += 0x10) {
-		pr_info("%s: 0x%08X %08X, %08X, %08X, %08X", __func__,
-		(unsigned int)(0x15320000 + i),
-		(unsigned int)ioread32((void *)(meRegBA + i)),
-		(unsigned int)ioread32((void *)(meRegBA + (i+0x4))),
-		(unsigned int)ioread32((void *)(meRegBA + (i+0x8))),
-		(unsigned int)ioread32((void *)(meRegBA + (i+0xC))));
-	}
-
+	(void)port;
+	(void)mva;
+	(void)data;
+	ipesys_me_dump_registers(ME_CTL_RANGE_TF);
 	return 1;
 }
+
+static int ipesys_me_register_faults(void)
+{
+	int ret;
+
+#if defined(TF_DUMP_71_1)
+	ret = mtk_iommu_register_fault_callback(M4U_PORT_L12_IPE_ME_RDMA,
+		ME_TranslationFault_callback, NULL, false);
+	if (ret)
+		return ret;
+	ret = mtk_iommu_register_fault_callback(M4U_PORT_L12_IPE_ME_WDMA,
+		ME_TranslationFault_callback, NULL, false);
+	if (ret)
+		mtk_iommu_unregister_fault_callback(M4U_PORT_L12_IPE_ME_RDMA, false);
+#elif defined(TF_DUMP_71_2)
+	ret = mtk_iommu_register_fault_callback(M4U_LARB12_PORT4,
+		ME_TranslationFault_callback, NULL, false);
+	if (ret)
+		return ret;
+	ret = mtk_iommu_register_fault_callback(M4U_LARB12_PORT5,
+		ME_TranslationFault_callback, NULL, false);
+	if (ret)
+		mtk_iommu_unregister_fault_callback(M4U_LARB12_PORT4, false);
 #endif
+	return ret;
+}
+
+static void ipesys_me_unregister_faults(void)
+{
+#if defined(TF_DUMP_71_1)
+	mtk_iommu_unregister_fault_callback(M4U_PORT_L12_IPE_ME_RDMA, false);
+	mtk_iommu_unregister_fault_callback(M4U_PORT_L12_IPE_ME_WDMA, false);
+#elif defined(TF_DUMP_71_2)
+	mtk_iommu_unregister_fault_callback(M4U_LARB12_PORT4, false);
+	mtk_iommu_unregister_fault_callback(M4U_LARB12_PORT5, false);
+#endif
+}
+#else
+static int ipesys_me_register_faults(void) { return 0; }
+static void ipesys_me_unregister_faults(void) { }
+#endif
+
+/* me_lock excludes remove and other clients; publication/MMIO uses the IRQ lock. */
+int ipesys_me_start(struct mtk_imgsys_dev *imgsys_dev)
+{
+	struct ipesys_me_state *state;
+	unsigned long flags;
+	int ret = 0;
+
+	if (!imgsys_dev || !imgsys_dev->dev)
+		return -EINVAL;
+	mutex_lock(&me_lock);
+	state = me_state;
+	if (!state) {
+		ret = -ENODEV;
+		goto out;
+	}
+	if (state->owner) {
+		ret = state->owner == imgsys_dev ? 0 : -EBUSY;
+		goto out;
+	}
+	ret = pm_runtime_resume_and_get(state->hw.dev);
+	if (ret < 0)
+		goto out;
+#ifdef ME_CLK_CTRL
+	ret = clk_bulk_prepare_enable(state->hw.me_clk.clk_num, state->hw.me_clk.clks);
+	if (ret) {
+		pm_runtime_put_sync(state->hw.dev);
+		goto out;
+	}
+	state->clocks_enabled = true;
+#endif
+	state->client = get_device(imgsys_dev->dev);
+	state->owner = imgsys_dev;
+	spin_lock_irqsave(&me_state_lock, flags);
+	state->powered = true;
+	spin_unlock_irqrestore(&me_state_lock, flags);
+	ret = 0;
+out:
+	mutex_unlock(&me_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(ipesys_me_start);
 
 void ipesys_me_set_initial_value(struct mtk_imgsys_dev *imgsys_dev)
 {
-	#ifdef ME_CLK_CTRL
-	int ret;
-	#endif
+	int ret = ipesys_me_start(imgsys_dev);
 
-	pr_info("%s: +\n", __func__);
-
-	#ifdef ME_CLK_CTRL
-	pm_runtime_get_sync(me_dev->dev);
-	ret = clk_bulk_prepare_enable(me_dev->me_clk.clk_num, me_dev->me_clk.clks);
-	if (ret) {
-		pr_info("failed to enable clock:%d\n", ret);
-		return;
-	}
-	#endif
-#if defined(TF_DUMP_71_1)
-	mtk_iommu_register_fault_callback(M4U_PORT_L12_IPE_ME_RDMA,
-	(mtk_iommu_fault_callback_t)ME_TranslationFault_callback,
-	NULL, false);
-	mtk_iommu_register_fault_callback(M4U_PORT_L12_IPE_ME_WDMA,
-	(mtk_iommu_fault_callback_t)ME_TranslationFault_callback,
-	NULL, false);
-#elif defined(TF_DUMP_71_2)
-	mtk_iommu_register_fault_callback(M4U_LARB12_PORT4,
-	(mtk_iommu_fault_callback_t)ME_TranslationFault_callback,
-	NULL, false);
-	mtk_iommu_register_fault_callback(M4U_LARB12_PORT5,
-	(mtk_iommu_fault_callback_t)ME_TranslationFault_callback,
-	NULL, false);
-#endif
-	pr_info("%s: -\n", __func__);
+	if (ret)
+		dev_err(imgsys_dev->dev, "ME initialization failed: %d\n", ret);
 }
 EXPORT_SYMBOL(ipesys_me_set_initial_value);
 
+static void ipesys_me_stop(struct ipesys_me_state *state)
+{
+	unsigned long flags;
+
+	if (!state->owner)
+		return;
+	spin_lock_irqsave(&me_state_lock, flags);
+	state->powered = false;
+	spin_unlock_irqrestore(&me_state_lock, flags);
+	if (state->clocks_enabled) {
+		clk_bulk_disable_unprepare(state->hw.me_clk.clk_num, state->hw.me_clk.clks);
+		state->clocks_enabled = false;
+	}
+	pm_runtime_put_sync(state->hw.dev);
+	put_device(state->client);
+	state->client = NULL;
+	state->owner = NULL;
+}
+
 void ipesys_me_uninit(struct mtk_imgsys_dev *imgsys_dev)
 {
-	pr_debug("%s: +\n", __func__);
-	#ifdef ME_CLK_CTRL
-	pm_runtime_put_sync(me_dev->dev);
-	clk_bulk_disable_unprepare(me_dev->me_clk.clk_num, me_dev->me_clk.clks);
-	#endif
-	pr_debug("%s: -\n", __func__);
+	mutex_lock(&me_lock);
+	if (me_state && me_state->owner == imgsys_dev)
+		ipesys_me_stop(me_state);
+	mutex_unlock(&me_lock);
 }
 EXPORT_SYMBOL(ipesys_me_uninit);
 
 void ipesys_me_debug_dump(struct mtk_imgsys_dev *imgsys_dev,
 			unsigned int engine)
 {
-	void __iomem *meRegBA = 0L;
-	unsigned int i;
-
-	pr_info("%s\n", __func__);
-
-	/*
-	 * XAGA: this runs from the CMDQ timeout workqueue, so it must never
-	 * fault.  me_dev is only set by ipesys_me_probe(); if the DT node is
-	 * absent (or the probe deferred) the original code dereferenced NULL
-	 * here and oopsed, aborting the timeout cleanup and wedging the pipe.
-	 */
-	if (!me_dev) {
-		pr_info("%s: ME device not probed, skipping dump\n", __func__);
-		return;
-	}
-	if (!imgsys_dev || !imgsys_dev->dev)
-		return;
-
-	/* iomap registers */
-	meRegBA = me_dev->regs;
-	if (!meRegBA) {
-		dev_info(imgsys_dev->dev, "%s Unable to ioremap me registers\n",
-			__func__);
-		return;
-	}
-	dev_info(imgsys_dev->dev, "%s: dump me regs\n", __func__);
-	for (i = ME_CTL_OFFSET; i <= ME_CTL_OFFSET + ME_CTL_RANGE; i += 0x10) {
-		dev_info(imgsys_dev->dev, "%s: 0x%08X %08X, %08X, %08X, %08X", __func__,
-		(unsigned int)(0x15320000 + i),
-		(unsigned int)ioread32((void *)(meRegBA + i)),
-		(unsigned int)ioread32((void *)(meRegBA + (i+0x4))),
-		(unsigned int)ioread32((void *)(meRegBA + (i+0x8))),
-		(unsigned int)ioread32((void *)(meRegBA + (i+0xC))));
-	}
+	(void)imgsys_dev;
+	(void)engine;
+	ipesys_me_dump_registers(ME_CTL_RANGE);
 }
 EXPORT_SYMBOL(ipesys_me_debug_dump);
 
 void ipesys_me_debug_dump_local(void)
 {
-	void __iomem *meRegBA = 0L;
-	unsigned int i;
-
-	pr_info("%s\n", __func__);
-	/* iomap registers */
-	meRegBA = me_dev->regs;
-	if (!meRegBA) {
-		pr_info("ipesys %s Unable to ioremap dip registers\n",
-			__func__);
-	}
-	pr_info("ipesys %s: dump me regs\n", __func__);
-	for (i = ME_CTL_OFFSET; i <= ME_CTL_OFFSET + ME_CTL_RANGE; i += 0x10) {
-		pr_info("ipesys %s: 0x%08X %08X, %08X, %08X, %08X", __func__,
-		(unsigned int)(0x15320000 + i),
-		(unsigned int)ioread32((void *)(meRegBA + i)),
-		(unsigned int)ioread32((void *)(meRegBA + (i+0x4))),
-		(unsigned int)ioread32((void *)(meRegBA + (i+0x8))),
-		(unsigned int)ioread32((void *)(meRegBA + (i+0xC))));
-	}
+	ipesys_me_dump_registers(ME_CTL_RANGE);
 }
 EXPORT_SYMBOL(ipesys_me_debug_dump_local);
 
-
-
+/* Returns an owned device reference; a future caller must put_device().
+ * The pin does not retain MMIO or driver data past unbind. There are no
+ * existing users of this legacy, unexported getter in the port.
+ */
 struct device *ipesys_me_getdev(void)
 {
-	return me_dev->dev;
+	struct device *dev = NULL;
+	unsigned long flags;
+
+	spin_lock_irqsave(&me_state_lock, flags);
+	if (me_state)
+		dev = get_device(me_state->hw.dev);
+	spin_unlock_irqrestore(&me_state_lock, flags);
+	return dev;
+}
+
+static void ipesys_me_delete_link(void *data)
+{
+	device_link_del(data);
 }
 
 static int mtk_ipesys_me_probe(struct platform_device *pdev)
 {
-	int ret = 0;
-	int ret_result = 0;
+	struct ipesys_me_state *state;
+	struct resource *resource;
 	struct device_link *link;
-	int larbs_num;
-	struct device_node *larb_node;
-	struct platform_device *larb_pdev;
+	struct device_node *node;
+	struct platform_device *larb;
+	unsigned long flags;
+	int count, i, ret;
 
-	pr_info("mtk ipesys me probe start\n");
-	me_dev = devm_kzalloc(&pdev->dev, sizeof(struct ipesys_me_device) * 1, GFP_KERNEL);
-	if (!me_dev)
+	state = devm_kzalloc(&pdev->dev, sizeof(*state), GFP_KERNEL);
+	if (!state)
 		return -ENOMEM;
+	state->hw.dev = &pdev->dev;
+	memcpy(state->clks, imgsys_isp7_me_clks, sizeof(state->clks));
+	state->hw.me_clk.clks = state->clks;
+	state->hw.me_clk.clk_num = ARRAY_SIZE(state->clks);
+	resource = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!resource || resource_size(resource) < ME_CTL_OFFSET + ME_CTL_RANGE + 0x10)
+		return -EINVAL;
+	state->hw.regs = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(state->hw.regs))
+		return PTR_ERR(state->hw.regs);
+	ret = devm_clk_bulk_get(&pdev->dev, state->hw.me_clk.clk_num, state->clks);
+	if (ret)
+		return ret;
 
-	me_dev->dev = &pdev->dev;
-	me_dev->me_clk.clk_num = ARRAY_SIZE(imgsys_isp7_me_clks);
-	me_dev->me_clk.clks = imgsys_isp7_me_clks;
-	me_dev->regs = of_iomap(pdev->dev.of_node, 0);
-	ret = devm_clk_bulk_get(&pdev->dev, me_dev->me_clk.clk_num, me_dev->me_clk.clks);
-	if (ret) {
-		pr_info("failed to get raw clock:%d\n", ret);
-	}
-
-	larbs_num = of_count_phandle_with_args(pdev->dev.of_node,
-						"mediatek,larb", NULL);
-	dev_info(me_dev->dev, "%d larbs to be added", larbs_num);
-
-	larb_node = of_parse_phandle(pdev->dev.of_node, "mediatek,larb", 0);
-	if (!larb_node) {
-		dev_info(me_dev->dev,
-			"%s: larb node not found\n", __func__);
-	}
-
-	larb_pdev = of_find_device_by_node(larb_node);
-	if (!larb_pdev) {
-		dev_info(me_dev->dev,
-			"%s: larb device not found\n", __func__);
-		of_node_put(larb_node);
-		/*
-		 * XAGA: mediatek,larb is optional (the vendor DT has it under
-		 * #if 0).  The original code dereferenced the NULL larb_pdev in
-		 * device_link_add() and of_node_put() the node twice.
-		 */
-		pm_runtime_enable(&pdev->dev);
-		pr_info("mtk imgsys me probe done\n");
-		return ret_result;
-	}
-	of_node_put(larb_node);
-
-	link = device_link_add(&pdev->dev, &larb_pdev->dev,
+	/* The reference xaga DT omits this legacy property; IOMMU bindings remain. */
+	count = of_count_phandle_with_args(pdev->dev.of_node, "mediatek,larb", NULL);
+	if (count < 0 && count != -ENOENT)
+		return count;
+	for (i = 0; i < count; i++) {
+		node = of_parse_phandle(pdev->dev.of_node, "mediatek,larb", i);
+		if (!node)
+			return -EINVAL;
+		larb = of_find_device_by_node(node);
+		of_node_put(node);
+		if (!larb)
+			return -EPROBE_DEFER;
+		link = device_link_add(&pdev->dev, &larb->dev,
 			DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS);
+		put_device(&larb->dev);
+		if (!link)
+			return -ENOMEM;
+		ret = devm_add_action_or_reset(&pdev->dev, ipesys_me_delete_link, link);
+		if (ret)
+			return ret;
+	}
 
-	if (!link)
-		dev_info(me_dev->dev, "unable to link SMI LARB\n");
-
+	mutex_lock(&me_lock);
+	if (me_state) {
+		ret = -EBUSY;
+		goto out;
+	}
+	ret = ipesys_me_register_faults();
+	if (ret)
+		goto out;
 	pm_runtime_enable(&pdev->dev);
-
-	pr_info("mtk imgsys me probe done\n");
-
-	return ret_result;
+	platform_set_drvdata(pdev, state);
+	spin_lock_irqsave(&me_state_lock, flags);
+	me_state = state;
+	spin_unlock_irqrestore(&me_state_lock, flags);
+out:
+	mutex_unlock(&me_lock);
+	return ret;
 }
 
 static void mtk_ipesys_me_remove(struct platform_device *pdev)
 {
+	struct ipesys_me_state *state = platform_get_drvdata(pdev);
+	unsigned long flags;
+
+	mutex_lock(&me_lock);
+	spin_lock_irqsave(&me_state_lock, flags);
+	if (me_state == state)
+		me_state = NULL;
+	spin_unlock_irqrestore(&me_state_lock, flags);
+	/* Waits for fault callbacks before module code and devres can disappear. */
+	ipesys_me_unregister_faults();
+	ipesys_me_stop(state);
 	pm_runtime_disable(&pdev->dev);
-	devm_kfree(&pdev->dev, me_dev);
+	platform_set_drvdata(pdev, NULL);
+	mutex_unlock(&me_lock);
 }
 
 static int __maybe_unused mtk_ipesys_me_runtime_suspend(struct device *dev)
@@ -309,3 +402,4 @@ module_platform_driver(mtk_ipesys_me_driver);
 MODULE_AUTHOR("Marvin Lin <marvin.lin@mediatek.com>");
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("Mediatek ME driver");
+

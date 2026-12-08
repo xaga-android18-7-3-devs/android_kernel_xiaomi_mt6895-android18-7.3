@@ -1,3 +1,5 @@
+#include <linux/srcu.h>
+#include "../mtk-imgsys-dma.h"
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2019 MediaTek Inc.
@@ -28,15 +30,25 @@
 #include <linux/dma-mapping.h>
 //#include <asm/dma-contiguous.h>
 #include <linux/videodev2.h>
-#include <linux/poll.h>
-#include <linux/iosys-map.h>
+#include "mem/hcp_videobuf2-dma-contig.h"
 
 #include "mtk-hcp.h"
 #include "mtk-hcp-support.h"
 #include "mtk-hcp_isp71.h"
 
 
-/* Mainline port: vendor IOMMU/M4U headers dropped (not present in 7.2). */
+#ifdef CONFIG_MTK_IOMMU_V2
+#include "mtk_iommu_ext.h"
+#elif defined(CONFIG_DEVICE_MODULES_MTK_IOMMU)
+#include "mach/mt_iommu.h"
+#elif defined(CONFIG_MTK_M4U)
+#include "m4u.h"
+#endif
+
+#ifdef CONFIG_MTK_M4U
+#include "m4u.h"
+#include "m4u_port.h"
+#endif
 
 #include "mtk_heap.h"
 #include "slbc_ops.h"
@@ -290,13 +302,36 @@ static inline bool mtk_hcp_running(struct mtk_hcp *hcp_dev)
 	return hcp_dev->is_open;
 }
 
+static DEFINE_SPINLOCK(hcp_handler_lock);
+DEFINE_STATIC_SRCU(hcp_handler_srcu);
+
+/* SRCU permits the existing process-context handlers to sleep. The registry
+ * lock protects the tuple only, never client code or the unregister wait.
+ */
+static void hcp_dispatch(struct mtk_hcp *hcp, enum hcp_id id,
+			 void *data, unsigned int len, bool cm4)
+{
+	struct hcp_desc desc;
+	unsigned long flags;
+	int index;
+
+	if (id < HCP_INIT_ID || id >= HCP_MAX_ID)
+		return;
+	index = srcu_read_lock(&hcp_handler_srcu);
+	spin_lock_irqsave(&hcp_handler_lock, flags);
+	desc = hcp->hcp_desc_table[id];
+	spin_unlock_irqrestore(&hcp_handler_lock, flags);
+	if (desc.handler)
+		desc.handler(data, len, cm4 ? NULL : desc.priv);
+	srcu_read_unlock(&hcp_handler_srcu, index);
+}
+
 #if MTK_CM4_SUPPORT
 static void hcp_ipi_handler(int id, void *data, unsigned int len)
 {
 	int hcp_id = ipi_id_to_hcp_id(id);
 
-	if (hcp_mtkdev->hcp_desc_table[hcp_id].handler)
-		hcp_mtkdev->hcp_desc_table[hcp_id].handler(data, len, NULL);
+	hcp_dispatch(hcp_mtkdev, hcp_id, data, len, true);
 }
 #endif
 
@@ -347,58 +382,54 @@ static bool mtk_hcp_cm4_support(struct mtk_hcp *hcp_dev, enum hcp_id id)
 	return is_cm4_support;
 }
 
-int mtk_hcp_register(struct platform_device *pdev,
-				 enum hcp_id id, hcp_handler_t handler,
-				 const char *name, void *priv)
+int mtk_hcp_register(struct platform_device *pdev, enum hcp_id id,
+		     hcp_handler_t handler, const char *name, void *priv)
 {
-	struct mtk_hcp *hcp_dev = platform_get_drvdata(pdev);
+	struct mtk_hcp *hcp = platform_get_drvdata(pdev);
+	unsigned long flags;
+	int ret = 0;
 
-	if (hcp_dev == NULL) {
-		pr_info("%s hcp device in not ready\n", __func__);
+	if (!hcp)
 		return -EPROBE_DEFER;
+	if (id < HCP_INIT_ID || id >= HCP_MAX_ID || !handler)
+		return -EINVAL;
+	spin_lock_irqsave(&hcp_handler_lock, flags);
+	if (hcp->hcp_desc_table[id].handler &&
+	    (hcp->hcp_desc_table[id].handler != handler ||
+	     hcp->hcp_desc_table[id].priv != priv)) {
+		ret = -EBUSY;
+	} else {
+		hcp->hcp_desc_table[id].name = name;
+		hcp->hcp_desc_table[id].handler = handler;
+		hcp->hcp_desc_table[id].priv = priv;
 	}
-
-	if (id >= HCP_INIT_ID && id < HCP_MAX_ID && handler != NULL) {
+	spin_unlock_irqrestore(&hcp_handler_lock, flags);
 #if MTK_CM4_SUPPORT
-		if (mtk_hcp_cm4_support(hcp_dev, id) == true) {
-			int ipi_id = hcp_id_to_ipi_id(hcp_dev, id);
+	if (!ret && mtk_hcp_cm4_support(hcp, id)) {
+		int ipi_id = hcp_id_to_ipi_id(hcp, id);
 
-			scp_ipi_registration(ipi_id, hcp_ipi_handler, name);
-		}
-#endif
-		hcp_dev->hcp_desc_table[id].name = name;
-		hcp_dev->hcp_desc_table[id].handler = handler;
-		hcp_dev->hcp_desc_table[id].priv = priv;
-		return 0;
+		scp_ipi_registration(ipi_id, hcp_ipi_handler, name);
 	}
-
-
-	dev_info(&pdev->dev, "%s register hcp id %d with invalid arguments\n",
-								__func__, id);
-
-	return -EINVAL;
+#endif
+	return ret;
 }
 EXPORT_SYMBOL(mtk_hcp_register);
 
+/* Process context only, outside client handlers and their required locks. */
 int mtk_hcp_unregister(struct platform_device *pdev, enum hcp_id id)
 {
-	struct mtk_hcp *hcp_dev = platform_get_drvdata(pdev);
+	struct mtk_hcp *hcp = platform_get_drvdata(pdev);
+	unsigned long flags;
 
-	if (hcp_dev == NULL) {
-		dev_info(&pdev->dev, "%s hcp device in not ready\n", __func__);
+	if (!hcp)
 		return -EPROBE_DEFER;
-	}
-
-	if (id >= HCP_INIT_ID && id < HCP_MAX_ID) {
-		memset((void *)&hcp_dev->hcp_desc_table[id], 0,
-						sizeof(struct hcp_desc));
-		return 0;
-	}
-
-	dev_info(&pdev->dev, "%s register hcp id %d with invalid arguments\n",
-								__func__, id);
-
-	return -EINVAL;
+	if (id < HCP_INIT_ID || id >= HCP_MAX_ID)
+		return -EINVAL;
+	spin_lock_irqsave(&hcp_handler_lock, flags);
+	memset(&hcp->hcp_desc_table[id], 0, sizeof(struct hcp_desc));
+	spin_unlock_irqrestore(&hcp_handler_lock, flags);
+	synchronize_srcu(&hcp_handler_srcu);
+	return 0;
 }
 EXPORT_SYMBOL(mtk_hcp_unregister);
 
@@ -420,7 +451,7 @@ static int hcp_send_internal(struct platform_device *pdev,
 	if (id < HCP_INIT_ID || id >= HCP_MAX_ID ||
 			len > sizeof(send_obj.share_data) || buf == NULL) {
 		dev_info(&pdev->dev,
-			"%s failed to send hcp message (Invalid arg.), len/sz(%d/%d)\n",
+			"%s failed to send hcp message (Invalid arg.), len/sz(%d/%zu)\n",
 			__func__, len, sizeof(send_obj.share_data));
 		return -EINVAL;
 	}
@@ -559,7 +590,7 @@ int mtk_hcp_set_apu_dc(struct platform_device *pdev,
 				return -1;
 			}
 
-			dev_info(hcp_dev->dev, "%s: SLB buffer base(0x%x), size(%ld): %x",
+			dev_info(hcp_dev->dev, "%s: SLB buffer base(0x%lx), size(%ld)",
 				__func__, (uintptr_t)slb.paddr, slb.size);
 
 			ctrl.id    = CTRL_ID_SLB_BASE;
@@ -908,22 +939,8 @@ int mtk_hcp_reserve_mem_of_init(struct reserved_mem *rmem)
 	}
 	return 0;
 }
-/*
- * This tree's reserved-memory framework takes a struct reserved_mem_ops in
- * RESERVEDMEM_OF_DECLARE (its custom node_init/node_fixup/device_init
- * extension), not the init-function convention this driver was written for.
- */
-static int __init mtk_hcp_reserve_mem_of_init_node_init(unsigned long fdt_node,
-					 struct reserved_mem *rmem)
-{
-	return mtk_hcp_reserve_mem_of_init(rmem);
-}
-
-static const struct reserved_mem_ops mtk_hcp_reserve_mem_of_init_ops = {
-	.node_init = mtk_hcp_reserve_mem_of_init_node_init,
-};
-
-RESERVEDMEM_OF_DECLARE(mtk_hcp_reserve_mem_init, MTK_HCP_MEM_RESERVED_KEY, &mtk_hcp_reserve_mem_of_init_ops);
+RESERVEDMEM_OF_DECLARE(mtk_hcp_reserve_mem_init, MTK_HCP_MEM_RESERVED_KEY,
+						mtk_hcp_reserve_mem_of_init);
 
 
 static int mtk_hcp_reserve_memory_ioremap(void)
@@ -1065,6 +1082,24 @@ int mtk_hcp_get_gce_buffer(struct platform_device *pdev)
 }
 EXPORT_SYMBOL(mtk_hcp_get_gce_buffer);
 
+/* Successful callers release the region with mtk_hcp_put_gce_buffer(). */
+int mtk_hcp_acquire_gce_region(struct platform_device *pdev, void **base, size_t *size)
+{
+	struct mtk_hcp *hcp_dev;
+
+	if (!base || !size)
+		return -EINVAL;
+	*base = NULL;
+	*size = 0;
+	if (!pdev)
+		return -ENODEV;
+	hcp_dev = platform_get_drvdata(pdev);
+	if (!hcp_dev || !hcp_dev->data || !hcp_dev->data->acquire_gce_region)
+		return -ENODEV;
+	return hcp_dev->data->acquire_gce_region(base, size);
+}
+EXPORT_SYMBOL(mtk_hcp_acquire_gce_region);
+
 int mtk_hcp_put_gce_buffer(struct platform_device *pdev)
 {
 	struct mtk_hcp *hcp_dev = platform_get_drvdata(pdev);
@@ -1168,7 +1203,7 @@ static int mtk_hcp_mmap(struct file *file, struct vm_area_struct *vma)
 	/* dealing with register remap */
 	length = vma->vm_end - vma->vm_start;
 	dev_info(hcp_dev->dev,
-		"start:0x%llx end:0x%llx offset:0x%llx, legth:0x%llx",
+		"start:0x%lx end:0x%lx offset:0x%lx, legth:0x%lx",
 		vma->vm_start, vma->vm_end, vma->vm_pgoff, length);
 	/*  */
 	pfn = vma->vm_pgoff << PAGE_SHIFT;
@@ -1204,7 +1239,7 @@ static int mtk_hcp_mmap(struct file *file, struct vm_area_struct *vma)
 
 	if ((length <= 0) || (length != (long)mtk_hcp_reserve_mblock[reserved_memory_id].size)) {
 		dev_info(hcp_dev->dev,
-				" %s size is not allowed: id:%d, pfn:0x%llx, length: 0x%lx != 0x%lx\n",
+				" %s size is not allowed: id:%d, pfn:0x%lx, length: 0x%lx != 0x%llx\n",
 				__func__, reserved_memory_id, pfn, length,
 				mtk_hcp_reserve_mblock[reserved_memory_id].size);
 		return -EPERM;
@@ -1212,7 +1247,7 @@ static int mtk_hcp_mmap(struct file *file, struct vm_area_struct *vma)
 
 	if (pfn) {
 		mtk_hcp_reserve_mblock[reserved_memory_id].mmap_cnt += 1;
-		dev_info(hcp_dev->dev, "reserved_memory_id:%d, pfn:0x%llx, mmap_cnt:%d\n",
+		dev_info(hcp_dev->dev, "reserved_memory_id:%d, pfn:0x%lx, mmap_cnt:%d\n",
 			reserved_memory_id, pfn,
 			mtk_hcp_reserve_mblock[reserved_memory_id].mmap_cnt);
 
@@ -1231,32 +1266,24 @@ static int mtk_hcp_mmap(struct file *file, struct vm_area_struct *vma)
 				break;
 			case IMG_MEM_G_ID:
 			default:
-				if (mtk_hcp_reserve_mblock[reserved_memory_id].d_buf) {
-					int mret = dma_buf_mmap(
-						mtk_hcp_reserve_mblock[reserved_memory_id].d_buf,
-						vma, 0);
-
-					dev_info(hcp_dev->dev,
-						"%s: [HCP][%d] dma_buf_mmap ret=%d\n",
-						__func__, reserved_memory_id, mret);
-					return mret;
-				}
-				dev_info(hcp_dev->dev,
-					"%s: [HCP][%d] no dma_buf to map\n",
-					__func__, reserved_memory_id);
-				return -EINVAL;
+		hcp_dev->mem_ops->mmap(mtk_hcp_reserve_mblock[reserved_memory_id].mem_priv,
+					vma);
+			pr_info("%s: [HCP][%d] after mem_ops->mmap vb2_dc_buf refcount(%d)\n",
+			__func__, reserved_memory_id,
+	hcp_dev->mem_ops->num_users(mtk_hcp_reserve_mblock[reserved_memory_id].mem_priv));
+				goto dma_buf_out;
 			}
 		} else {
 			/*vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);*/
 			dev_info(hcp_dev->dev,
-				" %s ONLY SUPPORT MMAP FOR RESERVED MEM: id:%d, pfn:0x%llx !\n",
+				" %s ONLY SUPPORT MMAP FOR RESERVED MEM: id:%d, pfn:0x%lx !\n",
 				__func__, reserved_memory_id, pfn);
 			return -EPERM;
 		}
 		goto remap;
 	} else {
 		dev_info(hcp_dev->dev,
-				" %s wrong pfn: id:%d, pfn:0x%llx !\n",
+				" %s wrong pfn: id:%d, pfn:0x%lx !\n",
 				__func__, reserved_memory_id, pfn);
 		return -EPERM;
 	}
@@ -1279,8 +1306,8 @@ static int mtk_hcp_mmap(struct file *file, struct vm_area_struct *vma)
 		hcp_dev->extmem.d_va, hcp_dev->extmem.d_pa);
 		#endif
 remap:
-	dev_info(hcp_dev->dev, "remap info id(%d) start:0x%llx pgoff:0x%llx page_prot:0x%llx length:0x%llx",
-		reserved_memory_id, vma->vm_start, vma->vm_pgoff, vma->vm_page_prot, length);
+	dev_info(hcp_dev->dev, "remap info id(%d) start:0x%lx pgoff:0x%lx page_prot:0x%llx length:0x%lx",
+		reserved_memory_id, vma->vm_start, vma->vm_pgoff, pgprot_val(vma->vm_page_prot), length);
 	if (remap_pfn_range(vma, vma->vm_start, vma->vm_pgoff,
 		length, vma->vm_page_prot) != 0) {
 		dev_info(hcp_dev->dev, " %s remap_pfn_range fail !!!\n",
@@ -1306,12 +1333,8 @@ static void module_notify(struct mtk_hcp *hcp_dev,
 
 	dev_dbg(hcp_dev->dev, " %s with message id:%d\n",
 				__func__, user_data_addr->id);
-	if (hcp_dev->hcp_desc_table[user_data_addr->id].handler) {
-		hcp_dev->hcp_desc_table[user_data_addr->id].handler(
-			user_data_addr->share_data,
-			user_data_addr->len,
-			hcp_dev->hcp_desc_table[user_data_addr->id].priv);
-	}
+	hcp_dispatch(hcp_dev, user_data_addr->id,
+		user_data_addr->share_data, user_data_addr->len, false);
 }
 
 static void module_wake_up(struct mtk_hcp *hcp_dev,
@@ -1370,7 +1393,7 @@ static long mtk_hcp_ioctl(struct file *file, unsigned int cmd,
 				module_notify(hcp_dev, &buffer);
 				// pr_info("[HCP] HCP_NOTIFY-");
 			} else {
-				pr_info("[HCP] Unknown commands 0x%x, %d", data.buffer[index],
+				pr_info("[HCP] Unknown commands 0x%p, %d", data.buffer[index],
 					buffer.info.cmd);
 				return ret;
 			}
@@ -1485,28 +1508,13 @@ int hcp_reserve_mem_of_init(struct reserved_mem *rmem)
 {
 	rmem_base_phys = (phys_addr_t) rmem->base;
 	rmem_size = (phys_addr_t) rmem->size;
-	pr_info("%s: phys_addr is 0x%lx with size(0x%lx)",
+	pr_info("%s: phys_addr is 0x%llx with size(0x%llx)",
 				__func__, rmem_base_phys, rmem_size);
 
 	return 0;
 }
 #define HCP_RESERVE_MEM_KEY "mediatek,imgsys-reserve-memory"
-/*
- * This tree's reserved-memory framework takes a struct reserved_mem_ops in
- * RESERVEDMEM_OF_DECLARE (its custom node_init/node_fixup/device_init
- * extension), not the init-function convention this driver was written for.
- */
-static int __init hcp_reserve_mem_of_init_node_init(unsigned long fdt_node,
-					 struct reserved_mem *rmem)
-{
-	return hcp_reserve_mem_of_init(rmem);
-}
-
-static const struct reserved_mem_ops hcp_reserve_mem_of_init_ops = {
-	.node_init = hcp_reserve_mem_of_init_node_init,
-};
-
-RESERVEDMEM_OF_DECLARE(hcp_reserve_mem_init, HCP_RESERVE_MEM_KEY, &hcp_reserve_mem_of_init_ops);
+RESERVEDMEM_OF_DECLARE(hcp_reserve_mem_init, HCP_RESERVE_MEM_KEY, hcp_reserve_mem_of_init);
 
 
 int allocate_working_buffer_helper(struct platform_device *pdev)
@@ -1533,7 +1541,7 @@ int allocate_working_buffer_helper(struct platform_device *pdev)
 			case IMG_MEM_G_ID:
 				/* all supported heap name you can find with cmd */
 				/* (ls /dev/dma_heap/) in shell */
-				pdma_heap = dma_heap_find("system");
+				pdma_heap = dma_heap_find("mtk_mm");
 				if (!pdma_heap) {
 					pr_info("pdma_heap find fail\n");
 					return -1;
@@ -1543,7 +1551,7 @@ int allocate_working_buffer_helper(struct platform_device *pdev)
 					mblock[id].size, O_RDWR | O_CLOEXEC,
 					DMA_HEAP_VALID_HEAP_FLAGS);
 				if (IS_ERR(mblock[id].d_buf)) {
-					pr_info("dma_heap_buffer_alloc fail :%lld\n",
+					pr_info("dma_heap_buffer_alloc fail :%ld\n",
 					PTR_ERR(mblock[id].d_buf));
 					return -1;
 				}
@@ -1553,29 +1561,25 @@ int allocate_working_buffer_helper(struct platform_device *pdev)
 				mblock[id].d_buf, hcp_dev->dev);
 				attach = mblock[id].attach;
 				if (IS_ERR(attach)) {
-					pr_info("dma_buf_attach fail :%lld\n",
+					pr_info("dma_buf_attach fail :%ld\n",
 					PTR_ERR(attach));
 					return -1;
 				}
 
-				mblock[id].sgt = dma_buf_map_attachment(attach,
+				mblock[id].sgt = dma_buf_map_attachment_unlocked(attach,
 				DMA_TO_DEVICE);
 				sgt = mblock[id].sgt;
 				if (IS_ERR(sgt)) {
 					dma_buf_detach(mblock[id].d_buf, attach);
-					pr_info("dma_buf_map_attachment fail sgt:%lld\n",
+					pr_info("dma_buf_map_attachment fail sgt:%ld\n",
 					PTR_ERR(sgt));
 					return -1;
 				}
 				mblock[id].start_phys = sg_dma_address(sgt->sgl);
 				mblock[id].start_dma =
 				mblock[id].start_phys;
-				if (dma_buf_vmap(mblock[id].d_buf, &mblock[id].map)) {
-					pr_info("dma_buf_vmap fail\n");
-					return -1;
-				}
-				buf_ptr = mblock[id].map.vaddr;
-				if (!buf_ptr) {
+				buf_ptr = mtk_imgsys_vmap(mblock[id].d_buf);
+				if (IS_ERR_OR_NULL(buf_ptr)) {
 					pr_info("sg_dma_address fail\n");
 					return -1;
 				}
@@ -1589,7 +1593,7 @@ int allocate_working_buffer_helper(struct platform_device *pdev)
 
 				/* all supported heap name you can find with cmd */
 				/* (ls /dev/dma_heap/) in shell */
-				pdma_heap = dma_heap_find("system");
+				pdma_heap = dma_heap_find("mtk_mm-uncached");
 				if (!pdma_heap) {
 					pr_info("pdma_heap find fail\n");
 					return -1;
@@ -1599,7 +1603,7 @@ int allocate_working_buffer_helper(struct platform_device *pdev)
 					mblock[id].size, O_RDWR | O_CLOEXEC,
 					DMA_HEAP_VALID_HEAP_FLAGS);
 				if (IS_ERR(mblock[id].d_buf)) {
-					pr_info("dma_heap_buffer_alloc fail :%lld\n",
+					pr_info("dma_heap_buffer_alloc fail :%ld\n",
 					PTR_ERR(mblock[id].d_buf));
 					return -1;
 				}
@@ -1608,29 +1612,25 @@ int allocate_working_buffer_helper(struct platform_device *pdev)
 				mblock[id].d_buf, hcp_dev->dev);
 				attach = mblock[id].attach;
 				if (IS_ERR(attach)) {
-					pr_info("dma_buf_attach fail :%lld\n",
+					pr_info("dma_buf_attach fail :%ld\n",
 					PTR_ERR(attach));
 					return -1;
 				}
 
-				mblock[id].sgt = dma_buf_map_attachment(attach,
+				mblock[id].sgt = dma_buf_map_attachment_unlocked(attach,
 				DMA_TO_DEVICE);
 				sgt = mblock[id].sgt;
 				if (IS_ERR(sgt)) {
 					dma_buf_detach(mblock[id].d_buf, attach);
-					pr_info("dma_buf_map_attachment fail sgt:%lld\n",
+					pr_info("dma_buf_map_attachment fail sgt:%ld\n",
 					PTR_ERR(sgt));
 					return -1;
 				}
 				mblock[id].start_phys = sg_dma_address(sgt->sgl);
 				mblock[id].start_dma =
 				mblock[id].start_phys;
-				if (dma_buf_vmap(mblock[id].d_buf, &mblock[id].map)) {
-					pr_info("dma_buf_vmap fail\n");
-					return -1;
-				}
-				buf_ptr = mblock[id].map.vaddr;
-				if (!buf_ptr) {
+				buf_ptr = mtk_imgsys_vmap(mblock[id].d_buf);
+				if (IS_ERR_OR_NULL(buf_ptr)) {
 					pr_info("sg_dma_address fail\n");
 					return -1;
 				}
@@ -1678,9 +1678,10 @@ int release_working_buffer_helper(struct platform_device *pdev)
 				break;
 			default:
 				/* free va */
-				dma_buf_vunmap(mblock[id].d_buf, &mblock[id].map);
+				mtk_imgsys_vunmap(mblock[id].d_buf,
+				mblock[id].start_virt);
 				/* free iova */
-				dma_buf_unmap_attachment(mblock[id].attach,
+				dma_buf_unmap_attachment_unlocked(mblock[id].attach,
 				mblock[id].sgt, DMA_TO_DEVICE);
 				dma_buf_detach(mblock[id].d_buf,
 				mblock[id].attach);
@@ -1788,6 +1789,7 @@ static int mtk_hcp_probe(struct platform_device *pdev)
 
 	hcp_mtkdev = hcp_dev;
 	hcp_dev->dev = &pdev->dev;
+	hcp_dev->mem_ops = &hcp_vb2_dma_contig_memops;
 
 	hcp_dev->data = of_device_get_match_data(&pdev->dev);
 
@@ -1970,6 +1972,7 @@ static void mtk_hcp_remove(struct platform_device *pdev)
 	unregister_chrdev_region(hcp_dev->hcp_devno, 1);
 
 	dev_dbg(&pdev->dev, "- X. hcp driver remove.\n");
+	return;
 }
 
 static struct platform_driver mtk_hcp_driver = {
@@ -1986,4 +1989,3 @@ module_platform_driver(mtk_hcp_driver);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("Mediatek hetero control process driver");
-MODULE_IMPORT_NS("DMA_BUF");

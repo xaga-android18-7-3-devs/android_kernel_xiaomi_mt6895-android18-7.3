@@ -47,3 +47,4 @@ void imgsys_dip_debug_dump(struct mtk_imgsys_dev *imgsys_dev,
 
 void imgsys_dip_uninit(struct mtk_imgsys_dev *imgsys_dev);
 #endif /* _MTK_DIP_DIP_H_ */
+

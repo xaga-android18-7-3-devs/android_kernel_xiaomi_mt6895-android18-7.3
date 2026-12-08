@@ -14,32 +14,10 @@
 #include <linux/time.h>
 #include <linux/list.h>
 #include <linux/mutex.h>
+#include <linux/kref.h>
 #include <linux/platform_device.h>
-#include <linux/dma-buf.h>
-#include <linux/iosys-map.h>
-
-/*
- * 7.3 API adaptation: dma_buf_vmap()/dma_buf_vunmap() take a struct iosys_map
- * instead of returning/accepting a bare vaddr.  Keep the vendor call sites
- * (which store a plain void * / unsigned long kva) unchanged here.
- */
-static inline void *imgsys_dma_buf_vmap(struct dma_buf *dmabuf)
-{
-	struct iosys_map map;
-	int ret = dma_buf_vmap(dmabuf, &map);
-
-	return ret ? ERR_PTR(ret) : map.vaddr;
-}
-
-static inline void imgsys_dma_buf_vunmap(struct dma_buf *dmabuf, void *vaddr)
-{
-	struct iosys_map map = IOSYS_MAP_INIT_VADDR(vaddr);
-
-	dma_buf_vunmap(dmabuf, &map);
-}
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
-#include <linux/remoteproc.h>
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-subdev.h>
 #include <media/v4l2-device.h>
@@ -133,6 +111,10 @@ struct mtk_imgsys_dma_buf_iova_get_info {
 	struct sg_table *sgt;
 	struct list_head list_entry;
 	struct hlist_node hnode;
+	struct kref refcount;
+	struct device *owner;
+	struct mtk_imgsys_dma_buf_iova_get_info *cached;
+	struct list_head request_link;
 };
 // } desc added
 
@@ -158,6 +140,7 @@ struct mtk_imgsys_dev_buffer {
 	struct dma_buf *dma_buf_putkva;
 	struct mtk_imgsys_dma_buf_iova_list iova_map_table;
 // } desc added
+	struct buf_va_info_t *kva_entry;
 };
 
 struct mtk_imgsys_pipe_desc {
@@ -209,6 +192,7 @@ struct mtk_imgsys_video_device {
 	int rotation;
 	/* protect the in-device buffer list */
 	spinlock_t buf_list_lock;
+	bool started;
 };
 
 struct mtk_imgsys_pipe {
@@ -235,6 +219,10 @@ struct mtk_imgsys_pipe {
 	const struct mtk_imgsys_pipe_desc *desc;
 	struct mtk_imgsys_dma_buf_iova_list iova_cache;
 	struct init_info init_info;
+	atomic_t callbacks;
+	bool draining;
+	struct work_struct drain_work;
+	bool pipeline_started;
 };
 
 struct imgsys_event_status {
@@ -318,9 +306,6 @@ struct mtk_imgsys_dev {
 	struct imgsys_queue runnerque;
 	wait_queue_head_t flushing_waitq;
 
-	/* CCU control flow */
-	struct rproc *rproc_ccu_handle;
-
 	struct work_pool gwork_pool;
 	atomic_t num_composing;	/* increase after ipi */
 	/*MDP/GCE callback workqueue */
@@ -358,6 +343,11 @@ struct mtk_imgsys_dev {
 	debug_dump dump;
 	atomic_t imgsys_user_cnt;
 	struct kref init_kref;
+	unsigned long connection_resources;
+	bool connection_active;
+	bool connection_uncertain;
+	bool connection_power_admission;
+	struct buf_va_info_t *connection_sd;
 };
 
 /* contained in struct mtk_imgsys_user's done_list */
@@ -477,6 +467,17 @@ struct mtk_imgsys_request {
 	bool is_batch_mode;
 	// } V3 added
 #endif
+	struct mutex mapping_lock;
+	struct list_head kva_leases;
+	struct list_head iova_leases;
+	struct mutex job_lock;
+	struct list_head active_link;
+	bool job_owner;
+	bool buffers_cancelled;
+	bool sem_acquired;
+	atomic_t callback_refs;
+	struct list_head dmabuf_leases;
+	int descriptor_error;
 };
 
 #ifdef BATCH_MODE_V3
@@ -522,8 +523,29 @@ int mtk_imgsys_pipe_next_job_id(struct mtk_imgsys_pipe *pipe);
 int mtk_imgsys_pipe_next_job_id_batch_mode(struct mtk_imgsys_pipe *pipe,
 		unsigned short user_id);
 #endif
-struct fd_kva_list_t *get_fd_kva_list(void);
-struct buf_va_info_t *get_first_sd_buf(void);
+
+struct fd_info;
+struct buf_va_info_t *get_first_sd_buf(struct mtk_imgsys_dev *imgsys_dev);
+int mtk_imgsys_request_prepare_descriptors(struct mtk_imgsys_request *req);
+void mtk_imgsys_request_work_init(struct mtk_imgsys_request *req);
+void mtk_imgsys_request_cancel(struct mtk_imgsys_request *req);
+void mtk_imgsys_job_init(struct mtk_imgsys_request *req);
+int mtk_imgsys_job_register(struct mtk_imgsys_request *req);
+struct mtk_imgsys_request *mtk_imgsys_job_get(struct mtk_imgsys_pipe *pipe,
+					 int id, const void *cookie);
+void mtk_imgsys_job_put(struct mtk_imgsys_request *req, struct mtk_imgsys_pipe *pipe);
+void mtk_imgsys_drain_work(struct work_struct *work);
+void mtk_imgsys_request_mappings_init(struct mtk_imgsys_request *req);
+void mtk_imgsys_request_mappings_release(struct mtk_imgsys_request *req);
+void mtk_imgsys_iova_put(struct mtk_imgsys_dma_buf_iova_get_info *entry);
+void mtk_imgsys_flush_iova_cache(struct mtk_imgsys_pipe *pipe);
+void mtk_imgsys_release_iova_table(struct mtk_imgsys_dev_buffer *buffer);
+int mtk_imgsys_add_iova(struct mtk_imgsys_pipe *pipe, struct fd_info *info);
+int mtk_imgsys_del_iova(struct mtk_imgsys_pipe *pipe, struct fd_info *info);
+void mtk_imgsys_kva_put(struct buf_va_info_t *entry);
+void mtk_imgsys_kva_finish(struct mtk_imgsys_dev_buffer *buffer);
+int mtk_imgsys_add_kva(struct mtk_imgsys_pipe *pipe, struct fd_info *info);
+int mtk_imgsys_del_kva(struct mtk_imgsys_pipe *pipe, struct fd_info *info);
 
 void mtk_imgsys_pipe_debug_job(struct mtk_imgsys_pipe *pipe,
 			    struct mtk_imgsys_request *req);
@@ -570,7 +592,7 @@ int mtk_imgsys_hw_streamon(struct mtk_imgsys_pipe *pipe);
 static inline struct mtk_imgsys_pipe*
 mtk_imgsys_dev_get_pipe(struct mtk_imgsys_dev *imgsys_dev, unsigned int pipe_id)
 {
-	if (pipe_id < 0 && pipe_id >= MTK_IMGSYS_PIPE_ID_TOTAL_NUM)
+	if (pipe_id >= MTK_IMGSYS_PIPE_ID_TOTAL_NUM)
 		return NULL;
 
 	return &imgsys_dev->imgsys_pipe[pipe_id];
@@ -807,6 +829,8 @@ struct buf_va_info_t {
 	struct dma_buf_attachment *attach;
 	struct sg_table *sgt;
 	dma_addr_t dma_addr;
+	struct kref refcount;
+	struct device *owner;
 };
 
 struct fd_kva_list_t {

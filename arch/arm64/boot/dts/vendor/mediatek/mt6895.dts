@@ -6571,6 +6571,7 @@
 			      <0 0x15110000 0 0x00100>,	/* 16 IMGSYS_DIP_TOP */
 			      <0 0x15130000 0 0x00100>;	/* 17 IMGSYS_DIP_TOP_NR */
 			mediatek,hcp = <&hcp>;
+			mediatek,imgsys-cmdq = <&imgsys_cmdq>;
 			mediatek,larbs = <&smi_larb9>,
 					 <&smi_larb10>,
 					 <&smi_larb11>,
@@ -7563,6 +7564,11 @@
 	#endif
 					"l9_common_0",
 					"l12_common_1";
+		};
+
+	imgsys_cmdq: imgsys-cmdq@15002000 {
+			compatible = "mediatek,imgsys-cmdq";
+			reg = <0 0x15002000 0 0x4000>;
 		};
 
 	dvs: dvs@15300000 {
