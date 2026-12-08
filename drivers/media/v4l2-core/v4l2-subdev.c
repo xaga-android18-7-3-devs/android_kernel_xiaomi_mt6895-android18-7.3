@@ -614,8 +614,19 @@ subdev_ioctl_get_state(struct v4l2_subdev *sd, struct v4l2_subdev_fh *subdev_fh,
 		struct v4l2_subdev_frame_interval *fi = arg;
 
 		if (!(subdev_fh->client_caps &
-		      V4L2_SUBDEV_CLIENT_CAP_INTERVAL_USES_WHICH))
-			fi->which = V4L2_SUBDEV_FORMAT_ACTIVE;
+		      V4L2_SUBDEV_CLIENT_CAP_INTERVAL_USES_WHICH)) {
+			/*
+			 * Downstream ABI: MTK's camera HAL asks for the pending
+			 * mode's interval by storing V4L2_SUBDEV_FORMAT_TRY in
+			 * reserved[0] instead of setting which, and the interval
+			 * ioctls clear reserved[] before calling the driver, so
+			 * carry the choice over to which.
+			 */
+			if (fi->reserved[0] == V4L2_SUBDEV_FORMAT_TRY)
+				fi->which = V4L2_SUBDEV_FORMAT_TRY;
+			else
+				fi->which = V4L2_SUBDEV_FORMAT_ACTIVE;
+		}
 
 		which = fi->which;
 		break;
@@ -641,6 +652,72 @@ static void v4l2_subdev_copy_routes(struct v4l2_subdev_routing *routing,
 	memcpy(routes, state->routing.routes, sizeof(*routes) * copy_routes);
 
 	routing->num_routes = state->routing.num_routes;
+}
+
+/*
+ * The vendor camera HAL was built against the 5.10 UAPI, where these
+ * structures had no @stream (and v4l2_subdev_frame_interval no @which) field
+ * and reserved[] started right after the payload:
+ *
+ *  - v4l2_subdev_format.reserved[0]        request fd
+ *  - v4l2_subdev_format.reserved[1..2]     mtk_cam_resource user pointer
+ *  - v4l2_subdev_selection.reserved[1..2]  mtk_cam_resource user pointer
+ *  - v4l2_subdev_frame_interval.reserved[0] V4L2_SUBDEV_FORMAT_TRY marker
+ *
+ * 7.3 inserted @stream in front of reserved[] (and @which in front of it for
+ * the frame interval), so every element the HAL stores there lands in the
+ * wrong slot and the drivers read a corrupted pointer or marker.  Clients
+ * that did not opt into the streams API keep the old layout, so shift the
+ * array back up before the driver looks at it.  The last element of the old
+ * ABI has no slot left and is dropped; nothing uses it.
+ */
+static void v4l2_subdev_legacy_reserved(unsigned int cmd, void *arg)
+{
+	unsigned int i;
+
+	switch (cmd) {
+	case VIDIOC_SUBDEV_G_FMT:
+	case VIDIOC_SUBDEV_S_FMT: {
+		struct v4l2_subdev_format *format = arg;
+		u32 last = format->stream;
+
+		format->stream = 0;
+		for (i = ARRAY_SIZE(format->reserved) - 1; i > 0; i--)
+			format->reserved[i] = format->reserved[i - 1];
+		format->reserved[0] = last;
+		break;
+	}
+	case VIDIOC_SUBDEV_G_SELECTION:
+	case VIDIOC_SUBDEV_S_SELECTION: {
+		struct v4l2_subdev_selection *sel = arg;
+		u32 last = sel->stream;
+
+		sel->stream = 0;
+		for (i = ARRAY_SIZE(sel->reserved) - 1; i > 0; i--)
+			sel->reserved[i] = sel->reserved[i - 1];
+		sel->reserved[0] = last;
+		break;
+	}
+	case VIDIOC_SUBDEV_G_FRAME_INTERVAL:
+	case VIDIOC_SUBDEV_S_FRAME_INTERVAL: {
+		struct v4l2_subdev_frame_interval *fi = arg;
+		u32 first = fi->stream;	/* reserved[0] of the old ABI */
+		u32 second = fi->which;	/* reserved[1] of the old ABI */
+		u32 which = fi->which;
+
+		if (first == V4L2_SUBDEV_FORMAT_TRY)
+			which = V4L2_SUBDEV_FORMAT_TRY;
+		fi->stream = 0;
+		for (i = ARRAY_SIZE(fi->reserved) - 1; i > 1; i--)
+			fi->reserved[i] = fi->reserved[i - 2];
+		fi->reserved[1] = second;
+		fi->reserved[0] = first;
+		fi->which = which;
+		break;
+	}
+	default:
+		break;
+	}
 }
 
 static long subdev_do_ioctl(struct file *file, unsigned int cmd, void *arg,
@@ -1183,6 +1260,10 @@ static long subdev_do_ioctl_lock(struct file *file, unsigned int cmd, void *arg)
 		struct v4l2_fh *vfh = file_to_v4l2_fh(file);
 		struct v4l2_subdev_fh *subdev_fh = to_v4l2_subdev_fh(vfh);
 		struct v4l2_subdev_state *state;
+
+		if (!(subdev_fh->client_caps &
+		      V4L2_SUBDEV_CLIENT_CAP_STREAMS))
+			v4l2_subdev_legacy_reserved(cmd, arg);
 
 		state = subdev_ioctl_get_state(sd, subdev_fh, cmd, arg);
 
