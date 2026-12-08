@@ -11,6 +11,10 @@
 # GNU General Public License for more details.
 #
 
+# kconfig >= 6.9 writes string values to auto.conf without quotes,
+# so normalise before comparing against the vendor product names.
+PRODUCT_NAME := $(subst ",,$(CONFIG_BUILD_PRODUCT_NAME))
+
 MTK_CUSTOM_PATH := $(srctree)/drivers/misc/mediatek
 CAM_CAL_SRC_PATH := $(MTK_CUSTOM_PATH)/cam_cal/src
 CAM_CAL_CUSTOM_SRC_PATH := $(CAM_CAL_SRC_PATH)/custom
@@ -37,19 +41,19 @@ comma := ,
 empty :=
 space := $(empty) $(empty)
 
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"matisse")
+ifeq ($(PRODUCT_NAME),matisse)
 BUILD_PROJECT_NAME := matisse
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"rubens")
+ifeq ($(PRODUCT_NAME),rubens)
 BUILD_PROJECT_NAME := rubens
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"xaga")
+ifeq ($(PRODUCT_NAME),xaga)
 BUILD_PROJECT_NAME := xaga
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"pearl")
+ifeq ($(PRODUCT_NAME),pearl)
 BUILD_PROJECT_NAME := pearl
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"plato")
+ifeq ($(PRODUCT_NAME),plato)
 BUILD_PROJECT_NAME := plato
 endif
 

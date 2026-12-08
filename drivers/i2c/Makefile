@@ -3,6 +3,10 @@
 # Makefile for the i2c core.
 #
 
+# kconfig >= 6.9 writes string values to auto.conf without quotes,
+# so normalise before comparing against the vendor product names.
+PRODUCT_NAME := $(subst ",,$(CONFIG_BUILD_PRODUCT_NAME))
+
 obj-$(CONFIG_I2C_BOARDINFO)	+= i2c-boardinfo.o
 obj-$(CONFIG_I2C)		+= i2c-core.o
 i2c-core-y			:= i2c-core-base.o i2c-core-smbus.o
@@ -21,6 +25,6 @@ obj-$(CONFIG_I2C_SLAVE_EEPROM)	+= i2c-slave-eeprom.o
 obj-$(CONFIG_I2C_SLAVE_TESTUNIT)	+= i2c-slave-testunit.o
 
 ccflags-$(CONFIG_I2C_DEBUG_CORE) := -DDEBUG
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"plato")
+ifeq ($(PRODUCT_NAME),plato)
 subdir-ccflags-y += -DPLATO_CAM
 endif

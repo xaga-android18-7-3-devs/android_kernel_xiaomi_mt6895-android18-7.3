@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
+# kconfig >= 6.9 writes string values to auto.conf without quotes,
+# so normalise before comparing against the vendor product names.
+PRODUCT_NAME := $(subst ",,$(CONFIG_BUILD_PRODUCT_NAME))
+
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/typec/tcpc/inc
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/power_throttling
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include
@@ -29,7 +33,7 @@ obj-$(CONFIG_XMEXT_TI_GAUGE) += bq28z610.o
 obj-$(CONFIG_XMEXT_CHG_PUMP) += sc8561.o
 obj-$(CONFIG_XMEXT_SC8551A_CHG_PUMP) += sc8551.o
 obj-$(CONFIG_XMEXT_LN8000_CHG_PUMP) += ln8000_charger.o
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"daumier")
+ifeq ($(PRODUCT_NAME),daumier)
 obj-$(CONFIG_XM_PD_MANAGER) += pd_single_cp_manager.o
 else
 obj-$(CONFIG_XM_PD_MANAGER) += pd_cp_manager.o

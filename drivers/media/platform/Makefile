@@ -5,6 +5,10 @@
 
 # Place here, alphabetically sorted by directory
 # (e. g. LC_ALL=C sort Makefile)
+# kconfig >= 6.9 writes string values to auto.conf without quotes,
+# so normalise before comparing against the vendor product names.
+PRODUCT_NAME := $(subst ",,$(CONFIG_BUILD_PRODUCT_NAME))
+
 obj-y += allegro-dvt/
 obj-y += amd/
 obj-y += amlogic/
@@ -108,6 +112,6 @@ obj-y					+= mtk-isp/
 obj-$(CONFIG_MTK_CAMERA_FD_ISP7)	+= mtk-aie/
 
 subdir-ccflags-y += -D__XIAOMI_CAMERA__
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"daumier")
+ifeq ($(PRODUCT_NAME),daumier)
 subdir-ccflags-y += -DDAUMIER_CAM
 endif

@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
+# kconfig >= 6.9 writes string values to auto.conf without quotes,
+# so normalise before comparing against the vendor product names.
+PRODUCT_NAME := $(subst ",,$(CONFIG_BUILD_PRODUCT_NAME))
+
 export MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
 obj-$(CONFIG_MTK_BLOCK_IO_TRACER) += blocktag/
 obj-$(CONFIG_MTK_SLBC) += slbc/
@@ -86,31 +90,31 @@ obj-$(CONFIG_INTERCONNECT_MTK_MMQOS_COMMON) += mmqos/
 obj-$(CONFIG_MTK_TIMER_ACCURACY_TEST) += timer/
 obj-y += cam_log/
 subdir-ccflags-y += -D__XIAOMI_CAMERA__
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"matisse")
+ifeq ($(PRODUCT_NAME),matisse)
 subdir-ccflags-y += -DMATISSE_CAM
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"rubens")
+ifeq ($(PRODUCT_NAME),rubens)
 subdir-ccflags-y += -DRUBENS_CAM
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"xaga")
+ifeq ($(PRODUCT_NAME),xaga)
 subdir-ccflags-y += -DXAGA_CAM
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"pearl")
+ifeq ($(PRODUCT_NAME),pearl)
 subdir-ccflags-y += -DPEARL_CAM
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"plato")
+ifeq ($(PRODUCT_NAME),plato)
 subdir-ccflags-y += -DPLATO_CAM
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"daumier")
+ifeq ($(PRODUCT_NAME),daumier)
 subdir-ccflags-y += -DDAUMIER_CAM
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"yuechu")
+ifeq ($(PRODUCT_NAME),yuechu)
 subdir-ccflags-y += -DYUECHU_CAM
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"rembrandt")
+ifeq ($(PRODUCT_NAME),rembrandt)
 subdir-ccflags-y += -DREMBRANDT_CAM
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME),"aristotle")
+ifeq ($(PRODUCT_NAME),aristotle)
 subdir-ccflags-y += -DARISTOTLE_CAM
 endif
 obj-$(CONFIG_MI_CAMLOG) += cam_log/
