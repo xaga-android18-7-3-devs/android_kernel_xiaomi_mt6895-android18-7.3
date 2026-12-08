@@ -795,7 +795,17 @@ static int imgsensor_get_frame_interval(struct v4l2_subdev *sd,
 	mutex_lock(&ctx->mutex);
 	fi->interval.numerator = 10;
 
-	if (state)
+	/*
+	 * s/g_frame_interval are pad ops now and the core hands out a state for
+	 * the ACTIVE case as well, so the try/active choice has to come from
+	 * fi->which (downstream used the reserved field for it).  Testing the
+	 * state pointer made every ACTIVE query report the pending mode's
+	 * framerate: after s_fmt(ACTIVE) selected a new sensor mode the HAL was
+	 * told the old one's fps, negotiated the resources with a frame rate
+	 * that does not belong to the geometry, and the cam coordinator
+	 * aborted the session (target(4640x2612) suggest(4640x2612)).
+	 */
+	if (fi->which == V4L2_SUBDEV_FORMAT_TRY)
 		fi->interval.denominator = ctx->try_format_mode->max_framerate;
 	else
 		fi->interval.denominator = ctx->cur_mode->max_framerate;
