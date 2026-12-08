@@ -205,6 +205,15 @@ static inline struct mtk_aie_ctx *fh_to_ctx(struct v4l2_fh *fh)
 {
 	return container_of(fh, struct mtk_aie_ctx, fh);
 }
+
+/*
+ * The v4l2 core calls the vidioc callbacks with a NULL private pointer,
+ * so the context has to be looked up from the file handle.
+ */
+static inline struct mtk_aie_ctx *file_to_ctx(struct file *filp)
+{
+	return fh_to_ctx(file_to_v4l2_fh(filp));
+}
 #if CHECK_SERVICE_0
 static void mtk_aie_mmdvfs_init(struct mtk_aie_dev *fd)
 {
@@ -1291,7 +1300,7 @@ static int mtk_aie_try_fmt_out_mp(struct file *file, void *fh,
 static int mtk_aie_g_fmt_out_mp(struct file *file, void *fh,
 				struct v4l2_format *f)
 {
-	struct mtk_aie_ctx *ctx = fh_to_ctx(fh);
+	struct mtk_aie_ctx *ctx = file_to_ctx(file);
 
 	f->fmt.pix_mp = ctx->src_fmt;
 
@@ -1301,7 +1310,7 @@ static int mtk_aie_g_fmt_out_mp(struct file *file, void *fh,
 static int mtk_aie_s_fmt_out_mp(struct file *file, void *fh,
 				struct v4l2_format *f)
 {
-	struct mtk_aie_ctx *ctx = fh_to_ctx(fh);
+	struct mtk_aie_ctx *ctx = file_to_ctx(file);
 	struct vb2_queue *vq = v4l2_m2m_get_vq(ctx->fh.m2m_ctx, f->type);
 
 	/* Change not allowed if queue is streaming. */
