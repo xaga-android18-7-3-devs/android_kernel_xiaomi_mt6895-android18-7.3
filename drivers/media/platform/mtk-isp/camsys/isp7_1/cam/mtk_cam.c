@@ -6381,6 +6381,16 @@ void mtk_cam_stop_ctx(struct mtk_cam_ctx *ctx, struct media_entity *entity)
 			if (sd->entity.function == MEDIA_ENT_F_VID_IF_BRIDGE) {
 				int ret;
 
+				/*
+				 * The seninf port of a streaming ctx is already
+				 * stopped along with its pipe, and the ports of
+				 * the other sensors were never started.  Since
+				 * v4l2 core 6.12 call_s_stream() warns about
+				 * stopping a subdev twice, skip them here.
+				 */
+				if (!sd->s_stream_enabled)
+					continue;
+
 				ret = v4l2_subdev_call(sd, video, s_stream, 0);
 				if (ret)
 					dev_info(cam->dev,
