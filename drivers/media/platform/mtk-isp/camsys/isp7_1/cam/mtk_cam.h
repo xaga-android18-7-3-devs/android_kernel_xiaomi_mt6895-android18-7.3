@@ -88,7 +88,7 @@ struct mtk_raw_pipeline;
 #define MTK_CAM_REQ_S_DATA_FLAG_INCOMPLETE BIT(9)
 
 #define v4l2_subdev_format_request_fd(x) x->reserved[0]
-#define v4l2_frame_interval_which(x) x->reserved[0]
+#define v4l2_frame_interval_which(x) ((x)->which)
 
 struct mtk_cam_working_buf {
 	void *va;

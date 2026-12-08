@@ -53,7 +53,8 @@ enum MTK_CAMSYS_STATE_RESULT {
 };
 
 
-#define v4l2_set_frame_interval_which(x, y) (x.reserved[0] = y)
+#define v4l2_set_frame_interval_which(x, y) \
+	do { (x).which = (y); (x).reserved[0] = (y); } while (0)
 
 void state_transition(struct mtk_camsys_ctrl_state *state_entry,
 		      enum MTK_CAMSYS_STATE_IDX from,
@@ -5084,7 +5085,7 @@ static int timer_setsensor(int fps_ratio, int sub_sample)
 int mtk_camsys_ctrl_start(struct mtk_cam_ctx *ctx)
 {
 	struct mtk_camsys_sensor_ctrl *camsys_sensor_ctrl = &ctx->sensor_ctrl;
-	struct v4l2_subdev_frame_interval fi;
+	struct v4l2_subdev_frame_interval fi = { 0 };
 	int fps_factor = 1, sub_ratio = 0;
 
 	if (ctx->used_raw_num) {
@@ -5145,7 +5146,7 @@ int mtk_camsys_ctrl_start(struct mtk_cam_ctx *ctx)
 void mtk_camsys_ctrl_update(struct mtk_cam_ctx *ctx, int sensor_ctrl_factor)
 {
 	struct mtk_camsys_sensor_ctrl *camsys_sensor_ctrl = &ctx->sensor_ctrl;
-	struct v4l2_subdev_frame_interval fi;
+	struct v4l2_subdev_frame_interval fi = { 0 };
 	int fps_factor = 1, sub_ratio = 0;
 
 	if (ctx->used_raw_num) {

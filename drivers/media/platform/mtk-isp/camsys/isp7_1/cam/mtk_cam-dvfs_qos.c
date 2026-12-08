@@ -465,7 +465,7 @@ void mtk_cam_qos_bw_calc(struct mtk_cam_ctx *ctx, unsigned long raw_dmas, bool f
 	struct v4l2_format *v4l2_fmt;
 	struct mtk_raw_pipeline *pipe = ctx->pipe;
 	struct mtk_raw_device *raw_dev = get_master_raw_dev(cam, pipe);
-	struct v4l2_subdev_frame_interval fi;
+	struct v4l2_subdev_frame_interval fi = { 0 };
 	struct v4l2_subdev_format sd_fmt;
 	struct v4l2_ctrl *ctrl;
 	struct raw_mmqos *raw_mmqos;
