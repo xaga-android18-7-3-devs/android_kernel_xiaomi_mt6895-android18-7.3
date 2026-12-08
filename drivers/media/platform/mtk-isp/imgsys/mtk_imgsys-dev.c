@@ -1272,12 +1272,27 @@ static void mtk_imgsys_desc_fill_dmabuf(struct mtk_imgsys_pipe *pipe,
 				continue;
 			buffer = mtk_imgsys_desc_pin(req, plane->m.dma_buf.fd);
 			if (IS_ERR(buffer)) {
-				if (!req->descriptor_error)
-					req->descriptor_error = PTR_ERR(buffer);
+				/*
+				 * The descriptor is a 2D array covering every
+				 * time slot and can still carry the fd of a
+				 * buffer the HAL has already released.  Like the
+				 * vendor driver, drop such an entry instead of
+				 * failing the whole request: only the slots the
+				 * firmware is told to use matter.
+				 */
+				dev_dbg(pipe->imgsys_dev->dev,
+					"%s: skip stale fd(%d) err(%ld)\n",
+					__func__, plane->m.dma_buf.fd,
+					PTR_ERR(buffer));
 				continue;
 			}
 			if (plane->m.dma_buf.offset >= buffer->size) {
-				req->descriptor_error = -EINVAL;
+				dev_dbg(pipe->imgsys_dev->dev,
+					"%s: skip fd(%d) off(%u) size(%zu)\n",
+					__func__, plane->m.dma_buf.fd,
+					plane->m.dma_buf.offset, buffer->size);
+				plane->reserved[0] = 0;
+				plane->reserved[1] = 0;
 				continue;
 			}
 			plane->reserved[0] = (u64)buffer;
@@ -1423,13 +1438,13 @@ static void mtk_imgsys_desc_iova(struct mtk_imgsys_pipe *pipe,
 			dmabuf = mtk_imgsys_desc_get(req,
 			fparams->bufs[i].buf.planes[j].reserved[0]);
 			if (IS_ERR_OR_NULL(dmabuf)) {
-				req->descriptor_error = -EINVAL;
+				/* Dropped by mtk_imgsys_desc_fill_dmabuf(). */
 				fparams->bufs[i].buf.planes[j].reserved[0] = 0;
 				continue;
 			}
 			if (fparams->bufs[i].buf.planes[j].m.dma_buf.offset >= dmabuf->size) {
 				dma_buf_put(dmabuf);
-				req->descriptor_error = -EINVAL;
+				fparams->bufs[i].buf.planes[j].reserved[0] = 0;
 				continue;
 			}
 			fparams->bufs[i].buf.planes[j].reserved[0] =
@@ -1437,7 +1452,9 @@ static void mtk_imgsys_desc_iova(struct mtk_imgsys_pipe *pipe,
 			fparams->bufs[i].buf.planes[j].m.dma_buf.fd,
 					pipe, dev_buf);
 			if (!fparams->bufs[i].buf.planes[j].reserved[0])
-				req->descriptor_error = -EIO;
+				dev_dbg(dev, "%s: no iova for fd(%d)\n",
+					__func__,
+					fparams->bufs[i].buf.planes[j].m.dma_buf.fd);
 			dev_dbg(dev,
 				"%s - bufs[%d].buf.planes[%d]: fd(%d), iova(%llx)\n",
 				__func__, i, j,
@@ -1470,13 +1487,17 @@ static void mtk_imgsys_desc_me(struct mtk_imgsys_dev_buffer *dev_buf,
 			}
 			buffer = mtk_imgsys_desc_get(req, plane->reserved[0]);
 			if (!buffer) {
-				req->descriptor_error = -EINVAL;
+				/* Dropped by mtk_imgsys_desc_fill_dmabuf(). */
 				plane->reserved[0] = 0;
 				plane->reserved[1] = 0;
 				continue;
 			}
-			if (plane->m.dma_buf.offset >= buffer->size)
-				req->descriptor_error = -EINVAL;
+			if (plane->m.dma_buf.offset >= buffer->size) {
+				plane->reserved[0] = 0;
+				plane->reserved[1] = 0;
+				dma_buf_put(buffer);
+				continue;
+			}
 			plane->reserved[1] = buffer->size;
 			dma_buf_put(buffer);
 		}
