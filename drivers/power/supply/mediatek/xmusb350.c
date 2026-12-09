@@ -1435,7 +1435,7 @@ static int xmusb350_init_irq(struct xmusb350_charger *chip)
 {
 	int ret = 0;
 
-	ret = devm_gpio_request_one(chip->dev, chip->xmusb350_irq_gpio, 0, dev_name(chip->dev));
+	ret = devm_gpio_request_one(chip->dev, chip->xmusb350_irq_gpio, GPIOF_IN, dev_name(chip->dev));
 	if (ret < 0) {
 		xm35_err("failed to request gpio\n");
 		return -1;
@@ -1510,7 +1510,8 @@ static int xmusb350_charger_probe(struct i2c_client *client)
 	}
 
 	// request xmusb350 reset gpio
-	ret = devm_gpio_request_one(&client->dev, chip->xmusb350_rst_gpio, 0, "xmusb350 reset gpio");
+	ret = devm_gpio_request_one(&client->dev, chip->xmusb350_rst_gpio, GPIOF_OUT_INIT_HIGH,
+				    "xmusb350 reset gpio");
 	if (ret) {
 		xm35_err("Failed to request xmusb350 reset gpio, rc=%d\n", ret);
 		goto err_psy;

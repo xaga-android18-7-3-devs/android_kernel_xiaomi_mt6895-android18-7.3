@@ -965,7 +965,7 @@ static int mt6360_init_alert(struct tcpc_device *tcpc)
 		return -EINVAL;
 	dev_info(chip->dev, "%s name = %s, gpio = %d\n", __func__,
 		 chip->tcpc_desc->name, chip->irq_gpio);
-	ret = devm_gpio_request_one(chip->dev, chip->irq_gpio, 0, name);
+	ret = devm_gpio_request_one(chip->dev, chip->irq_gpio, GPIOF_IN, name);
 #if DEBUG_GPIO
 	gpio_request(DEBUG_GPIO, "debug_latency_pin");
 	gpio_direction_output(DEBUG_GPIO, 1);
@@ -2261,7 +2261,7 @@ static int mt6360_parse_dt(struct mt6360_chip *chip, struct device *dev,
 		return ret;
 	}
 #endif /* !CONFIG_MTK_GPIO || CONFIG_MTK_GPIOLIB_STAND */
-	ret = devm_gpio_request_one(dev, chip->pcb_gpio, 0, "pcb_gpio");
+	ret = devm_gpio_request_one(dev, chip->pcb_gpio, GPIOF_IN, "pcb_gpio");
 	if (ret < 0) {
 		dev_info(dev, "%s request pcb gpio fail\n", __func__);
 		return ret;
