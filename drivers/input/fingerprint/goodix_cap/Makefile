@@ -20,13 +20,15 @@ subdir-ccflags-y += -I$(srctree)/drivers/tee/teei/400/common/include/
 #obj-$(CONFIG_GOODIX_CAP_FINGERPRINT) := gf_spi_tee.o gf_spi_factory.o
 obj-m := gf_spi_tee.o
 
-$(warning "start compling fp")
-$(warning $(CONFIG_BUILD_PRODUCT_NAME))
-ifneq ($(filter "rubens" "xaga", $(CONFIG_BUILD_PRODUCT_NAME)),)
+# kconfig >= 6.9 writes string values to auto.conf without quotes,
+# so normalise before comparing against the vendor product names.
+PRODUCT_NAME := $(subst ",,$(CONFIG_BUILD_PRODUCT_NAME))
+
+ifneq ($(filter rubens xaga, $(PRODUCT_NAME)),)
 CDEFINES += -DCONFIG_PRODUCT_RUBENS_FP
 KBUILD_CPPFLAGS += $(CDEFINES)
 endif
-ifneq ($(filter "rembrandt" , $(CONFIG_BUILD_PRODUCT_NAME)),)
+ifneq ($(filter rembrandt, $(PRODUCT_NAME)),)
 CDEFINES += -DCONFIG_PRODUCT_REMBRANDT_FP
 KBUILD_CPPFLAGS += $(CDEFINES)
 endif

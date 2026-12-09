@@ -20,17 +20,19 @@ subdir-ccflags-y += -I$(srctree)/drivers/tee/teei/400/common/include/
 #obj-$(CONFIG_FPC_FINGERPRINT) := fpc1022_tee.o
 obj-m := fpc1022_tee.o
 
-$(warning "start compling fp")
-$(warning $(CONFIG_BUILD_PRODUCT_NAME))
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME), "rubens")
+# kconfig >= 6.9 writes string values to auto.conf without quotes,
+# so normalise before comparing against the vendor product names.
+PRODUCT_NAME := $(subst ",,$(CONFIG_BUILD_PRODUCT_NAME))
+
+ifeq ($(PRODUCT_NAME),rubens)
 CDEFINES += -DCONFIG_PRODUCT_RUBENS_FP
 KBUILD_CPPFLAGS += $(CDEFINES)
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME), "rembrandt")
+ifeq ($(PRODUCT_NAME),rembrandt)
 CDEFINES += -DCONFIG_PRODUCT_REMBRANDT_FP
 KBUILD_CPPFLAGS += $(CDEFINES)
 endif
-ifeq ($(CONFIG_BUILD_PRODUCT_NAME), "xaga")
+ifeq ($(PRODUCT_NAME),xaga)
 CDEFINES += -DCONFIG_PRODUCT_XAGA_FP
 KBUILD_CPPFLAGS += $(CDEFINES)
 endif
