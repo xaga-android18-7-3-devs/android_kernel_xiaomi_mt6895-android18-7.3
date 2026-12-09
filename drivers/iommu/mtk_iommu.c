@@ -2873,24 +2873,20 @@ skip_smi:
 		data->hw_list = data->plat_data->hw_list;
 	}
 
-	ret = iommu_device_sysfs_add(&data->iommu, dev, NULL,
-				     "mtk-iommu.%pa", &ioaddr);
-	if (ret)
-		goto out_list_del;
-
-	ret = iommu_device_register(&data->iommu, &mtk_iommu_ops, dev);
-	if (ret)
-		goto out_sysfs_remove;
-
-	if (data->plat_data->iommu_type == MM_IOMMU &&
-	    !MTK_IOMMU_HAS_FLAG(data->plat_data, IOMMU_EN_PRE)) {
-		ret = component_master_add_with_match(dev, &mtk_iommu_com_ops,
-						      match);
-		if (ret)
-			goto out_unregister_list;
-	}
-
-	/* register the notifier for power domain just for mm_iommu */
+	/*
+	 * Publish the power-domain state and register the notifier BEFORE
+	 * iommu_device_register().
+	 *
+	 * 6.x's iommu_device_register() walks the bus and attaches every client
+	 * right away; attaching does pm_runtime_put() on this IOMMU, which
+	 * autosuspends it and runs mtk_iommu_runtime_suspend() inline.  That
+	 * suspend decides whether the register file is readable from
+	 * pd_sta[iommu_id].  With the initialisation below the suspend instead
+	 * of above it, pd_sta is still 0, the whole backup is skipped, and the
+	 * next resume programmes CTRL/INT_CONTROL0/IVRP_PADDR/MAU with zeros -
+	 * leaving the IOMMU unable to report a fault, so an unresolvable read
+	 * aborts without completing and wedges the display path.
+	 */
 	if (data->plat_data->iommu_type == MM_IOMMU) {
 		int r, iommu_id = data->plat_data->iommu_id;
 
@@ -2909,12 +2905,29 @@ skip_smi:
 			}
 		}
 
-		r = dev_pm_genpd_add_notifier(dev, &mtk_pd_notifiers[iommu_id]);
 		tlb_locks[iommu_id] = data->tlb_lock;
+		r = dev_pm_genpd_add_notifier(dev, &mtk_pd_notifiers[iommu_id]);
 		pr_info("%s add_notifier dev:%s, disp_power_on:%d, iommu:%d\n",
 			__func__, dev_name(dev), disp_power_on, iommu_id);
 		if (r)
 			pr_info("%s notifier err, dev:%s\n", __func__, dev_name(dev));
+	}
+
+	ret = iommu_device_sysfs_add(&data->iommu, dev, NULL,
+				     "mtk-iommu.%pa", &ioaddr);
+	if (ret)
+		goto out_list_del;
+
+	ret = iommu_device_register(&data->iommu, &mtk_iommu_ops, dev);
+	if (ret)
+		goto out_sysfs_remove;
+
+	if (data->plat_data->iommu_type == MM_IOMMU &&
+	    !MTK_IOMMU_HAS_FLAG(data->plat_data, IOMMU_EN_PRE)) {
+		ret = component_master_add_with_match(dev, &mtk_iommu_com_ops,
+						      match);
+		if (ret)
+			goto out_unregister_list;
 	}
 
 #if IS_ENABLED(CONFIG_MTK_SMI)
