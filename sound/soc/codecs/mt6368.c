@@ -3755,6 +3755,7 @@ static const struct snd_soc_dapm_route mt6368_dapm_routes[] = {
 	/* Capture */
 	{"AIFTX_Supply", NULL, "CLK_BUF"},
 	{"AIFTX_Supply", NULL, "mt6368_vaud18"},
+	{"AIFTX_Supply", NULL, "VAUD18_CTL"},
 	{"AIFTX_Supply", NULL, "AUDGLB"},
 	{"AIFTX_Supply", NULL, "CLKSQ Audio"},
 	{"AIFTX_Supply", NULL, "AUD_CK"},
