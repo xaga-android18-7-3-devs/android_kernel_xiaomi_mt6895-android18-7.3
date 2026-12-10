@@ -139,6 +139,24 @@ static int deferred_freelist_init(void)
 
 	return 0;
 }
+#if IS_ENABLED(CONFIG_DMABUF_HEAPS_MTK_MM)
+/* mtk_mm_heap links both helpers into mtk_heap_helpers.ko, and a module can
+ * only have one initcall, so run the page-pool init from here as well.
+ */
+int dmabuf_page_pool_init_shrinker(void);
+
+static int __init mtk_heap_helpers_init(void)
+{
+	int ret = deferred_freelist_init();
+
+	if (ret)
+		return ret;
+
+	return dmabuf_page_pool_init_shrinker();
+}
+module_init(mtk_heap_helpers_init);
+#else
 module_init(deferred_freelist_init);
+#endif
 MODULE_LICENSE("GPL v2");
 

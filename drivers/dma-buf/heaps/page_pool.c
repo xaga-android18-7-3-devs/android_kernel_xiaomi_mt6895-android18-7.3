@@ -254,7 +254,7 @@ static unsigned long dmabuf_page_pool_shrink_scan(struct shrinker *shrinker,
 
 static struct shrinker *pool_shrinker;
 
-static int dmabuf_page_pool_init_shrinker(void)
+int dmabuf_page_pool_init_shrinker(void)
 {
 	pool_shrinker = shrinker_alloc(0, "dmabuf-page-pool");
 	if (!pool_shrinker)
@@ -268,5 +268,7 @@ static int dmabuf_page_pool_init_shrinker(void)
 
 	return 0;
 }
+#if !IS_ENABLED(CONFIG_DMABUF_HEAPS_MTK_MM)
 module_init(dmabuf_page_pool_init_shrinker);
+#endif
 MODULE_LICENSE("GPL v2");

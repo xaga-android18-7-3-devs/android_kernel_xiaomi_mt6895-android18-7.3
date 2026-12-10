@@ -21,7 +21,7 @@ ccflags-$(CONFIG_MTK_QOS_FRAMEWORK) += -DMTK_QOS_FRAMEWORK
 $(info *GPU BM QoS 2.0 QOS Framework defined)
 endif
 
-ifeq ($(CONFIG_MTK_QOS_MT6893),y)
+ifneq ($(CONFIG_MTK_QOS_MT6893),)
 ccflags-y += -DMTK_SCMI
 $(info *GPU BM QoS 2.0 SCMI defined)
 endif

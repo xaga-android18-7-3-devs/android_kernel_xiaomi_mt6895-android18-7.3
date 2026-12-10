@@ -5,6 +5,7 @@
 
 #include <linux/export.h>
 #include <linux/jiffies.h>
+#include <linux/module.h>
 #include <linux/regmap.h>
 #include <linux/mfd/syscon.h>
 #include <linux/soc/mediatek/infracfg.h>
@@ -73,6 +74,8 @@ int mtk_infracfg_clear_bus_protection(struct regmap *infracfg, u32 mask,
 
 	return ret;
 }
+EXPORT_SYMBOL_GPL(mtk_infracfg_set_bus_protection);
+EXPORT_SYMBOL_GPL(mtk_infracfg_clear_bus_protection);
 
 static int __init mtk_infracfg_init(void)
 {
@@ -90,4 +93,7 @@ static int __init mtk_infracfg_init(void)
 				MT8192_INFRA_CTRL_DISABLE_MFG2ACP);
 	return 0;
 }
-postcore_initcall(mtk_infracfg_init);
+module_init(mtk_infracfg_init);
+
+MODULE_DESCRIPTION("MediaTek INFRACFG bus protection");
+MODULE_LICENSE("GPL");

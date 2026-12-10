@@ -13,7 +13,7 @@ ifeq ($(CONFIG_MTK_QOS_FRAMEWORK),m)
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/qos
 endif
 
-ifeq ($(CONFIG_MTK_THERMAL),y)
+ifneq ($(CONFIG_MTK_THERMAL),)
 ccflags-y += -I$(srctree)/drivers/thermal/mediatek/
 endif
 

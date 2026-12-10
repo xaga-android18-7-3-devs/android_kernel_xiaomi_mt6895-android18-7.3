@@ -40,7 +40,7 @@ config MTK_DVFSRC
 	  and minimum DRAM frequency to fulfill those requests.
 
 config MTK_INFRACFG
-	bool "MediaTek INFRACFG Support"
+	tristate "MediaTek INFRACFG Support"
 	select REGMAP
 	help
 	  Say yes here to add support for the MediaTek INFRACFG controller. The
@@ -58,8 +58,8 @@ config MTK_PMIC_WRAP
 	  hardware to connect the PMIC.
 
 config MTK_REGULATOR_COUPLER
-	bool "MediaTek SoC Regulator Coupler" if COMPILE_TEST
-	default ARCH_MEDIATEK
+	tristate "MediaTek SoC Regulator Coupler"
+	default n
 	depends on REGULATOR
 
 config MTK_MMSYS

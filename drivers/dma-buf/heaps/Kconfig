@@ -33,7 +33,9 @@ config DMABUF_HEAPS_CMA
 
 config DMABUF_HEAPS_MTK_MM
 	tristate "DMA-BUF MTK_MM Heap"
-	depends on DMABUF_HEAPS && DMABUF_HEAPS_DEFERRED_FREE && DMABUF_HEAPS_PAGE_POOL
+	# The deferred-free and page-pool helpers are built into the vendor
+	# module (see the Makefile), because GKI keeps those core options off.
+	depends on DMABUF_HEAPS
 	help
 	  Choose this option to enable the mtk_mm dmabuf heap. The mtk_mm heap
 	  is backed by pages from the buddy allocator. If in doubt, say Y.
