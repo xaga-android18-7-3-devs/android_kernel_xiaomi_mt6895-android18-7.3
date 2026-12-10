@@ -17,7 +17,7 @@ else
 $(warning GPS_CHIP_ID != common)
 # Necessary Check
 MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
-ifeq ($(CONFIG_MTK_GPS_SUPPORT), y)
+ifneq ($(CONFIG_MTK_GPS_SUPPORT),)
 
 ifneq ($(KERNEL_OUT),)
     ccflags-y += -imacros $(KERNEL_OUT)/include/generated/autoconf.h

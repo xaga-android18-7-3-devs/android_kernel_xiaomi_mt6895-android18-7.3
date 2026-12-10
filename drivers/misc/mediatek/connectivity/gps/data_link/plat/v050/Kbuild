@@ -12,7 +12,7 @@
 ###############################################################################
 # Necessary Check
 $(warning build in gps_dl)
-ifeq ($(CONFIG_MTK_GPS_SUPPORT), y)
+ifneq ($(CONFIG_MTK_GPS_SUPPORT),)
 
 ifeq ($(AUTOCONF_H),)
     $(error AUTOCONF_H is not defined)
