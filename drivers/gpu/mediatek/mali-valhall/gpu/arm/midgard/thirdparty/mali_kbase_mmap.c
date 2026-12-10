@@ -205,9 +205,7 @@ static bool align_and_check(unsigned long *gap_end, unsigned long gap_start,
 static unsigned long kbase_unmapped_area_topdown(struct vm_unmapped_area_info
 		*info, bool is_shader_code, bool is_same_4gb_page)
 {
-	unsigned long high_limit, gap_start, gap_end;
-
-	MA_STATE(mas, &current->mm->mm_mt, 0, 0);
+	unsigned long high_limit, search_max, gap_start, gap_end;
 
 	/*
 	 * Adjust search limits by the desired length.
@@ -221,14 +219,32 @@ static unsigned long kbase_unmapped_area_topdown(struct vm_unmapped_area_info
 	if (info->low_limit > high_limit)
 		return -ENOMEM;
 
+	search_max = info->high_limit - 1;
+
 	while (true) {
-		if (mas_empty_area_rev(&mas, info->low_limit, info->high_limit - 1, info->length))
+		MA_STATE(mas, &current->mm->mm_mt, 0, 0);
+
+		if (mas_empty_area_rev(&mas, info->low_limit, search_max, info->length))
 			return -ENOMEM;
 		gap_end = mas.last + 1;
 		gap_start = mas.index;
 
 		if (align_and_check(&gap_end, gap_start, info, is_shader_code, is_same_4gb_page))
 			return gap_end;
+
+		/*
+		 * This gap cannot satisfy the alignment or the 4GB constraints
+		 * (align_and_check() has no way to make it fit), so look for a
+		 * lower gap.  Repeating the search with the same window would
+		 * simply return this same gap again and spin forever here with
+		 * mmap_lock held for writing, which wedges every other thread of
+		 * this mm (do_exit() takes mmap_read_lock) and every /proc
+		 * reader of it.  Shrinking the window guarantees progress.
+		 */
+		if (gap_start <= info->low_limit)
+			return -ENOMEM;
+
+		search_max = gap_start - 1;
 	}
 
 	return -ENOMEM;
