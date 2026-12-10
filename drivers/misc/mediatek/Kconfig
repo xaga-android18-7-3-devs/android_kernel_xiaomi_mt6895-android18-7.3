@@ -3,6 +3,8 @@
 config MTK_PLATFORM
 	string "MTK platform name"
 
+source "drivers/misc/mediatek/gki-compat/Kconfig"
+
 menu "Power, PMIC, Battery & Low Power"
 source "drivers/misc/mediatek/clkbuf/Kconfig"
 source "drivers/misc/mediatek/slbc/Kconfig"

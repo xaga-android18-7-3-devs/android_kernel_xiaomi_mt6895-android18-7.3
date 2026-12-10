@@ -85,13 +85,6 @@ EXPORT_SYMBOL(flush_dcache_page);
  */
 EXPORT_SYMBOL(caches_clean_inval_pou);
 
-/*
- * Exported for the MediaTek DRM panic path, which flushes a scanout buffer from
- * a module: the display engine reads DRAM without snooping the CPU cache.
- */
-extern void dcache_clean_poc(unsigned long start, unsigned long end);
-EXPORT_SYMBOL_GPL(dcache_clean_poc);
-
 #ifdef CONFIG_ARCH_HAS_PMEM_API
 void arch_wb_cache_pmem(void *addr, size_t size)
 {

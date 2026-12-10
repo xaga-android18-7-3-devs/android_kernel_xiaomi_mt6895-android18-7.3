@@ -4,6 +4,7 @@
 PRODUCT_NAME := $(subst ",,$(CONFIG_BUILD_PRODUCT_NAME))
 
 export MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
+obj-$(CONFIG_MTK_GKI_COMPAT) += gki-compat/
 obj-$(CONFIG_MTK_BLOCK_IO_TRACER) += blocktag/
 obj-$(CONFIG_MTK_SLBC) += slbc/
 obj-$(CONFIG_MTK_CM_MGR) += cm_mgr/

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0
+
+config MTK_GKI_COMPAT
+	tristate "MediaTek GKI compatibility shim"
+	default m
+	help
+	  Provides the small set of helpers that the vendor drivers still use
+	  but that a stock GKI kernel does not export: the compat ioctl
+	  argument marshaller, the display cache clean, the executable-file
+	  lookup and the kernfs parent lookup.  Building them as a module
+	  keeps the kernel image free of vendor-only exports, so the vendor
+	  modules can also be loaded on an unmodified GKI kernel.
