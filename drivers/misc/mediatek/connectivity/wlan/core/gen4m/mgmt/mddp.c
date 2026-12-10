@@ -120,7 +120,7 @@ struct mddp_txd_t {
 	uint8_t aucMacAddr[MAC_ADDR_LEN];
 	uint8_t local_mac[MAC_ADDR_LEN];
 	uint8_t txd_length;
-	uint8_t txd[0];
+	uint8_t txd[];
 } __packed;
 
 #if CFG_TRI_TX_RING

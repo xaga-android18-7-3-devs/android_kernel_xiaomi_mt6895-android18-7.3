@@ -326,6 +326,9 @@ static int emi_icc_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	/* nodes[] is __counted_by(num_nodes); fill the count before the array */
+	data->num_nodes = num_nodes;
+
 	for (i = 0; i < num_nodes; i++) {
 		node = icc_node_create(mnodes[i]->id);
 		if (IS_ERR(node)) {
@@ -343,7 +346,6 @@ static int emi_icc_probe(struct platform_device *pdev)
 
 		data->nodes[i] = node;
 	}
-	data->num_nodes = num_nodes;
 
 	platform_set_drvdata(pdev, provider);
 

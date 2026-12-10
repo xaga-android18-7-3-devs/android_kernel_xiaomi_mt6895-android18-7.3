@@ -154,7 +154,7 @@ struct GNU_PACKED TPUT_FACTOR_LIST_T {
 	/** Factor version */
 	uint32_t u4Ver;
 
-	uint8_t Cont[0];
+	uint8_t Cont[];
 };
 
 struct GNU_PACKED TPUT_SUB_FACTOR_T {
@@ -163,7 +163,7 @@ struct GNU_PACKED TPUT_SUB_FACTOR_T {
 	uint16_t u2Len;
 	uint8_t ucRes;
 
-	uint8_t Cont[0];
+	uint8_t Cont[];
 };
 
 struct GNU_PACKED TPUT_BKRS_FACTOR_T {
@@ -185,7 +185,7 @@ struct GNU_PACKED TPUT_BKRS_FACTOR_T {
 	uint32_t u4AddrStart, u4AddrEnd;
 	uint32_t u4RegNum;
 
-	uint8_t Cont[0];
+	uint8_t Cont[];
 };
 
 /*******************************************************************************

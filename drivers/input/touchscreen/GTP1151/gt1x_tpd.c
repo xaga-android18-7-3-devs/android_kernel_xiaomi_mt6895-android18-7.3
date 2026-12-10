@@ -322,7 +322,7 @@ static u8 gt1x_get_refresh_rate(void)
 		return ret;
 
 	GTP_INFO("Refresh rate is %d", buf[0]);
-	return buf[0];
+	return buf[];
 }
 
 /*=============================================================*/

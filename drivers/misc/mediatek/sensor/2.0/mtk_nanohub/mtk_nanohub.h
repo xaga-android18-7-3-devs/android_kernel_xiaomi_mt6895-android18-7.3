@@ -261,7 +261,7 @@ struct sensor_fifo {
 	uint32_t wp;
 	uint32_t fifo_size;
 	uint32_t reserve;
-	struct data_unit_t data[0];
+	struct data_unit_t data[];
 };
 
 struct SCP_SENSOR_HUB_REQ {
@@ -317,7 +317,7 @@ struct SCP_SENSOR_HUB_GET_DATA_RSP {
 	union {
 		int8_t int8_Data[0];
 		int16_t int16_Data[0];
-		int32_t int32_Data[0];
+		int32_t int32_Data[];
 	} data;
 };
 
@@ -370,7 +370,7 @@ struct SCP_SENSOR_HUB_CUST {
 
 struct SCP_SENSOR_HUB_SET_CUST {
 	enum CUST_ACTION action;
-	int32_t data[0];
+	int32_t data[];
 };
 
 struct SCP_SENSOR_HUB_SET_TRACE {
