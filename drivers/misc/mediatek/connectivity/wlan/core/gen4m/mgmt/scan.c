@@ -3150,12 +3150,14 @@ void scanLogEssResult(struct ADAPTER *prAdapter)
 	}
 	end = strbuf + slen;
 	for (u4Index = 0; u4Index < u4ResultNum; u4Index++) {
-		uint8_t len = prEssResult[u4Index].u2SSIDLen;
+		uint32_t u4Len = prEssResult[u4Index].u2SSIDLen;
 		char ssid[PARAM_MAX_LEN_SSID + 1] = {0};
 
-		if (len == 0)
+		if (u4Len > PARAM_MAX_LEN_SSID)
+			u4Len = PARAM_MAX_LEN_SSID;
+		if (u4Len == 0)
 			continue;
-		if (pos + len + 3 > end) { /* _ssid;nul */
+		if (pos + u4Len + 3 > end) { /* _ssid;nul */
 			pos = strbuf;
 			if (first) {
 				scanlog_dbg(LOG_SCAN_DONE_D2K, INFO,
@@ -3168,8 +3170,15 @@ void scanLogEssResult(struct ADAPTER *prAdapter)
 					"%s", strbuf);
 			}
 		}
-		kalStrnCpy(ssid, prEssResult[u4Index].aucSSID, sizeof(ssid));
-		ssid[sizeof(ssid) - 1] = '\0';
+		/*
+		 * aucSSID is a fixed size array and a maximum length SSID has no
+		 * terminating NUL, so it must not be treated as a C string:
+		 * strscpy() would strnlen() 33 bytes of a 32 byte object and the
+		 * FORTIFY check turns that into a panic on every scan done that
+		 * returns at least one BSS.  Copy the recorded length instead.
+		 */
+		kalMemCopy(ssid, prEssResult[u4Index].aucSSID, u4Len);
+		ssid[u4Len] = '\0';
 		pos += kalSnprintf(pos, end - pos, " %s;", ssid);
 	}
 	if (pos != strbuf) {
@@ -4626,11 +4635,14 @@ void scanReqLog(struct CMD_SCAN_REQ_V2 *prCmdScanReq)
 			pos += kalSnprintf(pos, end - pos, "%s",
 				i == 0 ? ",Ssid:" : ",Ext Ssid:");
 			for (j = 0; j < snum[i]; ++j) {
+				uint32_t u4Len = slist[i][j].u4SsidLen;
 				char ssid[PARAM_MAX_LEN_SSID + 1] = {0};
 
-				kalStrnCpy(ssid,
-					slist[i][j].aucSsid, sizeof(ssid));
-				ssid[sizeof(ssid) - 1] = '\0';
+				if (u4Len > PARAM_MAX_LEN_SSID)
+					u4Len = PARAM_MAX_LEN_SSID;
+				/* aucSsid is not a C string, see scanLogEssResult(). */
+				kalMemCopy(ssid, slist[i][j].aucSsid, u4Len);
+				ssid[u4Len] = '\0';
 				pos += kalSnprintf(pos, end - pos, " %s", ssid);
 			}
 		}
