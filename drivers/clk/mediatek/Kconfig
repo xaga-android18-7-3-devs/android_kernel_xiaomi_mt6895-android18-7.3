@@ -28,12 +28,13 @@ config MTK_CLK_DISABLE_UNUSED
 	  clocks until the display stack (mediatek-drm) has taken the panel
 	  over - the same ordering the 5.10 vendor_init ends up with.
 
-config COMMON_CLK_MEDIATEK_FHCTL
-	bool "clock driver for MediaTek FHCTL hardware control"
-	select COMMON_CLK_MEDIATEK
-	help
-	  This driver supports MediaTek frequency hopping and
-	  spread spectrum clocking features.
+# COMMON_CLK_MEDIATEK_FHCTL (the ACK fhctl core) is intentionally absent: this
+# tree builds the vendor clk-fhctl.c as fhctl.ko instead, so clk-fhctl.c is not
+# part of the framework objects.  Keeping its Kconfig symbol here made it a
+# visible bool that the MediaTek SoC clock drivers select while ARCH_MEDIATEK is
+# the only thing enabled, and once set it stayed y and forced the whole
+# framework into vmlinux even though COMMON_CLK_MEDIATEK is a hidden tristate
+# that follows its users (all modules here), i.e. m.
 
 config COMMON_CLK_MT2701
 	bool "Clock driver for MediaTek MT2701"
@@ -324,7 +325,6 @@ config COMMON_CLK_MT6795
 	tristate "Clock driver for MediaTek MT6795"
 	depends on ARCH_MEDIATEK || COMPILE_TEST
 	select COMMON_CLK_MEDIATEK
-	select COMMON_CLK_MEDIATEK_FHCTL
 	default ARCH_MEDIATEK
 	help
 	  This driver supports MediaTek MT6795 basic clocks and clocks
@@ -541,7 +541,6 @@ config COMMON_CLK_MT8173
 	tristate "Clock driver for MediaTek MT8173"
 	depends on ARM64 || COMPILE_TEST
 	select COMMON_CLK_MEDIATEK
-	select COMMON_CLK_MEDIATEK_FHCTL
 	default ARCH_MEDIATEK
 	help
 	  This driver supports MediaTek MT8173 basic clocks and clocks
@@ -674,7 +673,6 @@ config COMMON_CLK_MT8186
 	tristate "Clock driver for MediaTek MT8186"
 	depends on ARM64 || COMPILE_TEST
 	select COMMON_CLK_MEDIATEK
-	select COMMON_CLK_MEDIATEK_FHCTL
 	default ARCH_MEDIATEK
 	help
 	  This driver supports MediaTek MT8186 clocks.
@@ -760,7 +758,6 @@ config COMMON_CLK_MT8188
 	tristate "Clock driver for MediaTek MT8188"
 	depends on ARM64 || COMPILE_TEST
 	select COMMON_CLK_MEDIATEK
-	select COMMON_CLK_MEDIATEK_FHCTL
 	default ARCH_MEDIATEK
 	help
           This driver supports MediaTek MT8188 clocks.
@@ -846,7 +843,6 @@ config COMMON_CLK_MT8192
 	tristate "Clock driver for MediaTek MT8192"
 	depends on ARM64 || COMPILE_TEST
 	select COMMON_CLK_MEDIATEK
-	select COMMON_CLK_MEDIATEK_FHCTL
 	default ARM64 && ARCH_MEDIATEK
 	help
 	  This driver supports MediaTek MT8192 basic clocks.
@@ -939,7 +935,6 @@ config COMMON_CLK_MT8195
         bool "Clock driver for MediaTek MT8195"
         depends on ARM64 || COMPILE_TEST
         select COMMON_CLK_MEDIATEK
-	select COMMON_CLK_MEDIATEK_FHCTL
         default ARCH_MEDIATEK
         help
           This driver supports MediaTek MT8195 clocks.

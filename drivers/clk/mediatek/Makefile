@@ -1,14 +1,18 @@
 # SPDX-License-Identifier: GPL-2.0
-obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-mtk.o clk-pll.o clk-gate.o clk-apmixed.o clk-cpumux.o reset.o clk-mux.o clk-fmeter.o clkchk.o mtk-pd-chk.o clkdbg.o
+# Keep the framework in one module like the vendor 5.10 tree does: the per-SoC
+# clk-chk/clk-dbg/pd-chk modules and every MediaTek clock driver link against
+# its exports, and the vendor_boot ramdisk then only has to carry one extra
+# module instead of one per object.
+obj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-common.o
+clk-common-y := clk-mtk.o clk-pll.o clk-gate.o clk-apmixed.o clk-cpumux.o reset.o clk-mux.o clk-fmeter.o clkchk.o mtk-pd-chk.o clkdbg.o
 # clk-fhctl.c and clk-pllfh.c belong to the ACK's own fhctl core, which is not
 # used here: this tree carries the vendor 5.10 stack, where clk-fhctl.c is the
 # body of fhctl.ko (see the fhctl-* lines below).  Building it from both places
 # links a module body into vmlinux, and clk-pllfh.c does not even compile
 # against the vendor clk-fhctl.h.
 obj-$(CONFIG_MTK_CLK_DISABLE_UNUSED) += clk-disable-unused.o
-# The vendor clock/power-domain debug helpers are part of the same built-in
-# object as the rest of the framework (5.10 had them on this line), and the
-# per-SoC clk-chk/clk-dbg/pd-chk modules depend on their exports.
+# The vendor clock/power-domain debug helpers live in clk-common.ko as above,
+# and the per-SoC clk-chk/clk-dbg/pd-chk modules depend on their exports.
 
 obj-$(CONFIG_COMMON_CLK_MT6735) += clk-mt6735-apmixedsys.o clk-mt6735-infracfg.o clk-mt6735-pericfg.o clk-mt6735-topckgen.o
 obj-$(CONFIG_COMMON_CLK_MT6735_IMGSYS) += clk-mt6735-imgsys.o
