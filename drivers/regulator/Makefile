@@ -116,8 +116,12 @@ obj-$(CONFIG_REGULATOR_MT6357)	+= mt6357-regulator.o
 obj-$(CONFIG_REGULATOR_MT6358)	+= mt6358-regulator.o
 obj-$(CONFIG_REGULATOR_MT6359)	+= mt6359-regulator.o
 obj-$(CONFIG_REGULATOR_MT6360) += mt6360-regulator.o
+# mt6363-regulator.c is the upstream driver, which does not describe the
+# MT6895 PMIC; mt6363-mt6895.c is the vendor 5.10 port that does.  Keep the
+# upstream source in the tree, but build only the vendor driver, under the
+# 5.10 module name, so the module load lists stay identical to 5.10.
 obj-$(CONFIG_REGULATOR_MT6363) += mt6363-regulator.o
-obj-$(CONFIG_REGULATOR_MT6363) += mt6363-mt6895.o
+mt6363-regulator-y := mt6363-mt6895.o
 obj-$(CONFIG_REGULATOR_MT6370) += mt6370-regulator.o
 obj-$(CONFIG_REGULATOR_MT6359P) += mt6359p-regulator.o
 obj-$(CONFIG_REGULATOR_MT6362) += mt6362-regulator.o
