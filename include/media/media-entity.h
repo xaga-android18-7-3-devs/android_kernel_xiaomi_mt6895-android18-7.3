@@ -11,7 +11,6 @@
 #ifndef _MEDIA_ENTITY_H
 #define _MEDIA_ENTITY_H
 
-#include <linux/android_vendor.h>
 #include <linux/bitmap.h>
 #include <linux/bug.h>
 #include <linux/container_of.h>
@@ -190,7 +189,6 @@ struct media_link {
 	struct media_link *reverse;
 	unsigned long flags;
 	bool is_backlink;
-	ANDROID_VENDOR_DATA(1);
 };
 
 /**

@@ -517,6 +517,8 @@ struct mtk_cam_device {
 	unsigned int max_stream_num;
 	unsigned int streaming_ctx;
 	unsigned int streaming_pipe;
+	/* media request fd of the MEDIA_IOC_SETUP_LINK being processed */
+	u32 link_request_fd;
 	struct mtk_cam_ctx *ctxs;
 
 	/* request related */

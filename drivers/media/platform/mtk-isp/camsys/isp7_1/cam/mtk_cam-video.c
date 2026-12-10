@@ -9,6 +9,7 @@
 #include "mtk_cam.h"
 #include "mtk_cam-feature.h"
 #include "mtk_cam-video.h"
+#include "mtk_cam-v4l2-compat.h"
 #include "mtk_camera-v4l2-controls.h"
 #include "mtk_camera-videodev2.h"
 #include "mtk_cam-ufbc-def.h"
@@ -761,7 +762,7 @@ static const struct vb2_ops mtk_cam_vb2_ops = {
 };
 
 static const struct v4l2_file_operations mtk_cam_v4l2_fops = {
-	.unlocked_ioctl = video_ioctl2,
+	.unlocked_ioctl = mtk_cam_v4l2_ioctl,
 	.open = v4l2_fh_open,
 	.release = vb2_fop_release,
 	.poll = vb2_fop_poll,

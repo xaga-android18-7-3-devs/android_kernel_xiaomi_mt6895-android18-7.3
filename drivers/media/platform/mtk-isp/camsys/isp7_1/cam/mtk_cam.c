@@ -28,7 +28,6 @@
 #include <media/v4l2-subdev.h>
 #include <media/media-entity.h>
 
-#include <trace/hooks/v4l2core.h>
 #include <uapi/linux/sched/types.h>
 
 
@@ -37,6 +36,7 @@
 #include "mtk_cam-feature.h"
 #include "mtk_cam_pm.h"
 #include "mtk_cam-dvfs_qos.h"
+#include "mtk_cam-v4l2-compat.h"
 #include "mtk_cam-pool.h"
 #include "mtk_cam-regs.h"
 #include "mtk_cam-sv-regs.h"
@@ -3838,7 +3838,7 @@ static int mtk_cam_link_notify(struct media_link *link, u32 flags,
 	struct v4l2_subdev *subdev;
 	struct mtk_cam_ctx *ctx;
 	struct mtk_cam_device *cam;
-	int request_fd = link->android_vendor_data1;
+	int request_fd;
 	struct media_request *req;
 	struct mtk_cam_request *cam_req;
 	struct mtk_cam_request_stream_data *stream_data;
@@ -3849,6 +3849,7 @@ static int mtk_cam_link_notify(struct media_link *link, u32 flags,
 
 	subdev = media_entity_to_v4l2_subdev(sink);
 	cam = container_of(subdev->v4l2_dev->mdev, struct mtk_cam_device, media_dev);
+	request_fd = READ_ONCE(cam->link_request_fd);
 
 	ctx = mtk_cam_find_ctx(cam, sink);
 	if (!ctx || !ctx->streaming || !(flags & MEDIA_LNK_FL_ENABLED))
@@ -7331,6 +7332,7 @@ static int mtk_cam_master_bind(struct device *dev)
 			ret);
 		goto fail_v4l2_device_unreg;
 	}
+	mtk_cam_v4l2_wrap_media(cam_dev);
 
 	ret = component_bind_all(dev, cam_dev);
 	if (ret) {
@@ -7381,6 +7383,7 @@ static int mtk_cam_master_bind(struct device *dev)
 		dev_dbg(dev, "Failed to register subdev nodes\n");
 		goto fail_unreg_mraw_entities;
 	}
+	mtk_cam_v4l2_wrap_subdevs(&cam_dev->v4l2_dev);
 
 	mtk_cam_dvfs_init(cam_dev);
 
@@ -8420,336 +8423,14 @@ static struct platform_driver mtk_cam_driver = {
 	}
 };
 
-static void clear_reserved_fmt_fields_hook(void *data, struct v4l2_format *p,
-				   int *ret)
-{
-	*ret = 1;
-}
-
-static void fill_ext_fmtdesc_hook(void *data, struct v4l2_fmtdesc *p, const char **descr)
-{
-	switch (p->pixelformat) {
-	case V4L2_PIX_FMT_YUYV10:
-		*descr = "YUYV 4:2:2 10 bits";
-		break;
-	case V4L2_PIX_FMT_YVYU10:
-		*descr = "YVYU 4:2:2 10 bits";
-		break;
-	case V4L2_PIX_FMT_UYVY10:
-		*descr = "UYVY 4:2:2 10 bits";
-		break;
-	case V4L2_PIX_FMT_VYUY10:
-		*descr = "VYUY 4:2:2 10 bits";
-		break;
-	case V4L2_PIX_FMT_NV12_10:
-		*descr = "Y/CbCr 4:2:0 10 bits";
-		break;
-	case V4L2_PIX_FMT_NV21_10:
-		*descr = "Y/CrCb 4:2:0 10 bits";
-		break;
-	case V4L2_PIX_FMT_NV16_10:
-		*descr = "Y/CbCr 4:2:2 10 bits";
-		break;
-	case V4L2_PIX_FMT_NV61_10:
-		*descr = "Y/CrCb 4:2:2 10 bits";
-		break;
-	case V4L2_PIX_FMT_NV12_12:
-		*descr = "Y/CbCr 4:2:0 12 bits";
-		break;
-	case V4L2_PIX_FMT_NV21_12:
-		*descr = "Y/CrCb 4:2:0 12 bits";
-		break;
-	case V4L2_PIX_FMT_NV16_12:
-		*descr = "Y/CbCr 4:2:2 12 bits";
-		break;
-	case V4L2_PIX_FMT_NV61_12:
-		*descr = "Y/CrCb 4:2:2 12 bits";
-		break;
-	case V4L2_PIX_FMT_MTISP_SBGGR10:
-		*descr = "10-bit Bayer BGGR MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGBRG10:
-		*descr = "10-bit Bayer GBRG MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRBG10:
-		*descr = "10-bit Bayer GRBG MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SRGGB10:
-		*descr = "10-bit Bayer RGGB MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SBGGR12:
-		*descr = "12-bit Bayer BGGR MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGBRG12:
-		*descr = "12-bit Bayer GBRG MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRBG12:
-		*descr = "12-bit Bayer GRBG MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SRGGB12:
-		*descr = "12-bit Bayer RGGB MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SBGGR14:
-		*descr = "14-bit Bayer BGGR MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGBRG14:
-		*descr = "14-bit Bayer GBRG MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRBG14:
-		*descr = "14-bit Bayer GRBG MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SRGGB14:
-		*descr = "14-bit Bayer RGGB MTISP Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SBGGR8F:
-		*descr = "8-bit Enhanced BGGR Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGBRG8F:
-		*descr = "8-bit Enhanced GBRG Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRBG8F:
-		*descr = "8-bit Enhanced GRBG Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SRGGB8F:
-		*descr = "8-bit Enhanced RGGB Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SBGGR10F:
-		*descr = "10-bit Enhanced BGGR Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGBRG10F:
-		*descr = "10-bit Enhanced GBRG Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRBG10F:
-		*descr = "10-bit Enhanced GRBG Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SRGGB10F:
-		*descr = "10-bit Enhanced RGGB Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SBGGR12F:
-		*descr = "12-bit Enhanced BGGR Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGBRG12F:
-		*descr = "12-bit Enhanced GBRG Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRBG12F:
-		*descr = "12-bit Enhanced GRBG Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SRGGB12F:
-		*descr = "12-bit Enhanced RGGB Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SBGGR14F:
-		*descr = "14-bit Enhanced BGGR Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGBRG14F:
-		*descr = "14-bit Enhanced GBRG Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRBG14F:
-		*descr = "14-bit Enhanced GRBG Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SRGGB14F:
-		*descr = "14-bit Enhanced RGGB Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV12_10P:
-		*descr = "Y/CbCr 4:2:0 10 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV21_10P:
-		*descr = "Y/CrCb 4:2:0 10 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV16_10P:
-		*descr = "Y/CbCr 4:2:2 10 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV61_10P:
-		*descr = "Y/CrCb 4:2:2 10 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_YUYV10P:
-		*descr = "YUYV 4:2:2 10 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_YVYU10P:
-		*descr = "YVYU 4:2:2 10 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_UYVY10P:
-		*descr = "UYVY 4:2:2 10 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_VYUY10P:
-		*descr = "VYUY 4:2:2 10 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV12_12P:
-		*descr = "Y/CbCr 4:2:0 12 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV21_12P:
-		*descr = "Y/CrCb 4:2:0 12 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV16_12P:
-		*descr = "Y/CbCr 4:2:2 12 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV61_12P:
-		*descr = "Y/CrCb 4:2:2 12 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_YUYV12P:
-		*descr = "YUYV 4:2:2 12 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_YVYU12P:
-		*descr = "YVYU 4:2:2 12 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_UYVY12P:
-		*descr = "UYVY 4:2:2 12 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_VYUY12P:
-		*descr = "VYUY 4:2:2 12 bits packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV12_UFBC:
-		*descr = "YCbCr 420 8 bits compress";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV21_UFBC:
-		*descr = "YCrCb 420 8 bits compress";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV12_10_UFBC:
-		*descr = "YCbCr 420 10 bits compress";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV21_10_UFBC:
-		*descr = "YCrCb 420 10 bits compress";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV12_12_UFBC:
-		*descr = "YCbCr 420 12 bits compress";
-		break;
-	case V4L2_PIX_FMT_MTISP_NV21_12_UFBC:
-		*descr = "YCrCb 420 12 bits compress";
-		break;
-	case V4L2_PIX_FMT_MTISP_BAYER8_UFBC:
-		*descr = "RAW 8 bits compress";
-		break;
-	case V4L2_PIX_FMT_MTISP_BAYER10_UFBC:
-		*descr = "RAW 10 bits compress";
-		break;
-	case V4L2_PIX_FMT_MTISP_BAYER12_UFBC:
-		*descr = "RAW 12 bits compress";
-		break;
-	case V4L2_PIX_FMT_MTISP_BAYER14_UFBC:
-		*descr = "RAW 14 bits compress";
-		break;
-	case V4L2_META_FMT_MTISP_3A:
-		*descr = "AE/AWB Histogram";
-		break;
-	case V4L2_META_FMT_MTISP_AF:
-		*descr = "AF Histogram";
-		break;
-	case V4L2_META_FMT_MTISP_LCS:
-		*descr = "Local Contrast Enhancement Stat";
-		break;
-	case V4L2_META_FMT_MTISP_LMV:
-		*descr = "Local Motion Vector Histogram";
-		break;
-	case V4L2_META_FMT_MTISP_PARAMS:
-		*descr = "MTK ISP Tuning Metadata";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRB8F:
-		*descr = "8-bit 3 plane GRB Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRB10F:
-		*descr = "10-bit 3 plane GRB Packed";
-		break;
-	case V4L2_PIX_FMT_MTISP_SGRB12F:
-		*descr = "12-bit 3 plane GRB Packed";
-		break;
-	default:
-		break;
-	}
-}
-
-static void clear_mask_adjust_hook(void *data, unsigned int ctrl, int *n)
-{
-	if (ctrl == VIDIOC_S_SELECTION)
-		*n = offsetof(struct v4l2_selection, reserved[1]);
-}
-
-static void v4l2subdev_set_fmt_hook(void *data,
-	struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
-	struct v4l2_subdev_format *format, int *ret)
-{
-	int retval = 0;
-	struct media_entity entity = sd->entity;
-
-	pr_debug("%s entity_name:%s req_fd:%d\n", __func__, entity.name,
-		format->reserved[0]);
-
-	retval = v4l2_subdev_call(sd, pad, set_fmt, state, format);
-	*ret = (retval < 0) ? retval : 1;
-	pr_debug("%s *ret:%d\n", __func__, *ret);
-}
-
-static void v4l2subdev_set_selection_hook(void *data,
-	struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
-	struct v4l2_subdev_selection *sel, int *ret)
-{
-	int retval = 0;
-
-	retval = v4l2_subdev_call(sd, pad, set_selection, state, sel);
-	*ret = (retval < 0) ? retval : 1;
-}
-
-static void v4l2subdev_set_frame_interval_hook(void *data,
-	struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
-	struct v4l2_subdev_frame_interval *fi, int *ret)
-{
-	int retval = 0;
-
-	retval = v4l2_subdev_call(sd, pad, set_frame_interval, state, fi);
-	*ret = (retval < 0) ? retval : 1;
-}
-
-static void mtk_cam_trace_init(void)
-{
-	int ret = 0;
-
-	ret = register_trace_android_vh_clear_reserved_fmt_fields(
-			clear_reserved_fmt_fields_hook, NULL);
-	if (ret)
-		pr_info("register android_vh_clear_reserved_fmt_fields failed!\n");
-	ret = register_trace_android_vh_fill_ext_fmtdesc(
-			fill_ext_fmtdesc_hook, NULL);
-	if (ret)
-		pr_info("register android_vh_v4l_fill_fmtdesc failed!\n");
-	ret = register_trace_android_vh_clear_mask_adjust(
-			clear_mask_adjust_hook, NULL);
-	if (ret)
-		pr_info("register android_vh_clear_mask_adjust failed!\n");
-	ret = register_trace_android_rvh_v4l2subdev_set_fmt(
-			v4l2subdev_set_fmt_hook, NULL);
-	if (ret)
-		pr_info("register android_rvh_v4l2subdev_set_fmt failed!\n");
-	ret = register_trace_android_rvh_v4l2subdev_set_selection(
-			v4l2subdev_set_selection_hook, NULL);
-	if (ret)
-		pr_info("register android_rvh_v4l2subdev_set_selection failed!\n");
-	ret = register_trace_android_rvh_v4l2subdev_set_frame_interval(
-			v4l2subdev_set_frame_interval_hook, NULL);
-	if (ret)
-		pr_info("register android_rvh_v4l2subdev_set_frame_interval failed!\n");
-}
-
-static void mtk_cam_trace_exit(void)
-{
-	unregister_trace_android_vh_clear_reserved_fmt_fields(
-			clear_reserved_fmt_fields_hook, NULL);
-	unregister_trace_android_vh_fill_ext_fmtdesc(
-			fill_ext_fmtdesc_hook, NULL);
-	unregister_trace_android_vh_clear_mask_adjust(
-			clear_mask_adjust_hook, NULL);
-}
-
 static int __init mtk_cam_init(void)
 {
-	int ret;
-
-	mtk_cam_trace_init();
-	ret = platform_driver_register(&mtk_cam_driver);
-	return ret;
+	return platform_driver_register(&mtk_cam_driver);
 }
 
 static void __exit mtk_cam_exit(void)
 {
 	platform_driver_unregister(&mtk_cam_driver);
-	mtk_cam_trace_exit();
 }
 
 module_init(mtk_cam_init);

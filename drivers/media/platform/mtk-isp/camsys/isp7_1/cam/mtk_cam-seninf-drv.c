@@ -30,6 +30,7 @@
 #include "mtk_cam.h"
 #include "mtk_cam-seninf-def.h"
 #include "mtk_cam-seninf.h"
+#include "mtk_cam-v4l2-compat.h"
 #include "mtk_cam-seninf-hw.h"
 #include "mtk_cam-seninf-route.h"
 #include "imgsensor-user.h"
@@ -1441,6 +1442,7 @@ static int seninf_notifier_bound(struct v4l2_async_notifier *notifier,
 		dev_info(ctx->dev, "failed to create subdev nodes\n");
 		return ret;
 	}
+	mtk_cam_v4l2_wrap_subdevs(ctx->subdev.v4l2_dev);
 
 	return 0;
 }
