@@ -9655,7 +9655,13 @@ wlanoidSetNetworkAddress(IN struct ADAPTER *prAdapter,
 	/* 4 <2> Calculate command buffer size */
 	/* construct payload of command packet */
 	if (u4IPv4AddrCount == 0)
-		u4CmdSize = sizeof(struct CMD_SET_NETWORK_ADDRESS_LIST);
+		/* keep the firmware's command size (header + one entry now that
+		 * the trailing array is a flexible array member)
+		 */
+		u4CmdSize =
+			OFFSET_OF(struct CMD_SET_NETWORK_ADDRESS_LIST,
+				  arNetAddress) +
+			sizeof(struct CMD_IPV4_NETWORK_ADDRESS);
 	else
 		u4CmdSize =
 			OFFSET_OF(struct CMD_SET_NETWORK_ADDRESS_LIST,
@@ -9812,7 +9818,10 @@ wlanoidSetIPv6NetworkAddress(IN struct ADAPTER *prAdapter,
 	/* 4 <2> Calculate command buffer size */
 	/* construct payload of command packet */
 	if (u4IPv6AddrCount == 0)
-		u4CmdSize = sizeof(struct CMD_IPV6_NETWORK_ADDRESS_LIST);
+		u4CmdSize =
+			OFFSET_OF(struct CMD_IPV6_NETWORK_ADDRESS_LIST,
+				  arNetAddress) +
+			sizeof(struct CMD_IPV6_NETWORK_ADDRESS);
 	else
 		u4CmdSize =
 			OFFSET_OF(struct CMD_IPV6_NETWORK_ADDRESS_LIST,

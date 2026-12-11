@@ -817,7 +817,10 @@ wlanoidSetP2pSetNetworkAddress(IN struct ADAPTER *prAdapter,
 	    sizeof(struct CMD_IPV4_NETWORK_ADDRESS) * u4IpAddressCount;
 
 	if (u4IpAddressCount == 0)
-		u4CmdSize = sizeof(struct CMD_SET_NETWORK_ADDRESS_LIST);
+		u4CmdSize =
+			OFFSET_OF(struct CMD_SET_NETWORK_ADDRESS_LIST,
+				  arNetAddress) +
+			sizeof(struct CMD_IPV4_NETWORK_ADDRESS);
 
 	prCmdNWAddrList = (struct CMD_SET_NETWORK_ADDRESS_LIST *)
 		kalMemAlloc(u4CmdSize, VIR_MEM_TYPE);
