@@ -705,3 +705,58 @@ module_exit(mtk_gpu_hal_exit);
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("MediaTek GPU HAL");
 MODULE_AUTHOR("MediaTek Inc.");
+
+/* ------------------------------------------------------------------------ */
+void (*mtk_dvfs_workload_mode_fp)(int i32WorkloadMode) = NULL;
+EXPORT_SYMBOL(mtk_dvfs_workload_mode_fp);
+
+bool mtk_dvfs_workload_mode(int i32WorkloadMode)
+{
+	if (mtk_dvfs_workload_mode_fp != NULL) {
+		mtk_dvfs_workload_mode_fp(i32WorkloadMode);
+		return true;
+	}
+	return false;
+}
+EXPORT_SYMBOL(mtk_dvfs_workload_mode);
+
+int (*mtk_get_dvfs_workload_mode_fp)(void) = NULL;
+EXPORT_SYMBOL(mtk_get_dvfs_workload_mode_fp);
+
+bool mtk_get_dvfs_workload_mode(unsigned int *pui32WorkloadMode)
+{
+	if ((mtk_get_dvfs_workload_mode_fp != NULL) && (pui32WorkloadMode != NULL)) {
+		*pui32WorkloadMode = mtk_get_dvfs_workload_mode_fp();
+		return true;
+	}
+	return false;
+}
+EXPORT_SYMBOL(mtk_get_dvfs_workload_mode);
+
+/* ----------------------------get system timer--------------------------------- */
+u64 (*mtk_get_system_timer_fp)(void) = NULL;
+EXPORT_SYMBOL(mtk_get_system_timer_fp);
+
+bool mtk_get_system_timer(u64 *psys_timer)
+{
+	if (mtk_get_system_timer_fp != NULL) {
+		if (psys_timer) {
+			*psys_timer = mtk_get_system_timer_fp();
+			return true;
+		}
+	}
+	return false;
+}
+EXPORT_SYMBOL(mtk_get_system_timer);
+
+/* -----------------------------adaptive power notify--------------------------------- */
+bool (*mtk_adaptive_power_notify_fp)(void) = NULL;
+EXPORT_SYMBOL(mtk_adaptive_power_notify_fp);
+
+bool mtk_adaptive_power_notify(void)
+{
+	if (mtk_adaptive_power_notify_fp != NULL)
+		return mtk_adaptive_power_notify_fp();
+	return false;
+}
+EXPORT_SYMBOL(mtk_adaptive_power_notify);

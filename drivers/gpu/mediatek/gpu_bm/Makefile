@@ -13,8 +13,9 @@
 
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/sspm/v2/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/qos/
-ccflags-y += -I$(srctree)/drivers/gpu/mediatek/gpufreq/
 ccflags-y += -I$(srctree)/drivers/gpu/mediatek/
+ccflags-y += -I$(srctree)/drivers/gpu/mediatek/mt-plat/
+ccflags-y += -I$(srctree)/drivers/gpu/mediatek/gpufreq/
 
 ifeq ($(CONFIG_MTK_GPU_SUPPORT),y)
 ccflags-$(CONFIG_MTK_QOS_FRAMEWORK) += -DMTK_QOS_FRAMEWORK

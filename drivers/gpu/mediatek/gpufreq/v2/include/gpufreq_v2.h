@@ -73,6 +73,9 @@ enum gpufreq_dvfs_state {
 	DVFS_DEBUG_KEEP = 1 << 2,   // 0000 0100
 	DVFS_AVS_KEEP = 1 << 3,     // 0000 1000
 	DVFS_AGING_KEEP = 1 << 4,   // 0001 0000
+	/* bits the r54 GED/KBASE look for (6.12 numbering) */
+	DVFS_FIX_OPP = 1 << 5,      // 0010 0000
+	DVFS_FIX_FREQ_VOLT = 1 << 6,// 0100 0000
 };
 
 enum gpufreq_target {
@@ -85,7 +88,12 @@ enum gpufreq_target {
 enum gpufreq_power_state {
 	POWER_OFF = 0,
 	POWER_ON,
+	/* 6.12 naming used by the r54 kbase / GED */
+	GPU_PWR_OFF = POWER_OFF,
+	GPU_PWR_ON = POWER_ON,
 };
+
+#define GPUFREQ_DUMP_INFRA_SIZE         (8192)
 
 enum gpuppm_reserved_idx {
 	GPUPPM_DEFAULT_IDX = -1,
@@ -105,7 +113,8 @@ enum gpuppm_limiter {
 	LIMIT_PBM,
 	LIMIT_APIBOOST,
 	LIMIT_FPSGO,
-	LIMIT_NUM,
+	LIMIT_POWERHAL = 12,
+	LIMIT_NUM = 13,
 };
 
 enum gpuppm_limit_type {
@@ -293,5 +302,68 @@ int gpufreq_set_aging_mode(unsigned int mode);
 int gpufreq_set_gpm_mode(unsigned int mode);
 int gpufreq_set_test_mode(unsigned int mode);
 struct gpufreq_asensor_info gpufreq_get_asensor_info(void);
+
+/* 6.12 API compatibility (see gpufreq_compat.c) */
+enum gpufreq_config_target {
+	CONFIG_TARGET_INVALID        = -1,
+	CONFIG_TEST_MODE             = 0,
+	CONFIG_STRESS_TEST           = 1,
+	CONFIG_MARGIN                = 2,
+	CONFIG_GPM1                  = 3,
+	CONFIG_GPM3                  = 4,
+	CONFIG_DFD                   = 5,
+	CONFIG_IMAX_GPU              = 6,
+	CONFIG_IMAX_STACK            = 7,
+	CONFIG_IMAX_SRAM             = 8,
+	CONFIG_PMAX_STACK            = 9,
+	CONFIG_DYN_GPU               = 10,
+	CONFIG_DYN_STACK             = 11,
+	CONFIG_DYN_SRAM_GPU          = 12,
+	CONFIG_DYN_SRAM_STACK        = 13,
+	CONFIG_IPS                   = 14,
+	CONFIG_FAKE_MTCMOS_CTRL      = 15,
+	CONFIG_MCUETM_CLK            = 16,
+	CONFIG_PTP3                  = 17,
+	CONFIG_MFG2_BEFORE_OFF       = 18,
+	CONFIG_DEVAPC_HANDLE         = 19,
+	CONFIG_GPU_PROFILING         = 20,
+	CONFIG_DCS                   = 21,
+	CONFIG_PDCA                  = 22,
+	CONFIG_AXI_MON               = 32,
+};
+
+enum gpufreq_config_value {
+	CONFIG_VAL_INVALID      = -2,
+	CONFIG_VAL_IGNORE       = -1,
+	FEAT_DISABLE            = 0,
+	FEAT_ENABLE             = 1,
+	DFD_FORCE_DUMP          = 2,
+	PTP3_SAFE_MARGIN        = 12,
+	DATA_UPDATE             = 13,
+	DATA_LEVEL_0            = 14,
+	DATA_LEVEL_1            = 15,
+	DATA_LEVEL_2            = 16,
+	DATA_LEVEL_3            = 17,
+	DATA_LEVEL_RECOVERY     = 18,
+};
+
+extern unsigned long (*ged_get_last_commit_idx_fp)(void);
+extern unsigned long (*ged_get_last_commit_top_idx_fp)(void);
+extern unsigned long (*ged_get_last_commit_stack_idx_fp)(void);
+extern void (*ged_notify_gpu_fix_opp_fp)(int gpu_opp, int stack_opp);
+extern void (*ged_notify_gpu_fix_freq_volt_fp)(unsigned int fgpu, unsigned int vgpu,
+					       unsigned int fstack, unsigned int vstack);
+
+unsigned int gpufreq_wrapper_ready(void);
+unsigned int gpufreq_get_cur_out_freq(enum gpufreq_target target);
+unsigned int gpufreq_get_cur_avg_freq(enum gpufreq_target target);
+int gpufreq_get_cur_temperature(void);
+int gpufreq_dual_commit(int gpu_oppidx, int stack_oppidx);
+int gpufreq_active_sleep_control(enum gpufreq_power_state power);
+void gpufreq_pdca_config(enum gpufreq_power_state power);
+void gpufreq_fake_mtcmos_control(enum gpufreq_power_state power);
+void gpufreq_dump_infra_status_logbuffer(char *log_buf, int *log_len, int log_size);
+int gpufreq_set_mfgsys_config(enum gpufreq_config_target target,
+			      enum gpufreq_config_value val);
 
 #endif /* __GPUFREQ_V2_H__ */

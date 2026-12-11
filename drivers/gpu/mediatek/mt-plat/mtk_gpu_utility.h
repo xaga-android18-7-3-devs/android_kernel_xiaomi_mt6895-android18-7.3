@@ -17,6 +17,8 @@ MTK_GPU_DVFS_TYPE_ITEM(TIMERBASED) \
 MTK_GPU_DVFS_TYPE_ITEM(FASTDVFS) \
 MTK_GPU_DVFS_TYPE_ITEM(TOUCHBOOST) \
 MTK_GPU_DVFS_TYPE_ITEM(THERMAL) \
+MTK_GPU_DVFS_TYPE_ITEM(SKIPFALLBACK) \
+MTK_GPU_DVFS_TYPE_ITEM(IDLE) \
 MTK_GPU_DVFS_TYPE_ITEM(CUSTOMIZATION)}
 
 enum MTK_GPU_DVFS_TYPE
@@ -33,6 +35,15 @@ enum GPU_TUNER_FEATURE {
 	MTK_GPU_TUNER_TRILINEAR_DISABLE = GT_MAKE_BIT(1, 1),
 };
 
+
+extern void (*mtk_dvfs_workload_mode_fp)(int i32WorkloadMode);
+extern int (*mtk_get_dvfs_workload_mode_fp)(void);
+bool mtk_dvfs_workload_mode(int i32WorkloadMode);
+extern u64 (*mtk_get_system_timer_fp)(void);
+bool mtk_get_system_timer(u64 *psys_timer);
+extern bool (*mtk_adaptive_power_notify_fp)(void);
+bool mtk_adaptive_power_notify(void);
+bool mtk_get_dvfs_workload_mode(unsigned int *pui32WorkloadMode);
 
 #ifdef __cplusplus
 extern "C"

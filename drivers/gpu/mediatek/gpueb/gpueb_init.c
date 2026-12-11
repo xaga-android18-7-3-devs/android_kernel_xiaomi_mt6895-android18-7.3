@@ -4,7 +4,7 @@
  */
 
 /**
- * @file    mtk_common_init.c
+ * @file    gpueb.c
  * @brief   GPUEB driver init and probe
  */
 
@@ -18,7 +18,7 @@
 #include <linux/delay.h>
 #include <linux/miscdevice.h>
 #include <linux/platform_device.h>
-#include <linux/pm_runtime.h>
+#include <linux/pm.h>
 #include <linux/proc_fs.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -29,6 +29,7 @@
 #include <linux/uaccess.h>
 #include <mboot_params.h>
 
+#include "gpueb_common.h"
 #include "gpueb_helper.h"
 #include "gpueb_ipi.h"
 #include "gpueb_logger.h"
@@ -37,11 +38,8 @@
 #include "gpueb_hwvoter_dbg.h"
 #include "gpueb_debug.h"
 #include "gpueb_timesync.h"
-
-#if IS_ENABLED(CONFIG_MTK_SSC_MODULE)
-#include <linux/notifier.h>
-#include <ssc.h>  /* SRAMRC header */
-#endif
+#include "gpueb_common.h"
+#include "ghpm_wrapper.h"
 
 /*
  * ===============================================
@@ -49,7 +47,7 @@
  * ===============================================
  */
 
-static int __mt_gpueb_pdrv_probe(struct platform_device *pdev);
+static int __gpueb_pdrv_probe(struct platform_device *pdev);
 
 /*
  * ===============================================
@@ -57,9 +55,10 @@ static int __mt_gpueb_pdrv_probe(struct platform_device *pdev);
  * ===============================================
  */
 
-static bool g_probe_done;
-static struct platform_device *g_pdev;
 static struct workqueue_struct *gpueb_logger_workqueue;
+static void __iomem *g_gpueb_gpr_base;
+static void __iomem *g_gpueb_cfgreg_base;
+static void __iomem *g_mfg0_pwr_con;
 
 #if IS_ENABLED(CONFIG_PM)
 static int gpueb_suspend(struct device *dev)
@@ -86,7 +85,7 @@ static const struct of_device_id g_gpueb_of_match[] = {
 };
 
 static struct platform_driver g_gpueb_pdrv = {
-	.probe = __mt_gpueb_pdrv_probe,
+	.probe = __gpueb_pdrv_probe,
 	.remove = NULL,
 	.driver = {
 		.name = "gpueb",
@@ -111,31 +110,13 @@ static struct miscdevice gpueb_device = {
 	.fops = &gpueb_log_file_ops
 };
 
-#if IS_ENABLED(CONFIG_MTK_SSC_MODULE)
-static int gpueb_sramrc_timeout_dbg_event(struct notifier_block *notifier, unsigned long event,
-				void *data)
-{
-	if (event == SSC_TIMEOUT) {
-		gpueb_pr_info("@%s: SRAMRC timeout\n", __func__);
-		gpueb_dump_status();
-	}
-
-	return NOTIFY_OK;
-}
-
-static struct notifier_block gpueb_dbg_notifier = {
-	.notifier_call = gpueb_sramrc_timeout_dbg_event,
-	.priority = 0,
-};
-#endif
-
 static int gpueb_create_files(void)
 {
 	int ret = 0;
 
 	ret = misc_register(&gpueb_device);
 	if (unlikely(ret != 0)) {
-		gpueb_pr_info("@%s: misc register failed\n", __func__);
+		gpueb_log_i(GPUEB_TAG, "misc register failed");
 		return ret;
 	}
 
@@ -146,42 +127,114 @@ static int gpueb_create_files(void)
 
 	return 0;
 }
+
+void __iomem *gpueb_get_gpr_base(void)
+{
+	return g_gpueb_gpr_base;
+}
+EXPORT_SYMBOL(gpueb_get_gpr_base);
+
+void __iomem *gpueb_get_gpr_addr(enum gpueb_sram_gpr_id gpr_id)
+{
+	return g_gpueb_gpr_base + gpr_id * SRAM_GPR_SIZE_4B;
+}
+EXPORT_SYMBOL(gpueb_get_gpr_addr);
+
+void __iomem *gpueb_get_cfgreg_base(void)
+{
+	return g_gpueb_cfgreg_base;
+}
+EXPORT_SYMBOL(gpueb_get_cfgreg_base);
+
+int get_mfg0_pwr_con(void)
+{
+	if (!g_mfg0_pwr_con)
+		return 0;
+
+	return readl(g_mfg0_pwr_con);
+}
+EXPORT_SYMBOL(get_mfg0_pwr_con);
+
+int mfg0_pwr_sta(void)
+{
+	if (!g_mfg0_pwr_con)
+		return MFG0_PWR_OFF;
+
+	return ((readl(g_mfg0_pwr_con) & MFG0_PWR_ACK_BITS) == MFG0_PWR_ACK_BITS)?
+		MFG0_PWR_ON : MFG0_PWR_OFF;
+}
+EXPORT_SYMBOL(mfg0_pwr_sta);
+
+int is_gpueb_wfi(void)
+{
+	if (!g_gpueb_cfgreg_base)
+		return 0;
+
+	return ((readl(GPUEB_CFGREG_MDSP_CFG) & GPUEB_ON_WFI_BITS) == GPUEB_ON_WFI_BITS)? 1: 0;
+}
+EXPORT_SYMBOL(is_gpueb_wfi);
+
 /*
  * GPUEB driver probe
  */
-static int __mt_gpueb_pdrv_probe(struct platform_device *pdev)
+static int __gpueb_pdrv_probe(struct platform_device *pdev)
 {
 	int ret = 0;
 	unsigned int gpueb_support = 0;
 	unsigned int gpueb_logger_support = 0;
 	struct device_node *node;
+	struct resource *res = NULL;
 
-	gpueb_pr_info("@%s: GPUEB driver probe start\n", __func__);
+	gpueb_log_i(GPUEB_TAG, "GPUEB driver probe start");
 
 	node = of_find_matching_node(NULL, g_gpueb_of_match);
 	if (!node)
-		gpueb_pr_info("@%s: find GPUEB node failed\n", __func__);
+		gpueb_log_i(GPUEB_TAG, "find GPUEB node failed");
 
 	of_property_read_u32(pdev->dev.of_node, "gpueb-support",
 			&gpueb_support);
 	if (gpueb_support == 0) {
-		gpueb_pr_info("Bypass the GPUEB driver probe\n");
+		gpueb_log_i(GPUEB_TAG, "Bypass the GPUEB driver probe");
 		return 0;
+	}
+
+	/* get gpueb gpr base (debug-only resource, keep probe going without it) */
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "gpueb_gpr_base");
+	if (likely(res)) {
+		g_gpueb_gpr_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+		if (unlikely(!g_gpueb_gpr_base))
+			gpueb_log_i(GPUEB_TAG, "fail to ioremap gpr base: 0x%llx", (u64) res->start);
+	} else {
+		gpueb_log_i(GPUEB_TAG, "optional resource gpueb_gpr_base is missing");
+	}
+
+	/* get gpueb_cfgreg_base (debug-only resource) */
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "gpueb_cfgreg_base");
+	if (likely(res)) {
+		g_gpueb_cfgreg_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+		if (unlikely(!g_gpueb_cfgreg_base))
+			gpueb_log_i(GPUEB_TAG, "fail to ioremap cfgreg base: 0x%llx", (u64) res->start);
+	} else {
+		gpueb_log_i(GPUEB_TAG, "optional resource gpueb_cfgreg_base is missing");
+	}
+
+	/* get mfg0_pwr_con (debug-only resource) */
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mfg0_pwr_con");
+	if (likely(res)) {
+		g_mfg0_pwr_con = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+		if (unlikely(!g_mfg0_pwr_con))
+			gpueb_log_i(GPUEB_TAG, "fail to ioremap mfg0_pwr_con: 0x%llx", (u64) res->start);
+	} else {
+		gpueb_log_i(GPUEB_TAG, "optional resource mfg0_pwr_con is missing");
 	}
 
 	ret = gpueb_ipi_init(pdev);
 	if (ret != 0)
-		gpueb_pr_info("@%s: ipi init fail\n", __func__);
+		gpueb_log_i(GPUEB_TAG, "ipi init fail");
 
 	ret = gpueb_reserved_mem_init(pdev);
 	if (ret != 0)
-		gpueb_pr_info("@%s: reserved mem init fail\n", __func__);
-
-	/*
-	ret = gpueb_plat_service_init(pdev);
-	if (ret != 0)
-		gpueb_pr_info("@%s: plat service init fail\n", __func__);
-	*/
+		gpueb_log_i(GPUEB_TAG, "reserved mem init fail");
 
 	of_property_read_u32(pdev->dev.of_node, "gpueb-logger-support",
 			&gpueb_logger_support);
@@ -190,37 +243,35 @@ static int __mt_gpueb_pdrv_probe(struct platform_device *pdev)
 		if (gpueb_logger_init(pdev,
 				gpueb_get_reserve_mem_virt(0),
 				gpueb_get_reserve_mem_size(0)) == -1) {
-			gpueb_pr_info("@%s: logger init fail\n", __func__);
+			gpueb_log_i(GPUEB_TAG, "logger init fail");
 			goto err;
 		}
 
 		ret = gpueb_create_files();
 		if (unlikely(ret != 0)) {
-			gpueb_pr_info("@%s: create files fail\n", __func__);
+			gpueb_log_i(GPUEB_TAG, "create files fail");
 			goto err;
 		}
 	} else {
-		gpueb_pr_info("@%s: gpueb no logger support.\n", __func__);
+		gpueb_log_i(GPUEB_TAG, "gpueb no logger support.");
 	}
-
-	gpueb_hw_voter_dbg_init();
 
 	/* init gpufreq debug */
 	gpueb_debug_init(pdev);
 
 	ret = gpueb_timesync_init();
 	if (ret) {
-		gpueb_pr_info("GPUEB timesync init fail\n");
-		return ret;
+		gpueb_log_e(GPUEB_TAG, "GPUEB timesync init fail, ret=%d", ret);
+		goto err;
 	}
 
-#if IS_ENABLED(CONFIG_MTK_SSC_MODULE)
-	ssc_vlogic_bound_register_notifier(&gpueb_dbg_notifier);
+#if !IPI_TEST
+	gpueb_hw_voter_dbg_init();
 #endif
 
-	g_pdev = pdev;
-	g_probe_done = true;
-	gpueb_pr_info("@%s: GPUEB driver probe done\n", __func__);
+	ghpm_wrapper_init(pdev);
+
+	gpueb_log_i(GPUEB_TAG, "GPUEB driver probe done");
 
 	return 0;
 
@@ -231,20 +282,16 @@ err:
 /*
  * Register the GPUEB driver
  */
-static int __init __mt_gpueb_init(void)
+static int __init __gpueb_init(void)
 {
 	int ret = 0;
 
-	gpueb_pr_debug("start to initialize gpueb driver\n");
-
-#ifdef CONFIG_PROC_FS
-	// Create PROC FS
-#endif
+	gpueb_log_d(GPUEB_TAG, "start to initialize gpueb driver");
 
 	// Register platform driver
 	ret = platform_driver_register(&g_gpueb_pdrv);
 	if (ret)
-		gpueb_pr_info("fail to register gpueb driver\n");
+		gpueb_log_i(GPUEB_TAG, "fail to register gpueb driver");
 
 	return ret;
 }
@@ -252,16 +299,13 @@ static int __init __mt_gpueb_init(void)
 /*
  * Unregister the GPUEB driver
  */
-static void __exit __mt_gpueb_exit(void)
+static void __exit __gpueb_exit(void)
 {
 	platform_driver_unregister(&g_gpueb_pdrv);
-#if IS_ENABLED(CONFIG_MTK_SSC_MODULE)
-	ssc_vlogic_bound_unregister_notifier(&gpueb_dbg_notifier);
-#endif
 }
 
-module_init(__mt_gpueb_init);
-module_exit(__mt_gpueb_exit);
+module_init(__gpueb_init);
+module_exit(__gpueb_exit);
 
 MODULE_DEVICE_TABLE(of, g_gpueb_of_match);
 MODULE_DESCRIPTION("MediaTek GPUEB-PLAT driver");

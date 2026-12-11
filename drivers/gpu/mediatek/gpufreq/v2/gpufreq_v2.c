@@ -1793,7 +1793,7 @@ static void gpufreq_dump_dvfs_status(void)
  ***********************************************************************************/
 static void gpufreq_abort(void)
 {
-	gpueb_dump_status();
+	gpueb_dump_status(NULL, NULL, 0);
 	gpufreq_dump_infra_status();
 
 #if GPUFREQ_FORCE_WDT_ENABLE

@@ -200,7 +200,7 @@ static ssize_t custom_hint_set_store(struct kobject *kobj,
 	int i;
 	char *packagename, *cmd, *val;
 	int value = 0;
-	int feature;
+	int feature, len;
 	GED_ERROR ret;
 
 	if (!((count > 0) && (count < GED_SYSFS_MAX_BUFF_SIZE)))
@@ -234,10 +234,11 @@ static ssize_t custom_hint_set_store(struct kobject *kobj,
 		else
 			ret = ged_gpu_tuner_hint_restore(packagename, feature);
 
+		len = strlen(packagename);
 		strscpy(gpu_tuner_last_custom_hint.packagename,
-			packagename, sizeof(gpu_tuner_last_custom_hint.packagename));
+			packagename, len);
 		strscpy(gpu_tuner_last_custom_hint.cmd, cmd,
-			sizeof(gpu_tuner_last_custom_hint.cmd));
+					sizeof(gpu_tuner_last_custom_hint.cmd));
 
 		gpu_tuner_last_custom_hint.feature = feature;
 		gpu_tuner_last_custom_hint.value = value;
@@ -370,6 +371,7 @@ GED_ERROR ged_gpu_tuner_hint_set(
 
 	GED_ERROR err = GED_OK;
 	struct GED_GPU_TUNER_ITEM *item = NULL;
+	int len = 0;
 	bool find = false;
 	char *p = packagename;
 
@@ -406,8 +408,9 @@ GED_ERROR ged_gpu_tuner_hint_set(
 			}
 
 			memset(item->status.packagename, 0, BUF_LEN);
-			strscpy(item->status.packagename, packagename,
-				sizeof(item->status.packagename));
+				len = strlen(packagename);
+
+			strscpy(item->status.packagename, packagename, len);
 			item->status.feature = item->status.value = 0;
 			memset(item->status.cmd, 0, BUF_LEN);
 		}
@@ -579,6 +582,7 @@ int ged_bridge_gpu_tuner_status(
 		return GED_ERROR_INVALID_PARAMS;
 	}
 
+	in->name[GPU_TUNER_BUF_NAME_LEN - 1] = '\0';
 	GPU_TUNER_DEBUG("[%s][IN] name(%s)\n", __func__, in->name);
 
 	item.status.feature = 0;

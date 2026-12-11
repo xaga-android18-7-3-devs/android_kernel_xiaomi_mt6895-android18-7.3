@@ -3398,7 +3398,7 @@
 				<0 0x13c62074 0 0x4>,
 				<0 0x13c62000 0 0x4>,
 				<0 0x13c62078 0 0x4>;
-			reg-names = "gpueb_base",
+			reg-names = "gpueb_gpr_base",
 						"mbox0_base",
 						"mbox0_set",
 						"mbox0_clr",
@@ -3415,6 +3415,11 @@
 			gpueb_mem_name_table =
 				"MEM_ID_GPUFREQ", /* GPUFREQ */
 				"MEM_ID_LOG";     /* LOGGER */
+
+			/* GPUEB shared memory carved out by LK
+			 * (mblock-38-me_GPUEB_SHARED) */
+			gpueb_mem_addr = <0 0x7c600000>;
+			gpueb_mem_size = <0 0x200000>;
 		};
 
 		dfd@13d00000 {
@@ -9971,6 +9976,11 @@
 		compatible = "arm,protected-memory-allocator";
 		reg = <0 0x13c40000 0 0x22000>;
 		reg-names = "gpueb_base";
+		/* the r54 (6.12) PMA reads dash-separated names */
+		gpr-offset = <0x1FD1C>;
+		gpr-id = <6>;
+		gmpu-table-size = <0x00400000>;
+		protected-reserve-size = <0x1000000>;
 		gpr_offset = <0x1FD1C>;
 		gpr_id = <6>;
 		gmpu_table_size = <0x00400000>;
