@@ -241,6 +241,21 @@ static inline void calc_prfcnt_delta(struct kbase_device *kbdev,
 
 	delta_value *= prfcnt->scaling_factor;
 
+#if IS_ENABLED(CONFIG_MALI_MIDGARD_DVFS) && \
+	IS_ENABLED(CONFIG_MALI_MTK_DVFS_POLICY)
+	/* MTK: this SoC has no DT clock for the GPU, so the rate is only known
+	 * from gpufreq.  Without it the GPU_ACTIVE counter cannot be
+	 * normalised and the DVFS utilisation is garbage.
+	 */
+	if (kbdev->csf.ipa_control.cur_gpu_rate == 0) {
+		u32 mtk_freq_khz = gpufreq_get_cur_freq(TARGET_GPU);
+
+		if (mtk_freq_khz > 0)
+			kbdev->csf.ipa_control.cur_gpu_rate =
+				(u32)mtk_freq_khz * 1000;
+	}
+#endif /* CONFIG_MALI_MIDGARD_DVFS && CONFIG_MALI_MTK_DVFS_POLICY */
+
 	if (kbdev->csf.ipa_control.cur_gpu_rate == 0) {
 		static bool warned;
 

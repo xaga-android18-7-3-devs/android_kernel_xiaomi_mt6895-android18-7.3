@@ -63,5 +63,10 @@ int mtk_dvfs_procfs_term(struct kbase_device *kbdev, struct proc_dir_entry *pare
 int mtk_dvfs_init(struct kbase_device *kbdev);
 int mtk_dvfs_term(struct kbase_device *kbdev);
 
+#if IS_ENABLED(CONFIG_MALI_MIDGARD_DVFS) && IS_ENABLED(CONFIG_MALI_MTK_DVFS_POLICY)
+void mtk_dvfs_policy_start(void);
+void mtk_dvfs_policy_stop(void);
+#endif
+
 #endif /* __MTK_GPU_DVFS_H__ */
 
