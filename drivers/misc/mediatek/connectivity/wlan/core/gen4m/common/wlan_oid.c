@@ -9699,25 +9699,35 @@ wlanoidSetNetworkAddress(IN struct ADAPTER *prAdapter,
 			    PARAM_PROTOCOL_ID_TCP_IP &&
 			    prNetworkAddress->u2AddressLength ==
 			    IPV4_ADDR_LEN) {
+				uint8_t aucIPv4AddrMask[2 * IPV4_ADDR_LEN];
+				const uint8_t *pucIPv4AddrMask =
+					prNetworkAddress->aucAddress;
 
+				/* Each entry carries the 4-byte address
+				 * followed by its 4-byte mask (see the
+				 * u2AddressLength * 2 advance below), while
+				 * aucAddress is declared as a one-byte array.
+				 * Copy the pair through a local buffer so the
+				 * accesses are not flagged as out of bounds by
+				 * UBSAN's array-bounds check.
+				 */
+				kalMemCopy(aucIPv4AddrMask, pucIPv4AddrMask,
+					   sizeof(aucIPv4AddrMask));
 				kalMemCopy(prCmdNetworkAddressList->
 					arNetAddress[u4IPv4AddrIdx].aucIpAddr,
-					prNetworkAddress->aucAddress,
-					sizeof(uint32_t));
+					aucIPv4AddrMask, IPV4_ADDR_LEN);
 				kalMemCopy(prCmdNetworkAddressList->
 					arNetAddress[u4IPv4AddrIdx].aucIpMask,
-					prNetworkAddress->
-					aucAddress+sizeof(uint32_t),
-					sizeof(uint32_t));
+					aucIPv4AddrMask + IPV4_ADDR_LEN,
+					IPV4_ADDR_LEN);
 
 				DBGLOG(OID, INFO,
 				"%s:IPv4 Addr[%u]["IPV4STR"]Mask["IPV4STR
 				"]BSS[%d] ver[%d]\n",
 				__func__,
 				u4IPv4AddrIdx,
-				IPV4TOSTR(prNetworkAddress->aucAddress),
-				IPV4TOSTR(prNetworkAddress->
-				aucAddress+sizeof(uint32_t)),
+				IPV4TOSTR(aucIPv4AddrMask),
+				IPV4TOSTR(aucIPv4AddrMask + IPV4_ADDR_LEN),
 				prCmdNetworkAddressList->ucBssIndex,
 				prCmdNetworkAddressList->ucVersion);
 
@@ -9853,16 +9863,26 @@ wlanoidSetIPv6NetworkAddress(IN struct ADAPTER *prAdapter,
 			    PARAM_PROTOCOL_ID_TCP_IP &&
 			    prNetworkAddress->u2AddressLength ==
 			    IPV6_ADDR_LEN) {
+				uint8_t aucIPv6Addr
+					[sizeof(struct CMD_IPV6_NETWORK_ADDRESS)];
+				const uint8_t *pucIPv6Addr =
+					prNetworkAddress->aucAddress;
 
+				/* aucAddress is declared as a one-byte array;
+				 * go through a local buffer so UBSAN's
+				 * array-bounds check doesn't flag the copy.
+				 */
+				kalMemCopy(aucIPv6Addr, pucIPv6Addr,
+					   sizeof(aucIPv6Addr));
 				kalMemCopy(prCmdIPv6NetworkAddressList
 				->arNetAddress[u4IPv6AddrCount].aucIpAddr,
-				prNetworkAddress->aucAddress,
+				aucIPv6Addr,
 				sizeof(struct CMD_IPV6_NETWORK_ADDRESS));
 				DBGLOG(INIT, INFO,
 					"%s: IPv6 Addr [%u][" IPV6STR
 					"]BSS[%d]\n",
 					__func__, u4IPv6AddrCount,
-					IPV6TOSTR(prNetworkAddress->aucAddress),
+					IPV6TOSTR(aucIPv6Addr),
 				       prCmdIPv6NetworkAddressList->ucBssIndex);
 
 				u4IPv6AddrCount++;
