@@ -36,6 +36,7 @@
 #include <linux/i2c.h>
 #include <linux/of.h>
 #include <linux/vmalloc.h>
+#include "panel-l16-power.h"
 extern int get_panel_dead_flag(void);
 static const char *panel_name = "panel_name=dsi_l16_36_02_0b_dsc_vdo";
 static char led_wp_info_str[64] = {0};
@@ -143,65 +144,6 @@ static void lcm_panel_get_data(struct lcm *ctx)
 	}
 }
 #endif
-static struct regulator *disp_vddi;
-static int lcm_panel_vddi_regulator_init(struct device *dev)
-{
-	static int vrf18_regulator_inited;
-	int ret = 0;
-	if (vrf18_regulator_inited)
-               return ret;
-	/* please only get regulator once in a driver */
-	disp_vddi = regulator_get(dev, "vrf18");
-	if (IS_ERR(disp_vddi)) { /* handle return value */
-		ret = PTR_ERR(disp_vddi);
-		pr_err("get disp_vddi fail, error: %d\n", ret);
-		return ret;
-	}
-	vrf18_regulator_inited = 1;
-	return ret; /* must be 0 */
-}
-static unsigned int vrf18_start_up = 1;
-static int lcm_panel_vddi_enable(struct device *dev)
-{
-	int ret = 0;
-	int retval = 0;
-	int status = 0;
-	pr_debug("%s +\n",__func__);
-	/* set voltage with min & max*/
-	ret = regulator_set_voltage(disp_vddi, 1800000, 1800000);
-	if (ret < 0)
-		pr_err("set voltage disp_vddi fail, ret = %d\n", ret);
-	retval |= ret;
-	status = regulator_is_enabled(disp_vddi);
-	pr_debug("%s regulator_is_enabled = %d, vrf18_start_up = %d\n", __func__, status, vrf18_start_up);
-	if (!status || vrf18_start_up){
-		/* enable regulator */
-		ret = regulator_enable(disp_vddi);
-		if (ret < 0)
-			pr_err("enable regulator disp_vddi fail, ret = %d\n", ret);
-		vrf18_start_up = 0;
-		retval |= ret;
-	}
-	pr_debug("%s -\n",__func__);
-	return retval;
-}
-static int lcm_panel_vddi_disable(struct device *dev)
-{
-	int ret = 0;
-	int retval = 0;
-	int status = 0;
-	pr_debug("%s +\n",__func__);
-	status = regulator_is_enabled(disp_vddi);
-	pr_debug("%s regulator_is_enabled = %d\n", __func__, status);
-	if (status){
-		ret = regulator_disable(disp_vddi);
-		if (ret < 0)
-			pr_err("disable regulator disp_vddi fail, ret = %d\n", ret);
-	}
-	retval |= ret;
-	pr_debug("%s -\n",__func__);
-	return retval;
-}
 static struct LCM_setting_table lcm_init_setting[] = {
 	{0xFF, 1, {0x10}},
 	{0xFB, 1, {0x01}},
@@ -293,6 +235,7 @@ static void lcm_panel_init(struct lcm *ctx)
 	if (IS_ERR(ctx->reset_gpio)) {
 		dev_err(ctx->dev, "%s: cannot get reset_gpio %ld\n",
 			__func__, PTR_ERR(ctx->reset_gpio));
+		ctx->error = PTR_ERR(ctx->reset_gpio);
 		return;
 	}
 	gpiod_set_value(ctx->reset_gpio, 1);
@@ -357,7 +300,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 		devm_gpiod_put(ctx->dev, ctx->dvdd_gpio);
 		udelay(1000);
 		/* VDDI Power off */
-		lcm_panel_vddi_disable(ctx->dev);
+		l16_vddi_disable(ctx);
 	} else {
 		pr_debug("is_tp_doubleclick_enable will true");
 		/* DVDD Power off */
@@ -382,8 +325,11 @@ static int lcm_prepare(struct drm_panel *panel)
 	pr_debug("%s\n", __func__);
 	if (ctx->prepared)
 		return 0;
-	if (is_tp_doubleclick_enable() == false ||get_panel_dead_flag()) {
-		lcm_panel_vddi_enable(ctx->dev);
+	if (!to_l16(ctx)->vddi_enabled || !is_tp_doubleclick_enable() ||
+	    get_panel_dead_flag()) {
+		ret = l16_vddi_enable(ctx);
+		if (ret)
+			return dev_err_probe(ctx->dev, ret, "failed to enable VRF18\n");
 		udelay(1000);
 		/*VCAM_LDO_EN -------->  GPIO158*/
 		ctx->cam_gpio = devm_gpiod_get_index(ctx->dev,
@@ -433,8 +379,10 @@ static int lcm_prepare(struct drm_panel *panel)
 	udelay(10*1000);
 	lcm_panel_init(ctx);
 	ret = ctx->error;
-	if (ret < 0)
-		lcm_unprepare(panel);
+	if (ret < 0) {
+		ctx->error = 0;
+		return ret;
+	}
 	ctx->prepared = true;
 #ifdef PANEL_SUPPORT_READBACK
 	lcm_panel_get_data(ctx);
@@ -1131,10 +1079,8 @@ err:
 static unsigned int bl_level = 2047;
 static int lcm_setbacklight_i2c(struct drm_panel *panel, unsigned int level)
 {
-	struct lcm *ctx = panel_to_lcm(panel);
-	if (level)
-		ctx->prepared = true;
 #ifdef CONFIG_FACTORY_BUILD
+	struct lcm *ctx = panel_to_lcm(panel);
 	if ((level >= 0 && level < 2047) || (ctx->hbm_enabled == false && (level == 2047)))
 	{
 		bl_level = level;
@@ -1365,6 +1311,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
 	struct device_node *dsi_node, *remote_node = NULL, *endpoint = NULL;
+	struct l16_panel *panel;
 	struct lcm *ctx;
 	struct device_node *backlight;
 	int ret;
@@ -1385,9 +1332,10 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		pr_debug("%s+ skip probe due to not current lcm\n", __func__);
 		return -ENODEV;
 	}
-	ctx = devm_kzalloc(dev, sizeof(struct lcm), GFP_KERNEL);
-	if (!ctx)
+	panel = devm_kzalloc(dev, sizeof(*panel), GFP_KERNEL);
+	if (!panel)
 		return -ENOMEM;
+	ctx = &panel->lcm;
 	mipi_dsi_set_drvdata(dsi, ctx);
 	ctx->dev = dev;
 	dsi->lanes = 4;
@@ -1422,11 +1370,10 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		return PTR_ERR(ctx->dvdd_gpio);
 	}
 	devm_gpiod_put(dev, ctx->dvdd_gpio);
-	ret = lcm_panel_vddi_regulator_init(dev);
-	if (!ret)
-		lcm_panel_vddi_enable(dev);
-	else
-		pr_err("%s init vrf18_aif regulator error\n", __func__);
+	ret = l16_vddi_init(ctx);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to initialize VRF18\n");
+
 	{
 		u32 esd_irq[3];
 
