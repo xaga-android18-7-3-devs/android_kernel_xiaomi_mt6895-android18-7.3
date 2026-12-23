@@ -116,12 +116,24 @@ enum MTK_PLANE_PROP {
 	PLANE_PROP_DIM_COLOR,
 	PLANE_PROP_IS_MML,
 	PLANE_PROP_MML_SUBMIT,
+	PLANE_PROP_OVL_CSC_SET_BRIGHTNESS,
+	PLANE_PROP_OVL_CSC_SET_COLORTRANSFORM,
+	PLANE_PROP_DIRTY_ROI_NUM,
+	PLANE_PROP_DIRTY_ROI_X,
+	PLANE_PROP_DIRTY_ROI_Y,
+	PLANE_PROP_DIRTY_ROI_W,
+	PLANE_PROP_DIRTY_ROI_H,
 	PLANE_PROP_MAX,
 };
 
 struct mtk_drm_plane {
 	struct drm_plane base;
 	struct drm_property *plane_property[PLANE_PROP_MAX];
+};
+
+struct mtk_crtc_ovl_csc_config {
+	int setbrightness[16];
+	int setcolortransform[16];
 };
 
 #define to_mtk_plane(x) container_of(x, struct mtk_drm_plane, base)

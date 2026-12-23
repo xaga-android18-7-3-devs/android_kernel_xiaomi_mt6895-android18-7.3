@@ -103,6 +103,10 @@ static struct mtk_drm_property mtk_crtc_property[CRTC_PROP_MAX] = {
 #ifdef CONFIG_MI_DISP_FOD_SYNC
 	{DRM_MODE_PROP_ATOMIC, "FOD_SYNC_INFO", 0, UINT_MAX, 0},
 #endif
+	{DRM_MODE_PROP_ATOMIC, "AOSP_CCORR_LINEAR", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "PARTIAL_UPDATE_ENABLE", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "DYNAMIC_WCG_OFF", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "WCG_BY_COLOR_MODE", 0, ULONG_MAX, 0},
 };
 
 static struct cmdq_pkt *sb_cmdq_handle;
@@ -617,6 +621,8 @@ mtk_drm_crtc_duplicate_state(struct drm_crtc *crtc)
 		if (mtk_crtc->res_switch)
 			state->prop_val[CRTC_PROP_DISP_MODE_IDX] =
 				old_state->prop_val[CRTC_PROP_DISP_MODE_IDX];
+		state->prop_val[CRTC_PROP_PARTIAL_UPDATE_ENABLE] =
+			old_state->prop_val[CRTC_PROP_PARTIAL_UPDATE_ENABLE];
 	}
 
 	return &state->base;
@@ -3839,6 +3845,8 @@ static void mtk_crtc_dc_config_color_matrix(struct drm_crtc *crtc,
 	struct mtk_crtc_ddp_ctx *ddp_ctx;
 	bool set = false;
 	struct mtk_ddp_comp *comp_ccorr;
+	struct mtk_crtc_state *state = to_mtk_crtc_state(crtc->state);
+	bool linear = state->prop_val[CRTC_PROP_AOSP_CCORR_LINEAR];
 
 	/* Get color matrix data from backup slot*/
 	mode = *(int *)(cmdq_buf->va_base + DISP_SLOT_COLOR_MATRIX_PARAMS(0));
@@ -3861,25 +3869,24 @@ static void mtk_crtc_dc_config_color_matrix(struct drm_crtc *crtc,
 			struct mtk_ddp_comp *comp =
 					ddp_ctx->ddp_comp[DDP_SECOND_PATH][i];
 
-			if (comp->id == DDP_COMPONENT_CCORR0) {
-				disp_ccorr_set_color_matrix(comp, cmdq_handle,
-							ccorr_matrix, mode, false);
-				set = true;
-				break;
+			if (mtk_ddp_comp_get_type(comp->id) == MTK_DISP_CCORR) {
+				if (disp_ccorr_set_color_matrix(comp, cmdq_handle,
+						ccorr_matrix, mode, false,
+						linear) == 0)
+					set = true;
 			}
 		}
 		if (mtk_crtc->is_dual_pipe) {
 			i = 0;
 			j = 0;
 			for_each_comp_in_dual_pipe(comp_ccorr, mtk_crtc, i, j) {
-				if (((drm_ccorr_caps.ccorr_number == 1) &&
-					(comp_ccorr->id == DDP_COMPONENT_CCORR1)) ||
-					((drm_ccorr_caps.ccorr_number == 2) &&
-					(comp_ccorr->id == DDP_COMPONENT_CCORR2))) {
-					disp_ccorr_set_color_matrix(comp_ccorr, cmdq_handle,
-								ccorr_matrix, mode, false);
-					set = true;
-					break;
+				if (mtk_ddp_comp_get_type(comp_ccorr->id) ==
+						MTK_DISP_CCORR) {
+					if (disp_ccorr_set_color_matrix(
+							comp_ccorr, cmdq_handle,
+							ccorr_matrix, mode, false,
+							linear) == 0)
+						set = true;
 				}
 			}
 		}
@@ -7799,6 +7806,56 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 		plane_state_r->pending.width, plane_state_r->pending.height);
 }
 
+static bool mtk_crtc_assign_generic_plane_comp(struct drm_crtc *crtc,
+					       struct mtk_plane_state *plane_state,
+					       unsigned int plane_idx)
+{
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	struct mtk_ddp_comp *comp, *ovl_2l = NULL, *ovl = NULL;
+	unsigned int nr_2l = 0, nr_wide = 0, lye_id;
+	int i, j;
+
+	if (plane_state->comp_state.comp_id)
+		return true;
+
+	for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j) {
+		if (mtk_ddp_comp_get_type(comp->id) != MTK_DISP_OVL)
+			continue;
+		if (comp->id == DDP_COMPONENT_OVL0_2L ||
+		    comp->id == DDP_COMPONENT_OVL1_2L ||
+		    comp->id == DDP_COMPONENT_OVL2_2L ||
+		    comp->id == DDP_COMPONENT_OVL3_2L) {
+			if (!ovl_2l)
+				ovl_2l = comp;
+		} else {
+			if (!ovl)
+				ovl = comp;
+		}
+	}
+
+	if (ovl_2l)
+		nr_2l = mtk_ovl_layer_num(ovl_2l);
+	if (ovl)
+		nr_wide = mtk_ovl_layer_num(ovl);
+	if (!nr_2l && !nr_wide)
+		return false;
+
+	if (nr_2l && plane_idx < nr_2l) {
+		comp = ovl_2l;
+		lye_id = plane_idx;
+	} else if (nr_wide && (plane_idx - nr_2l) < nr_wide) {
+		comp = ovl;
+		lye_id = plane_idx - nr_2l;
+	} else {
+		return false;
+	}
+
+	plane_state->comp_state.comp_id = comp->id;
+	plane_state->comp_state.lye_id = lye_id;
+	plane_state->comp_state.ext_lye_id = LYE_NORMAL;
+	return true;
+}
+
 void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 			       struct mtk_plane_state *plane_state)
 {
@@ -7816,6 +7873,9 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 	dma_addr_t addr;
 #endif
 	struct cmdq_pkt *cmdq_handle = state->cmdq_handle;
+
+	if (!mtk_crtc_assign_generic_plane_comp(crtc, plane_state, plane_index))
+		goto fence_update;
 
 	DDPINFO("%s+ plane_id:%d, comp_id:%d, comp_id:%d\n", __func__,
 		plane->index, comp->id, plane_state->comp_state.comp_id);
@@ -7878,6 +7938,7 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 			}
 		}
 	}
+fence_update:
 #ifndef DRM_CMDQ_DISABLE
 	last_fence = *(unsigned int *)mtk_get_gce_backup_slot_va(mtk_crtc,
 		       DISP_SLOT_CUR_CONFIG_FENCE(mtk_get_plane_slot_idx(mtk_crtc, plane_index)));
@@ -7918,6 +7979,9 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 #endif
 	struct cmdq_pkt *cmdq_handle = state->cmdq_handle;
 	int need_skip = state->prop_val[CRTC_PROP_SKIP_CONFIG];
+
+	if (!mtk_crtc_assign_generic_plane_comp(crtc, plane_state, plane_index))
+		goto fence_update;
 
 	if (comp && !need_skip)
 		DDPINFO("%s+ plane_id:%d, comp_id:%d, comp_id:%d\n", __func__,
@@ -7975,6 +8039,7 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 		}
 	}
 
+fence_update:
 #ifndef DRM_CMDQ_DISABLE
 	last_fence = *(unsigned int *)mtk_get_gce_backup_slot_va(mtk_crtc,
 		       DISP_SLOT_CUR_CONFIG_FENCE(mtk_get_plane_slot_idx(mtk_crtc, plane_index)));
@@ -8222,6 +8287,8 @@ static void mtk_crtc_dl_config_color_matrix(struct drm_crtc *crtc,
 	bool set =  false;
 	int i, j;
 	struct mtk_ddp_comp *comp_ccorr;
+	struct mtk_crtc_state *state = to_mtk_crtc_state(crtc->state);
+	bool linear = state->prop_val[CRTC_PROP_AOSP_CCORR_LINEAR];
 
 	if (!ccorr_config)
 		return;
@@ -8231,27 +8298,28 @@ static void mtk_crtc_dl_config_color_matrix(struct drm_crtc *crtc,
 		struct mtk_ddp_comp *comp =
 		ddp_ctx->ddp_comp[DDP_FIRST_PATH][i];
 
-		if (comp->id == DDP_COMPONENT_CCORR0) {
-			disp_ccorr_set_color_matrix(comp, cmdq_handle,
+		if (mtk_ddp_comp_get_type(comp->id) == MTK_DISP_CCORR) {
+			if (disp_ccorr_set_color_matrix(comp, cmdq_handle,
 					ccorr_config->color_matrix,
-					ccorr_config->mode, ccorr_config->featureFlag);
-			set = true;
-			break;
+					ccorr_config->mode,
+					ccorr_config->featureFlag,
+					linear) == 0)
+				set = true;
 		}
 	}
 	if (mtk_crtc->is_dual_pipe) {
 		i = 0;
 		j = 0;
 		for_each_comp_in_dual_pipe(comp_ccorr, mtk_crtc, i, j) {
-			if (((drm_ccorr_caps.ccorr_number == 1) &&
-				(comp_ccorr->id == DDP_COMPONENT_CCORR1)) ||
-				((drm_ccorr_caps.ccorr_number == 2) &&
-				(comp_ccorr->id == DDP_COMPONENT_CCORR2))) {
-				disp_ccorr_set_color_matrix(comp_ccorr, cmdq_handle,
+			if (mtk_ddp_comp_get_type(comp_ccorr->id) ==
+					MTK_DISP_CCORR) {
+				if (disp_ccorr_set_color_matrix(
+						comp_ccorr, cmdq_handle,
 						ccorr_config->color_matrix,
-						ccorr_config->mode, ccorr_config->featureFlag);
-				set = true;
-				break;
+						ccorr_config->mode,
+						ccorr_config->featureFlag,
+						linear) == 0)
+					set = true;
 			}
 		}
 	}
@@ -9114,6 +9182,25 @@ static void mtk_drm_crtc_attach_property(struct drm_crtc *crtc)
 						   crtc_prop->val);
 		}
 	}
+
+	/* Expose immutable CAPS_BLOB_ID on primary CRTC for MTK pq_aidl FullPQ detection */
+	if (index == 0) {
+		static struct drm_property *caps_blob_prop;
+		struct drm_property_blob *caps_blob;
+		u8 caps_data[128] = {0};
+
+		if (!caps_blob_prop)
+			caps_blob_prop = drm_property_create(
+				dev, DRM_MODE_PROP_BLOB | DRM_MODE_PROP_IMMUTABLE,
+				"CAPS_BLOB_ID", 0);
+		if (caps_blob_prop) {
+			caps_data[0x64] = 0x90; /* FullPQ (0x10) | WCG (0x80) */
+			caps_blob = drm_property_create_blob(dev, sizeof(caps_data), caps_data);
+			if (!IS_ERR(caps_blob))
+				drm_object_attach_property(&crtc->base, caps_blob_prop,
+							   caps_blob->base.id);
+		}
+	}
 }
 
 static int mtk_drm_crtc_init(struct drm_device *drm,
@@ -9131,6 +9218,7 @@ static int mtk_drm_crtc_init(struct drm_device *drm,
 
 	drm_crtc_helper_add(&mtk_crtc->base, &mtk_crtc_helper_funcs);
 
+	mtk_crtc->crtc_caps.ovl_csc_bit_number = 18;
 	mtk_drm_crtc_attach_property(&mtk_crtc->base);
 	DDPINFO("%s-\n", __func__);
 

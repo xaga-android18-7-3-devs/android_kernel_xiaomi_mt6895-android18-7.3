@@ -166,6 +166,13 @@ static struct mtk_drm_property mtk_plane_property[PLANE_PROP_MAX] = {
 	{DRM_MODE_PROP_ATOMIC, "DIM_COLOR", 0, UINT_MAX, 0},
 	{DRM_MODE_PROP_ATOMIC, "IS_MML", 0, UINT_MAX, 0},
 	{DRM_MODE_PROP_ATOMIC, "MML_SUBMIT", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "OVL_CSC_SET_BRIGHTNESS", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "OVL_CSC_SET_COLORTRANSFORM", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "DIRTY_ROI_NUM", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "DIRTY_ROI_X", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "DIRTY_ROI_Y", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "DIRTY_ROI_W", 0, ULONG_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "DIRTY_ROI_H", 0, ULONG_MAX, 0},
 };
 
 static void mtk_plane_reset(struct drm_plane *plane)
@@ -210,6 +217,10 @@ mtk_plane_duplicate_state(struct drm_plane *plane)
 		old_state->prop_val[PLANE_PROP_ALPHA_CON];
 	state->prop_val[PLANE_PROP_PLANE_ALPHA] =
 		old_state->prop_val[PLANE_PROP_PLANE_ALPHA];
+	state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS] =
+		old_state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS];
+	state->prop_val[PLANE_PROP_OVL_CSC_SET_COLORTRANSFORM] =
+		old_state->prop_val[PLANE_PROP_OVL_CSC_SET_COLORTRANSFORM];
 	state->pending = old_state->pending;
 	state->comp_state = old_state->comp_state;
 	state->crtc = old_state->crtc;
@@ -550,7 +561,7 @@ static void mtk_plane_atomic_disable(struct drm_plane *plane,
 
 #ifdef MTK_DRM_ADVANCE
 	if (!state->crtc) {
-		DDPPR_ERR("%s, empty crtc state\n", __func__);
+		DDPINFO("%s, empty crtc state\n", __func__);
 		if (old_state && old_state->crtc)
 			mtk_drm_crtc_plane_disable(old_state->crtc, plane, state);
 	} else

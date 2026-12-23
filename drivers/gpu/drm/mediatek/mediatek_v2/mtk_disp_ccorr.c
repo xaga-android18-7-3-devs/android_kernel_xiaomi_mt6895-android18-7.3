@@ -200,6 +200,7 @@ struct mtk_disp_ccorr {
 	struct mtk_ddp_comp ddp_comp;
 	struct drm_crtc *crtc;
 	const struct mtk_disp_ccorr_data *data;
+	unsigned int is_linear;
 };
 
 static inline struct mtk_disp_ccorr *comp_to_ccorr(struct mtk_ddp_comp *comp)
@@ -766,7 +767,8 @@ static int mtk_disp_ccorr_set_interrupt(struct mtk_ddp_comp *comp, void *data)
 	return ret;
 }
 int disp_ccorr_set_color_matrix(struct mtk_ddp_comp *comp,
-	struct cmdq_pkt *handle, int32_t matrix[16], int32_t hint, bool fte_flag)
+	struct cmdq_pkt *handle, int32_t matrix[16], int32_t hint, bool fte_flag,
+	bool linear)
 {
 	int ret = 0;
 	int i, j;
@@ -778,10 +780,18 @@ int disp_ccorr_set_color_matrix(struct mtk_ddp_comp *comp,
 	struct drm_crtc *crtc = &mtk_crtc->base;
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 	struct DRM_DISP_CCORR_COEF_T *ccorr;
+	struct mtk_disp_ccorr *ccorr_data = comp_to_ccorr(comp);
 
 	if (handle == NULL) {
 		DDPPR_ERR("%s: cmdq can not be NULL\n", __func__);
 		return -EFAULT;
+	}
+
+	if (ccorr_data->is_linear != linear) {
+		DDPINFO("%s: hwc_linear = %d, comp_linear = %d, comp:%s\n",
+			__func__, linear, ccorr_data->is_linear,
+			mtk_dump_comp_str(comp));
+		return 2;
 	}
 
 	if (g_disp_ccorr_coef[id] == NULL) {
@@ -814,6 +824,12 @@ int disp_ccorr_set_color_matrix(struct mtk_ddp_comp *comp,
 			}
 		}
 	}
+
+	DDPINFO("%s: ccorr linear:%d\n", __func__, linear);
+	if (linear)
+		ccorr_without_gamma = CCORR_INVERSE_GAMMA;
+	else
+		ccorr_without_gamma = CCORR_BYASS_GAMMA;
 
 	// hint: 0: identity matrix; 1: arbitraty matrix
 	// fte_flag: true: gpu overlay && hwc not identity matrix
@@ -1244,27 +1260,21 @@ static void mtk_ccorr_config(struct mtk_ddp_comp *comp,
 
 static void mtk_ccorr_start(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
 {
+	struct mtk_disp_ccorr *ccorr_data = comp_to_ccorr(comp);
+	bool crtc_linear = false;
+
 	DDPINFO("%s\n", __func__);
 
-	disp_aosp_ccorr = false;
-	g_disp_ccorr_without_gamma = CCORR_INVERSE_GAMMA;
+	if (comp->mtk_crtc && comp->mtk_crtc->base.state)
+		crtc_linear = to_mtk_crtc_state(comp->mtk_crtc->base.state)
+			->prop_val[CRTC_PROP_AOSP_CCORR_LINEAR];
 
-	if (disp_ccorr_number == 2) {
-		if (comp->id == DDP_COMPONENT_CCORR0) {
-			disp_aosp_ccorr = true;
-			g_disp_ccorr_without_gamma = g_disp_ccorr_temp_linear;
-		}
-
-		if ((comp->mtk_crtc->is_dual_pipe) &&
-			(comp->id == DDP_COMPONENT_CCORR2)) {
-			disp_aosp_ccorr = true;
-			g_disp_ccorr_without_gamma = g_disp_ccorr_temp_linear;
-		}
-
-	} else if (!(disp_ccorr_linear & 0x01)) {
-		disp_aosp_ccorr = true;
-		g_disp_ccorr_without_gamma = g_disp_ccorr_temp_linear;
-	}
+	disp_aosp_ccorr = (ccorr_data->is_linear == (unsigned int)crtc_linear);
+	if (disp_aosp_ccorr)
+		g_disp_ccorr_without_gamma = crtc_linear ?
+			CCORR_INVERSE_GAMMA : CCORR_BYASS_GAMMA;
+	else
+		g_disp_ccorr_without_gamma = CCORR_INVERSE_GAMMA;
 
 	disp_ccorr_write_coef_reg(comp, handle, 1);
 
@@ -1536,6 +1546,10 @@ static void mtk_get_ccorr_property(struct device_node *node)
 	else
 		g_prim_ccorr_force_linear = false;
 
+	/* Align MT6895 CCORR precision with aristotle-mt6895 (13-bit) for aristotle pq_aidl */
+	if (disp_ccorr_caps.ccorr_bit == 12)
+		disp_ccorr_caps.ccorr_bit = 13;
+
 	mtk_update_ccorr_base();
 
 }
@@ -1563,6 +1577,12 @@ static int mtk_disp_ccorr_probe(struct platform_device *pdev)
 		DDPPR_ERR("Failed to identify by alias: %d\n", comp_id);
 		return comp_id;
 	}
+
+	priv->is_linear = 0;
+	ret = of_property_read_u32(dev->of_node, "ccorr-linear",
+				   &priv->is_linear);
+	if (ret)
+		DDPPR_ERR("read ccorr-linear failed\n");
 
 	if (comp_id == DDP_COMPONENT_CCORR0) {
 		disp_ccorr_caps.ccorr_bit = 12;

@@ -74,6 +74,8 @@ enum MTK_DRM_HELPER_OPT {
 	MTK_DRM_OPT_PRE_TE,
 	/* Virtual Display via DISP HW */
 	MTK_DRM_OPT_VIRTUAL_DISP,
+	/* OVL WCG CSC by display color mode */
+	MTK_DRM_OPT_OVL_WCG_BY_COLOR_MODE,
 	MTK_DRM_OPT_NUM
 };
 

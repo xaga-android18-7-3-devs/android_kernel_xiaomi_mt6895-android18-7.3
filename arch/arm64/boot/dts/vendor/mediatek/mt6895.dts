@@ -6032,6 +6032,7 @@
 			ccorr_bit = <12>;
 			ccorr_num_per_pipe = <2>;
 			ccorr_linear_per_pipe = <0x10>;
+			ccorr-linear = <1>;
 		};
 
 		disp_ccorr0_1: disp_ccorr@1400b000 {
@@ -6040,6 +6041,7 @@
 			reg = <0 0x1400b000 0 0x1000>;
 			interrupts = <GIC_SPI 311 IRQ_TYPE_LEVEL_HIGH 0>;
 			clocks = <&mmsys0_config_clk CLK_MM0_DISP_CCORR1>;
+			ccorr-linear = <0>;
 		};
 
 		disp_mdp_aal0: disp_mdp_aal@1400c000 {
@@ -6354,6 +6356,7 @@
 			reg = <0 0x1440a000 0 0x1000>;
 			interrupts = <GIC_SPI 354 IRQ_TYPE_LEVEL_HIGH 0>;
 			clocks = <&mmsys1_config_clk CLK_MM1_DISP_CCORR0>;
+			ccorr-linear = <1>;
 		};
 
 		disp_ccorr1_1: disp_ccorr@1440b000 {
@@ -6362,6 +6365,7 @@
 			reg = <0 0x1440b000 0 0x1000>;
 			interrupts = <GIC_SPI 355 IRQ_TYPE_LEVEL_HIGH 0>;
 			clocks = <&mmsys1_config_clk CLK_MM1_DISP_CCORR1>;
+			ccorr-linear = <0>;
 		};
 
 		disp_mdp_aal1: disp_mdp_aal@1440c000 {

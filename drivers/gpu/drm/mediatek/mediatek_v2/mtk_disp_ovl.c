@@ -377,11 +377,20 @@ enum GS_OVL_FLD {
 
 #define CSC_COEF_NUM 9
 
-static u32 sRGB_to_DCI_P3[CSC_COEF_NUM] = {215603, 46541, 0,     8702,  253442,
-					   0,      4478,  18979, 238687};
+static s32 sRGB_to_DCI_P3[CSC_COEF_NUM] = {
+	215603,  46541,      0,
+	8702,   253442,      0,
+	4478,    18979, 238687};
 
-static u32 DCI_P3_to_sRGB[CSC_COEF_NUM] = {
-	321111, -58967, 0, -11025, 273169, 0, -5148, -20614, 287906};
+static s32 DCI_P3_to_sRGB[CSC_COEF_NUM] = {
+	321111, -58967,      0,
+	-11025, 273169,      0,
+	-5148,  -20614, 287906};
+
+static s32 identity[CSC_COEF_NUM] = {
+	262144,      0,      0,
+	0,      262144,      0,
+	0,           0, 262144};
 
 #define DECLARE_MTK_OVL_COLORSPACE(EXPR)                                       \
 	EXPR(OVL_SRGB)                                                         \
@@ -1099,8 +1108,12 @@ static enum mtk_ovl_colorspace mtk_ovl_map_cs(enum mtk_drm_dataspace ds)
 		break;
 	case MTK_DRM_DATASPACE_STANDARD_ADOBE_RGB:
 		DDPPR_ERR("%s: ovl get cs ADOBE_RGB\n", __func__);
+		fallthrough;
 	case MTK_DRM_DATASPACE_STANDARD_BT2020:
+		fallthrough;
+	case MTK_DRM_DATASPACE_STANDARD_BT2020_CONSTANT_LUMINANCE:
 		DDPPR_ERR("%s: ovl does not support BT2020\n", __func__);
+		fallthrough;
 	default:
 		cs = OVL_SRGB;
 		break;
@@ -1118,11 +1131,15 @@ static enum mtk_ovl_transfer mtk_ovl_map_transfer(enum mtk_drm_dataspace ds)
 		xfr = OVL_LINEAR;
 		break;
 	case MTK_DRM_DATASPACE_TRANSFER_GAMMA2_6:
+		fallthrough;
 	case MTK_DRM_DATASPACE_TRANSFER_GAMMA2_8:
 		DDPINFO("%s: ovl does not support gamma 2.6/2.8, use gamma 2.2\n", __func__);
+		fallthrough;
 	case MTK_DRM_DATASPACE_TRANSFER_ST2084:
+		fallthrough;
 	case MTK_DRM_DATASPACE_TRANSFER_HLG:
 		DDPINFO("%s: HDR transfer\n", __func__);
+		fallthrough;
 	default:
 		xfr = OVL_GAMMA2_2;
 		break;
@@ -1137,19 +1154,16 @@ static int mtk_ovl_do_transfer(unsigned int idx,
 			       bool *igamma_en, u32 *gamma_sel, u32 *igamma_sel)
 {
 	enum mtk_ovl_transfer xfr_in = OVL_GAMMA2_2, xfr_out = OVL_GAMMA2_2;
-	enum mtk_ovl_colorspace cs_in = OVL_CS_UNKNOWN, cs_out = OVL_CS_UNKNOWN;
 	bool en = false;
 
 	xfr_in = mtk_ovl_map_transfer(plane_ds);
 	xfr_out = mtk_ovl_map_transfer(lcm_ds);
-	cs_in = mtk_ovl_map_cs(plane_ds);
-	cs_out = mtk_ovl_map_cs(lcm_ds);
 
 	DDPDBG("%s+ idx:%d transfer:%s->%s\n", __func__, idx,
 	       mtk_ovl_get_transfer_str(xfr_in),
 	       mtk_ovl_get_transfer_str(xfr_out));
 
-	en = xfr_in != OVL_LINEAR && (xfr_in != xfr_out || cs_in != cs_out);
+	en = (xfr_in != OVL_LINEAR);
 
 	if (en) {
 		*igamma_en = true;
@@ -1157,7 +1171,7 @@ static int mtk_ovl_do_transfer(unsigned int idx,
 	} else
 		*igamma_en = false;
 
-	en = xfr_out != OVL_LINEAR && (xfr_in != xfr_out || cs_in != cs_out);
+	en = xfr_out != OVL_LINEAR;
 
 	if (en) {
 		*gamma_en = true;
@@ -1168,11 +1182,42 @@ static int mtk_ovl_do_transfer(unsigned int idx,
 	return 0;
 }
 
-static u32 *mtk_get_ovl_csc(enum mtk_ovl_colorspace in,
-			    enum mtk_ovl_colorspace out)
+static unsigned int mtk_crtc_WCG_by_color_mode(struct drm_crtc *crtc)
 {
-	static u32 *ovl_csc[OVL_CS_NUM][OVL_CS_NUM];
-	static bool inited;
+	struct mtk_drm_private *priv = NULL;
+
+	if (crtc && crtc->dev)
+		priv = crtc->dev->dev_private;
+	if (priv && mtk_drm_helper_get_opt(priv->helper_opt,
+			MTK_DRM_OPT_OVL_WCG_BY_COLOR_MODE))
+		return 1;
+	DDPDBG("WCG by color mode off\n");
+	return 0;
+}
+
+static unsigned int mtk_crtc_get_color_mode(struct drm_crtc *crtc)
+{
+	struct mtk_crtc_state *mtk_crtc_state;
+	unsigned int ret = 0;
+
+	if (crtc == NULL)
+		return ret;
+
+	mtk_crtc_state = to_mtk_crtc_state(crtc->state);
+	if (mtk_crtc_state)
+		ret = mtk_crtc_state->prop_val[CRTC_PROP_WCG_BY_COLOR_MODE];
+
+	return ret;
+}
+
+static s32 *mtk_get_ovl_csc(enum mtk_ovl_colorspace in,
+			    enum mtk_ovl_colorspace out, struct drm_crtc *crtc)
+{
+	static s32 *ovl_csc[OVL_CS_NUM][OVL_CS_NUM];
+	static unsigned int inited = 0xffffffff;
+	unsigned int i, j;
+	int ovl_in = (in < OVL_CS_NUM) ? in : 0;
+	int ovl_out = (out < OVL_CS_NUM) ? out : 0;
 
 	if (out < 0) {
 		DDPPR_ERR("%s: Invalid ovl colorspace in:%d\n", __func__, out);
@@ -1184,21 +1229,59 @@ static u32 *mtk_get_ovl_csc(enum mtk_ovl_colorspace in,
 		in = 0;
 	}
 
-	if (inited)
-		goto done;
+	if (mtk_crtc_WCG_by_color_mode(crtc)) {
+		/* WCG by color mode */
+		unsigned int color_mode = mtk_crtc_get_color_mode(crtc);
 
-	ovl_csc[OVL_SRGB][OVL_P3] = sRGB_to_DCI_P3;
-	ovl_csc[OVL_P3][OVL_SRGB] = DCI_P3_to_sRGB;
+		if (inited == color_mode)
+			goto done;
 
-	inited = true;
+		for (i = 0; i < OVL_CS_NUM; i++)
+			for (j = 0; j < OVL_CS_NUM; j++)
+				ovl_csc[i][j] = identity;
+
+		switch (color_mode) {
+		case HAL_COLOR_MODE_DISPLAY_P3:
+		case HAL_COLOR_MODE_DCI_P3:
+			DDPDBG("WCG by color mode[%d], P3 mode\n", color_mode);
+			ovl_csc[OVL_SRGB][OVL_SRGB] = sRGB_to_DCI_P3;
+			ovl_csc[OVL_SRGB][OVL_P3] = sRGB_to_DCI_P3;
+			break;
+		case HAL_COLOR_MODE_SRGB:
+			DDPDBG("WCG by color mode[%d], SRGB mode\n", color_mode);
+			ovl_csc[OVL_P3][OVL_SRGB] = DCI_P3_to_sRGB;
+			ovl_csc[OVL_P3][OVL_P3] = DCI_P3_to_sRGB;
+			break;
+		case HAL_COLOR_MODE_NATIVE:
+		default:
+			DDPDBG("WCG by color mode[%d], NATIVE mode\n",
+			       color_mode);
+			/* default: HAL_COLOR_MODE_NATIVE */
+			/* csc do nothing */
+			break;
+		}
+		inited = color_mode;
+	} else {
+		if (inited == 1)
+			goto done;
+
+		for (i = 0; i < OVL_CS_NUM; i++)
+			for (j = 0; j < OVL_CS_NUM; j++)
+				ovl_csc[i][j] = identity;
+
+		DDPDBG("original WCG mode\n");
+		ovl_csc[OVL_SRGB][OVL_P3] = sRGB_to_DCI_P3;
+		ovl_csc[OVL_P3][OVL_SRGB] = DCI_P3_to_sRGB;
+		inited = 1;
+	}
 
 done:
-	return ovl_csc[in][out];
+	return ovl_csc[ovl_in][ovl_out];
 }
 
 static int mtk_ovl_do_csc(unsigned int idx, enum mtk_drm_dataspace plane_ds,
-			  enum mtk_drm_dataspace lcm_ds, bool *csc_en,
-			  u32 **csc)
+			  enum mtk_drm_dataspace lcm_ds, bool *csc_wcg_en,
+			  s32 **csc, struct drm_crtc *crtc)
 {
 	enum mtk_ovl_colorspace in = OVL_SRGB, out = OVL_SRGB;
 	bool en = false;
@@ -1209,12 +1292,15 @@ static int mtk_ovl_do_csc(unsigned int idx, enum mtk_drm_dataspace plane_ds,
 	DDPDBG("%s+ idx:%d csc:%s->%s\n", __func__, idx,
 	       mtk_ovl_get_colorspace_str(in), mtk_ovl_get_colorspace_str(out));
 
-	en = in != out;
+	if (mtk_crtc_WCG_by_color_mode(crtc))
+		en = 1;
+	else
+		en = in != out;
 
 	if (en)
-		*csc_en = true;
+		*csc_wcg_en = true;
 	else
-		*csc_en = false;
+		*csc_wcg_en = false;
 
 	if (!en)
 		return 0;
@@ -1223,12 +1309,12 @@ static int mtk_ovl_do_csc(unsigned int idx, enum mtk_drm_dataspace plane_ds,
 		return 0;
 	}
 
-	*csc = mtk_get_ovl_csc(in, out);
+	*csc = mtk_get_ovl_csc(in, out, crtc);
 	if (!(*csc)) {
 		DDPPR_ERR("%s+ idx:%d no ovl csc %s to %s, disable csc\n",
 			  __func__, idx, mtk_ovl_get_colorspace_str(in),
 			  mtk_ovl_get_colorspace_str(out));
-		*csc_en = false;
+		*csc_wcg_en = false;
 	}
 
 	return 0;
@@ -1251,6 +1337,216 @@ mtk_ovl_map_lcm_color_mode(enum mtk_drm_color_mode cm)
 	return ds;
 }
 
+/* WCG must on first                 */
+/* customization condition, from HWC */
+/* return default is 0 ==> WCG on    */
+static unsigned int mtk_crtc_dynamic_WCG_off(struct drm_crtc *crtc)
+{
+	struct mtk_crtc_state *mtk_crtc_state;
+	unsigned int ret = 0;
+
+	if (crtc == NULL)
+		return ret;
+
+	mtk_crtc_state = to_mtk_crtc_state(crtc->state);
+	if (mtk_crtc_state)
+		ret = mtk_crtc_state->prop_val[CRTC_PROP_DYNAMIC_WCG_OFF];
+
+	return ret;
+}
+
+/* we want WCG first ==> bri ==> CT                              */
+/* for combination:                                              */
+/* (CT 4x4 matrix) x (bri 4x4 matrix) x (WCG 4x4 matrix) x (RGB) */
+static void mtk_ovl_csc_combination(bool csc_wcg_en, unsigned int ocfbn,
+	s32 *csc, struct mtk_crtc_ovl_csc_config *occ, s32 *csc_final)
+{
+	unsigned int i, j;
+	long long csc_final_temp[16] = {0};
+
+	/* debug log */
+	if (csc) {
+		for (i = 0; i < 3; i++)
+			DDPDBG("WCG<%d> = <%d, %d, %d>\n", i,
+			       *(csc + i * 3 + 0), *(csc + i * 3 + 1),
+			       *(csc + i * 3 + 2));
+	}
+	for (i = 0; i < 4; i++)
+		DDPDBG("brightness<%d> = <%d, %d, %d, %d>\n", i,
+		       occ->setbrightness[i * 4 + 0],
+		       occ->setbrightness[i * 4 + 1],
+		       occ->setbrightness[i * 4 + 2],
+		       occ->setbrightness[i * 4 + 3]);
+	for (i = 0; i < 4; i++)
+		DDPDBG("setcolortransform<%d> = <%d, %d, %d, %d>\n", i,
+		       occ->setcolortransform[i * 4 + 0],
+		       occ->setcolortransform[i * 4 + 1],
+		       occ->setcolortransform[i * 4 + 2],
+		       occ->setcolortransform[i * 4 + 3]);
+
+	if (csc_wcg_en && csc) {
+		/* WCG csc */
+		for (i = 0; i < 3; i++)
+			for (j = 0; j < 3; j++)
+				*(csc_final + i * 4 + j) =
+					*(csc + i * 3 + j);
+	} else {
+		/* no WCG, set relay matrix */
+		*(csc_final + 0 * 4 + 0) = 1 << ocfbn;
+		*(csc_final + 1 * 4 + 1) = 1 << ocfbn;
+		*(csc_final + 2 * 4 + 2) = 1 << ocfbn;
+	}
+	/* for offset csc_combination */
+	*(csc_final + 15) = 1 << ocfbn;
+
+	/* debug log */
+	for (i = 0; i < 4; i++)
+		DDPDBG("csc_final_WCG<%d> = <%d, %d, %d, %d>\n", i,
+		       csc_final[i * 4 + 0], csc_final[i * 4 + 1],
+		       csc_final[i * 4 + 2], csc_final[i * 4 + 3]);
+
+	if (occ) {
+		/* brightness para */
+		for (i = 0; i < 4; i++)
+			for (j = 0; j < 4; j++) {
+				csc_final_temp[i * 4 + j] =
+				(long long)(occ->setbrightness[i * 4 + 0]) *
+					(long long)*(csc_final + 0 * 4 + j) +
+				(long long)(occ->setbrightness[i * 4 + 1]) *
+					(long long)*(csc_final + 1 * 4 + j) +
+				(long long)(occ->setbrightness[i * 4 + 2]) *
+					(long long)*(csc_final + 2 * 4 + j) +
+				(long long)(occ->setbrightness[i * 4 + 3]) *
+					(long long)*(csc_final + 3 * 4 + j);
+			}
+		/* copy 4x4 back */
+		for (i = 0; i < 4; i++)
+			for (j = 0; j < 4; j++)
+				if (csc_final_temp[i * 4 + j] < 0)
+					csc_final_temp[i * 4 + j] =
+						(csc_final_temp[i * 4 + j] >> ocfbn) |
+						(0xffffffffffffffffULL << (64 - ocfbn));
+				else
+					csc_final_temp[i * 4 + j] =
+						csc_final_temp[i * 4 + j] >> ocfbn;
+		for (i = 0; i < 4; i++)
+			for (j = 0; j < 4; j++)
+				*(csc_final + i * 4 + j) =
+					csc_final_temp[i * 4 + j];
+
+		/* debug log */
+		for (i = 0; i < 4; i++)
+			DDPDBG("csc_final_bri<%d> = <%d, %d, %d, %d>\n", i,
+			       csc_final[i * 4 + 0], csc_final[i * 4 + 1],
+			       csc_final[i * 4 + 2], csc_final[i * 4 + 3]);
+
+		/* CT para */
+		for (i = 0; i < 4; i++)
+			for (j = 0; j < 4; j++) {
+				csc_final_temp[i * 4 + j] =
+				(long long)(occ->setcolortransform[i * 4 + 0]) *
+					(long long)*(csc_final + 0 * 4 + j) +
+				(long long)(occ->setcolortransform[i * 4 + 1]) *
+					(long long)*(csc_final + 1 * 4 + j) +
+				(long long)(occ->setcolortransform[i * 4 + 2]) *
+					(long long)*(csc_final + 2 * 4 + j) +
+				(long long)(occ->setcolortransform[i * 4 + 3]) *
+					(long long)*(csc_final + 3 * 4 + j);
+			}
+		/* copy 4x4 back */
+		for (i = 0; i < 4; i++)
+			for (j = 0; j < 4; j++)
+				if (csc_final_temp[i * 4 + j] < 0)
+					csc_final_temp[i * 4 + j] =
+						(csc_final_temp[i * 4 + j] >> ocfbn) |
+						(0xffffffffffffffffULL << (64 - ocfbn));
+				else
+					csc_final_temp[i * 4 + j] =
+						csc_final_temp[i * 4 + j] >> ocfbn;
+		for (i = 0; i < 4; i++)
+			for (j = 0; j < 4; j++)
+				*(csc_final + i * 4 + j) =
+					csc_final_temp[i * 4 + j];
+
+		/* debug log */
+		for (i = 0; i < 4; i++)
+			DDPDBG("csc_final_CT<%d> = <%d, %d, %d, %d>\n", i,
+			       csc_final[i * 4 + 0], csc_final[i * 4 + 1],
+			       csc_final[i * 4 + 2], csc_final[i * 4 + 3]);
+	}
+}
+
+static void mtk_ovl_swap(int *a, int *b)
+{
+	int tmp;
+
+	tmp = *a;
+	*a = *b;
+	*b = tmp;
+}
+
+static void mtk_ovl_transpose(int *matrix, int size)
+{
+	int i, j;
+
+	for (i = 0; i < size; i++)
+		for (j = 0; j < i; j++)
+			if (i != j)
+				mtk_ovl_swap(matrix + i * size + j,
+					     matrix + j * size + i);
+}
+
+static void mtk_ovl_get_ovl_csc_data(struct drm_crtc *crtc,
+	struct mtk_plane_state *mtk_plane_state, int *csc_bc_en,
+	struct mtk_crtc_ovl_csc_config *occ)
+{
+	int blob_id;
+	struct drm_property_blob *blob1 = NULL;
+	struct drm_property_blob *blob2 = NULL;
+
+	/* get brightness 4x4 by blob_id */
+	blob_id = mtk_plane_state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS];
+	if (blob_id) {
+		blob1 = drm_property_lookup_blob(crtc->dev, blob_id);
+		if (blob1 && blob1->data && blob1->length ==
+			(sizeof(int) * 16) /* 4x4 matrix */) {
+			memcpy(occ->setbrightness, blob1->data, blob1->length);
+			mtk_ovl_transpose(occ->setbrightness, 4);
+			*csc_bc_en = 1;
+		} else {
+			DDPINFO("Cannot get ovl_csc_config: SET_BRIGHTNESS, blob: %d!\n",
+				blob_id);
+			if (blob1)
+				DDPINFO("size of blob1->data is %lu\n",
+					blob1->length);
+		}
+
+		if (blob1)
+			drm_property_blob_put(blob1);
+	}
+
+	/* get colortransform 4x4 by blob_id */
+	blob_id = mtk_plane_state->prop_val[PLANE_PROP_OVL_CSC_SET_COLORTRANSFORM];
+	if (blob_id) {
+		blob2 = drm_property_lookup_blob(crtc->dev, blob_id);
+		if (blob2 && blob2->data && blob2->length ==
+			(sizeof(int) * 16) /* 4x4 matrix */) {
+			memcpy(occ->setcolortransform, blob2->data,
+			       blob2->length);
+			mtk_ovl_transpose(occ->setcolortransform, 4);
+			*csc_bc_en = 1;
+		} else {
+			DDPINFO("Cannot get ovl_csc_config: SET_COLORTRANSFORM, blob: %d!\n",
+				blob_id);
+			if (blob2)
+				DDPINFO("size of blob2->data is %lu\n",
+					blob2->length);
+		}
+		if (blob2)
+			drm_property_blob_put(blob2);
+	}
+}
+
 static int mtk_ovl_color_manage(struct mtk_ddp_comp *comp, unsigned int idx,
 				struct mtk_plane_state *state,
 				struct cmdq_pkt *handle)
@@ -1259,14 +1555,19 @@ static int mtk_ovl_color_manage(struct mtk_ddp_comp *comp, unsigned int idx,
 	struct mtk_plane_pending_state *pending = &state->pending;
 	struct drm_crtc *crtc = state->crtc;
 	struct mtk_drm_private *priv;
-	bool gamma_en = false, igamma_en = false, csc_en = false;
+	bool gamma_en = false, igamma_en = false, csc_wcg_en = false;
 	u32 gamma_sel = 0, igamma_sel = 0;
-	u32 *csc = NULL;
+	s32 *csc = NULL;
 	u32 wcg_mask = 0, wcg_value = 0, sel_mask = 0, sel_value = 0, reg = 0;
 	enum mtk_drm_color_mode lcm_cm;
-	enum mtk_drm_dataspace lcm_ds, plane_ds;
+	enum mtk_drm_dataspace lcm_ds = 0, plane_ds = 0;
 	struct mtk_panel_params *params;
 	int i;
+	int csc_bc_en = 0; /* csc setbright & setcolortransform enable */
+	int csc_bc_support = 0; /* csc setbright & setcolortransform support or not */
+	unsigned int ocfbn = 0;
+	struct mtk_crtc_ovl_csc_config occ = {0};
+	s32 csc_final[16] = {0}; /* 4x4 matrix */
 
 	if (state->comp_state.comp_id) {
 		lye_idx = state->comp_state.lye_id;
@@ -1277,27 +1578,58 @@ static int mtk_ovl_color_manage(struct mtk_ddp_comp *comp, unsigned int idx,
 	if (!crtc)
 		goto done;
 
+	/* init */
+	if (comp && comp->mtk_crtc) /* get ocfbn */
+		ocfbn = comp->mtk_crtc->crtc_caps.ovl_csc_bit_number;
+	if (ocfbn > 0)
+		csc_bc_support = 1;
+	for (i = 0; i < 4; i++) { /* set matrix identity */
+		occ.setbrightness[i * 4 + i] = 1 << ocfbn;
+		occ.setcolortransform[i * 4 + i] = 1 << ocfbn;
+		csc_final[i * 4 + i] = 1 << ocfbn;
+	}
+
+	/* get brightness/layercolortransform csc */
+	if (csc_bc_support)
+		mtk_ovl_get_ovl_csc_data(crtc, state, &csc_bc_en, &occ);
+
 	priv = crtc->dev->dev_private;
-	if (!mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_OVL_WCG) ||
-	    !pending->enable)
-		goto done;
+	if ((mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_OVL_WCG) &&
+	     (mtk_crtc_dynamic_WCG_off(crtc) == 0) &&
+	     pending->enable) || /* WCG condition */
+	    csc_bc_en) { /* ovl csc condition */
+		params = mtk_drm_get_lcm_ext_params(crtc);
+		if (params)
+			lcm_cm = params->lcm_color_mode;
+		else
+			lcm_cm = MTK_DRM_COLOR_MODE_NATIVE;
 
-	params = mtk_drm_get_lcm_ext_params(crtc);
-	if (params)
-		lcm_cm = params->lcm_color_mode;
-	else
-		lcm_cm = MTK_DRM_COLOR_MODE_NATIVE;
+		lcm_ds = mtk_ovl_map_lcm_color_mode(lcm_cm);
+		plane_ds =
+			(enum mtk_drm_dataspace)pending->prop_val[PLANE_PROP_DATASPACE];
+		DDPDBG("%s+ idx:%d ds:0x%08x->0x%08x\n", __func__, idx,
+		       plane_ds, lcm_ds);
 
-	lcm_ds = mtk_ovl_map_lcm_color_mode(lcm_cm);
-	plane_ds =
-		(enum mtk_drm_dataspace)pending->prop_val[PLANE_PROP_DATASPACE];
+		mtk_ovl_do_transfer(idx, plane_ds, lcm_ds, &gamma_en,
+				    &igamma_en, &gamma_sel, &igamma_sel);
 
-	DDPDBG("%s+ idx:%d ds:0x%08x->0x%08x\n", __func__, idx, plane_ds,
-	       lcm_ds);
+		/* get WCG CSC */
+		if (mtk_drm_helper_get_opt(priv->helper_opt,
+				MTK_DRM_OPT_OVL_WCG) &&
+		    (mtk_crtc_dynamic_WCG_off(crtc) == 0) &&
+		    pending->enable)
+			mtk_ovl_do_csc(idx, plane_ds, lcm_ds, &csc_wcg_en,
+				       &csc, crtc);
+	}
+	DDPDBG("%s, g, ig, gs, igs <%d><%d><%d><%d>\n", __func__,
+	       gamma_en, igamma_en, gamma_sel, igamma_sel);
+	DDPDBG("%s, csc_wcg_en, csc_bc_en <%d><%d>\n", __func__,
+	       csc_wcg_en, csc_bc_en);
 
-	mtk_ovl_do_transfer(idx, plane_ds, lcm_ds, &gamma_en, &igamma_en,
-			    &gamma_sel, &igamma_sel);
-	mtk_ovl_do_csc(idx, plane_ds, lcm_ds, &csc_en, &csc);
+	/* csc combination */
+	if (csc_wcg_en || csc_bc_en)
+		mtk_ovl_csc_combination(csc_wcg_en, ocfbn, csc, &occ,
+					csc_final);
 
 done:
 
@@ -1306,7 +1638,8 @@ done:
 			     FLD_ELn_IGAMMA_EN(ext_lye_idx - 1));
 		SET_VAL_MASK(wcg_value, wcg_mask, gamma_en,
 			     FLD_ELn_GAMMA_EN(ext_lye_idx - 1));
-		SET_VAL_MASK(wcg_value, wcg_mask, csc_en,
+		SET_VAL_MASK(wcg_value, wcg_mask,
+			     ((csc_wcg_en || csc_bc_en) ? 1 : 0),
 			     FLD_ELn_CSC_EN(ext_lye_idx - 1));
 		SET_VAL_MASK(sel_value, sel_mask, igamma_sel,
 			     FLD_ELn_IGAMMA_SEL(ext_lye_idx - 1));
@@ -1317,7 +1650,8 @@ done:
 			     FLD_Ln_IGAMMA_EN(lye_idx));
 		SET_VAL_MASK(wcg_value, wcg_mask, gamma_en,
 			     FLD_Ln_GAMMA_EN(lye_idx));
-		SET_VAL_MASK(wcg_value, wcg_mask, csc_en,
+		SET_VAL_MASK(wcg_value, wcg_mask,
+			     ((csc_wcg_en || csc_bc_en) ? 1 : 0),
 			     FLD_Ln_CSC_EN(lye_idx));
 		SET_VAL_MASK(sel_value, sel_mask, igamma_sel,
 			     FLD_Ln_IGAMMA_SEL(lye_idx));
@@ -1332,16 +1666,32 @@ done:
 		       comp->regs_pa + DISP_REG_OVL_WCG_CFG2, sel_value,
 		       sel_mask);
 
-	if (csc_en) {
-		if (ext_lye_idx != LYE_NORMAL)
-			reg = DISP_REG_OVL_ELn_R2R_PARA(ext_lye_idx - 1);
-		else
-			reg = DISP_REG_OVL_Ln_R2R_PARA(lye_idx);
+	if (ext_lye_idx != LYE_NORMAL)
+		reg = DISP_REG_OVL_ELn_R2R_PARA(ext_lye_idx - 1);
+	else
+		reg = DISP_REG_OVL_Ln_R2R_PARA(lye_idx);
 
-		for (i = 0; i < CSC_COEF_NUM; i++)
-			cmdq_pkt_write(handle, comp->cmdq_base,
-				       comp->regs_pa + reg + 4 * i, csc[i], ~0);
-	}
+	/* 3x3 write reg */
+	for (i = 0; i < CSC_COEF_NUM; i++)
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			       comp->regs_pa + reg + 4 * i,
+			       csc_final[((i / 3) * 4) + i % 3], ~0);
+
+	/* offset write reg */
+	/* offset in coda is s12.6 for u8, but value from HWC is s5.18 and normalize value */
+	for (i = 0; i < 3; i++)
+		if (csc_final[i * 4 + 3] < 0)
+			csc_final[i * 4 + 3] =
+				csc_final[i * 4 + 3] >> 4 | 0xf0000000;
+		else
+			csc_final[i * 4 + 3] = csc_final[i * 4 + 3] >> 4;
+
+	cmdq_pkt_write(handle, comp->cmdq_base,
+		       comp->regs_pa + reg + 4 * 12, csc_final[3], ~0);
+	cmdq_pkt_write(handle, comp->cmdq_base,
+		       comp->regs_pa + reg + 4 * 13, csc_final[7], ~0);
+	cmdq_pkt_write(handle, comp->cmdq_base,
+		       comp->regs_pa + reg + 4 * 14, csc_final[11], ~0);
 
 	return 0;
 }

@@ -375,6 +375,10 @@ enum MTK_CRTC_PROP {
 	/*MI FOD SYNC*/
 	CRTC_PROP_MI_FOD_SYNC_INFO,
 #endif
+	CRTC_PROP_AOSP_CCORR_LINEAR,
+	CRTC_PROP_PARTIAL_UPDATE_ENABLE,
+	CRTC_PROP_DYNAMIC_WCG_OFF,
+	CRTC_PROP_WCG_BY_COLOR_MODE,
 	CRTC_PROP_MAX,
 };
 
@@ -684,6 +688,10 @@ struct mtk_mml_cb_para {
  * @esd_ctx: ESD check task context
  * @qos_ctx: BW Qos task context
  */
+struct mtk_crtc_caps {
+	unsigned int ovl_csc_bit_number;
+};
+
 struct mtk_drm_crtc {
 	struct drm_crtc base;
 	bool enabled;
@@ -725,6 +733,7 @@ struct mtk_drm_crtc {
 	struct mtk_drm_gem_obj *round_corner_gem_l;
 	struct mtk_drm_gem_obj *round_corner_gem_r;
 	struct mtk_drm_qos_ctx *qos_ctx;
+	struct mtk_crtc_caps crtc_caps;
 	bool sec_on;
 	struct task_struct *vblank_enable_task;
 	wait_queue_head_t vblank_enable_wq;
