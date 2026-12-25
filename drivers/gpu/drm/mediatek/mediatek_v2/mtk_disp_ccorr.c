@@ -989,6 +989,17 @@ static void disp_ccorr_get_property_value(struct mtk_ddp_comp *comp, struct devi
 
 	primary_data->disp_ccorr_number = primary_data->disp_ccorr_caps.ccorr_number;
 
+	/*
+	 * Aristotle VNDK 202504 PQ HAL uses 13-bit CCORR coefficients on
+	 * MT6895/MT6886, even though the DT defaults to 12-bit.  Keeping the
+	 * old 12-bit scale makes the linear CCORR stage interpret the identity
+	 * matrix as a negative coefficient and black out the display.
+	 */
+	if ((of_device_is_compatible(node, "mediatek,mt6895-disp-ccorr") ||
+	     of_device_is_compatible(node, "mediatek,mt6886-disp-ccorr")) &&
+	    primary_data->disp_ccorr_caps.ccorr_bit == 12)
+		primary_data->disp_ccorr_caps.ccorr_bit = 13;
+
 	disp_ccorr_update_ccorr_base(comp);
 }
 
