@@ -117,6 +117,15 @@ enum gpuppm_limiter {
 	LIMIT_NUM = 13,
 };
 
+/* MT6895 GPUEB has slots 0..10. Stock GED uses FPSGO for PowerHAL. */
+#if IS_ENABLED(CONFIG_MTK_GPU_MT6895_SUPPORT)
+#define GED_POWERHAL_LIMIT LIMIT_FPSGO
+#define GPUPPM_FW_LIMIT_COUNT (LIMIT_FPSGO + 1)
+#else
+#define GED_POWERHAL_LIMIT LIMIT_POWERHAL
+#define GPUPPM_FW_LIMIT_COUNT LIMIT_NUM
+#endif
+
 enum gpuppm_limit_type {
 	GPUPPM_CEILING = 0,
 	GPUPPM_FLOOR = 1,

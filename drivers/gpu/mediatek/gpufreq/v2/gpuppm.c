@@ -112,6 +112,8 @@ static struct gpuppm_limit_info g_stack_limit_table[] = {
 		GPUPPM_DEFAULT_IDX, LIMIT_ENABLE),
 };
 
+static_assert(ARRAY_SIZE(g_gpu_limit_table) == ARRAY_SIZE(g_stack_limit_table));
+
 static struct gpuppm_platform_fp platform_ap_fp = {
 	.limited_commit = gpuppm_limited_commit,
 	.set_limit = gpuppm_set_limit,
@@ -155,7 +157,7 @@ static void __gpuppm_sort_limit(enum gpufreq_target target)
 	}
 
 	/* find the largest ceiling */
-	for (i = 0; i < LIMIT_NUM; i++) {
+	for (i = 0; i < ARRAY_SIZE(g_gpu_limit_table); i++) {
 		/* skip default value */
 		if (limit_table[i].ceiling != GPUPPM_DEFAULT_IDX &&
 			limit_table[i].c_enable == LIMIT_ENABLE &&
@@ -167,7 +169,7 @@ static void __gpuppm_sort_limit(enum gpufreq_target target)
 	}
 
 	/* find the smallest floor */
-	for (i = 0; i < LIMIT_NUM; i++) {
+	for (i = 0; i < ARRAY_SIZE(g_gpu_limit_table); i++) {
 		/* skip default value */
 		if (limit_table[i].floor != GPUPPM_DEFAULT_IDX &&
 			limit_table[i].f_enable == LIMIT_ENABLE &&
@@ -441,7 +443,7 @@ int gpuppm_set_limit(enum gpufreq_target target, enum gpuppm_limiter limiter,
 	GPUFREQ_TRACE_START("target=%d, limiter=%d, ceiling_info=%d, floor_info=%d",
 		target, limiter, ceiling_info, floor_info);
 
-	if (limiter < 0 || limiter >= LIMIT_NUM) {
+	if (limiter < 0 || limiter >= ARRAY_SIZE(g_gpu_limit_table)) {
 		GPUFREQ_LOGE("invalid limiter: %d (EINVAL)", limiter);
 		ret = GPUFREQ_EINVAL;
 		goto done;
@@ -495,7 +497,7 @@ int gpuppm_switch_limit(enum gpufreq_target target, enum gpuppm_limiter limiter,
 	struct gpuppm_limit_info *limit_table = NULL;
 	int ret = GPUFREQ_SUCCESS;
 
-	if (limiter < 0 || limiter >= LIMIT_NUM) {
+	if (limiter < 0 || limiter >= ARRAY_SIZE(g_gpu_limit_table)) {
 		GPUFREQ_LOGE("invalid limiter: %d (EINVAL)", limiter);
 		ret = GPUFREQ_EINVAL;
 		goto done;

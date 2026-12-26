@@ -997,6 +997,9 @@ int gpufreq_set_limit(enum gpufreq_target target,
 	GPUFREQ_TRACE_START("target=%d, limiter=%d, ceiling_info=%d, floor_info=%d",
 		target, limiter, ceiling_info, floor_info);
 
+	if ((unsigned int)limiter >= GPUPPM_FW_LIMIT_COUNT)
+		return GPUFREQ_EINVAL;
+
 	ret = gpufreq_validate_target(&target);
 	if (ret)
 		goto done;
@@ -1421,6 +1424,9 @@ int gpufreq_switch_limit(enum gpufreq_target target,
 {
 	struct gpufreq_ipi_data send_msg = {};
 	int ret = GPUFREQ_SUCCESS;
+
+	if ((unsigned int)limiter >= GPUPPM_FW_LIMIT_COUNT)
+		return GPUFREQ_EINVAL;
 
 	ret = gpufreq_validate_target(&target);
 	if (ret)
